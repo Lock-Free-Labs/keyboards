@@ -123,16 +123,33 @@ To keep a change, edit `config/corne.keymap` and commit it.
 CAUTION: FLASH `settings_reset` TO BOTH HALVES BEFORE YOU DEBUG A PAIRING FAULT.
 `settings_reset` ERASES EVERY SAVED BLUETOOTH PROFILE.
 
-## Traps in the keymap file
+## Traps that the keymap file held
 
-- **The ASCII art comments are stale.** The comment blocks above the `DEF`,
-  `NAV`, and `SYM` layers came from the upstream default keymap. They do not
-  match the bindings below them. Read the bindings, not the comments.
-- **`quick_tap_ms = <0>` on line 19 does nothing.** The ZMK property name uses
-  hyphens. The real value comes from `quick-tap-ms = <180>` on line 23.
-- **Four behaviors are defined but unused.** `para`, `caps`, `paraless`, and
-  `paragreat` appear in the `behaviors` block. No layer binds them.
-- **The `combos` block is empty.** I define no combos.
+The file held three traps. I removed all three. Read this section before you
+put any of them back.
+
+- **The ASCII art was stale, and now it is correct.** The old art above `DEF`,
+  `NAV`, and `SYM` came from the upstream default keymap. It did not match the
+  bindings under it. Every layer now carries art that states its real bindings.
+  `ADJ` and `EXTRA` had no art at all. They have art now.
+- **A misspelled property did nothing.** The `hm` behavior held
+  `quick_tap_ms = <0>` next to `quick-tap-ms = <180>`. Devicetree property
+  names are literal, so the name with underscores was an unknown property, and
+  Zephyr ignored it. The effective value was always 180 ms. I removed the dead
+  line, and the timing did not change.
+- **Four behaviors were dead, and I deleted them.** `para` (a tap dance for
+  parentheses), `caps` (caps word), `paraless`, and `paragreat` (two mod
+  morphs) sat in the `behaviors` block. No layer bound any of them. Commit
+  `05b389d` in the history restores them if I want one later.
+- **The empty `combos` node is gone.** I define no combos.
+
+CAUTION: EDIT A BINDING AND THE ART ABOVE IT GOES STALE.
+CHANGE BOTH IN THE SAME COMMIT, OR THE FILE LIES ABOUT ITSELF.
+
+Two rules keep the file honest:
+
+- Every layer holds 42 bindings. That is 3 rows of 12, then 6 thumb keys.
+- The art uses `▽` for `&trans`, and `MO <layer>` for a momentary layer key.
 
 ## The history of the decisions
 
