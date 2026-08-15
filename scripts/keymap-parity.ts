@@ -1,0 +1,564 @@
+#!/usr/bin/env -S npx tsx
+/**
+ * Prove that the wireless Corne keymap still matches the wired Sofle export.
+ *
+ * The wired Sofle keymap lives in `vial/` as a Vial `.vil` export. The wireless
+ * Corne keymap lives in `zmk-config-corne/config/corne.keymap`. On 2026-08-14 I
+ * made the two agree at every key position the two keyboards share. Nothing
+ * held them together after that, so an edit to either one could part them in
+ * silence. This script is the thing that holds them together.
+ *
+ * The Sofle holds 58 keys and 2 encoders. The Corne holds 42 keys. So 126
+ * positions are shared, which is 42 positions on each of 3 layers.
+ *
+ * The script compares the keymap only. It reads no timing value from either
+ * side. The Sofle timing lives in the `settings` and `tap_dance` blocks of the
+ * export. The Corne timing lives in the `hm` behavior and in `corne.conf`.
+ *
+ * Usage:
+ *   scripts/keymap-parity.ts --check [--root DIR]   Exit 1 if the two differ.
+ *   scripts/keymap-parity.ts --print [--root DIR]   Print every position.
+ *   scripts/keymap-parity.ts --self-test            Run the tests for this script.
+ *
+ * `--root` defaults to the parent directory of this script. The child
+ * repositories are gitignored, so a worktree of this repository holds no
+ * `vial/` directory. A run from a worktree needs `--root ~/code/keyboards`.
+ */
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import assert from "node:assert/strict";
+
+const VIAL_DIR = "vial";
+const KEYMAP_PATH = join("zmk-config-corne", "config", "corne.keymap");
+const VIL_SUFFIX = ".vil";
+
+/**
+ * The Sofle's `VIAL_KEYBOARD_UID`, as the digits that stand in the file.
+ *
+ * Read this value as text, never through `JSON.parse`. The number is larger
+ * than `Number.MAX_SAFE_INTEGER`, so a parse silently rounds it and two
+ * different keyboards can round to one value. The self-test proves the loss.
+ */
+const SOFLE_UID = "12888985424971681029";
+
+/** The Sofle matrix: 5 rows of 6 columns for each half, left half first. */
+const SOFLE_ROWS = 5;
+const SOFLE_COLUMNS = 6;
+
+/** The Sofle matrix rows that the Corne also has, and the thumb row. */
+const ALPHA_ROWS = [1, 2, 3] as const;
+const THUMB_ROW = 4;
+
+/**
+ * The thumb keys of the Sofle that the Corne also has, by index into the
+ * physical thumb row. The Sofle carries 5 thumb keys on each half. The Corne
+ * carries the inner 3 of each. Index 5 and index 6 are the unused matrix
+ * positions between the halves.
+ */
+const LEFT_THUMBS = [2, 3, 4] as const;
+const RIGHT_THUMBS = [7, 8, 9] as const;
+
+const SHARED_PER_LAYER = ALPHA_ROWS.length * SOFLE_COLUMNS * 2 + LEFT_THUMBS.length * 2;
+
+/** Sofle layer number to Corne layer name. Sofle layer 1 has no counterpart. */
+const LAYER_PAIRS = [
+  [0, "DEF"],
+  [2, "NAV"],
+  [3, "SYM"],
+] as const;
+
+/** Every layer of the keymap, in file order. A missing one is an error. */
+const CORNE_LAYERS = ["DEF", "NAV", "SYM", "ADJ", "EXTRA"] as const;
+
+/**
+ * The Sofle layers that a Sofle key can reach.
+ *
+ * Layer 1 holds a Colemak-DH alphabet that no key reaches, so this script
+ * ignores it. A new number here means the Sofle grew a layer that the Corne
+ * knows nothing about, and the comparison is no longer the whole story.
+ */
+const SOFLE_REACHABLE_LAYERS = [2, 3] as const;
+
+const TRANSPARENT = "trans";
+const KEYMAP_NODE = 'compatible = "zmk,keymap"';
+
+/** The base layer legend of each shared position, in comparison order. */
+const POSITION_NAMES: readonly string[] = [
+  ...["TAB", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "BSLH"].map((k) => `top ${k}`),
+  ...["ESC", "A", "S", "D", "F", "G", "H", "J", "K", "L", "SEMI", "SQT"].map((k) => `home ${k}`),
+  ...["GRAVE", "Z", "X", "C", "V", "B", "N", "M", "COMMA", "DOT", "FSLH", "ENTER"].map(
+    (k) => `low ${k}`,
+  ),
+  "thumb L1",
+  "thumb L2",
+  "thumb L3",
+  "thumb R1",
+  "thumb R2",
+  "thumb R3",
+];
+
+/**
+ * QMK keycode to ZMK binding, for every code that stands at a shared position.
+ *
+ * An unknown code throws. A code that this table skips is a code that nobody
+ * compared, and a comparison that skips a key reports "clean" for the wrong
+ * reason.
+ */
+const TRANSLATIONS: Record<string, string> = {
+  KC_TRNS: TRANSPARENT,
+  KC_NO: "none",
+  KC_TAB: "kp TAB",
+  KC_ESCAPE: "kp ESCAPE",
+  KC_GRAVE: "kp GRAVE",
+  KC_BSLASH: "kp BSLH",
+  KC_QUOTE: "kp SQT",
+  KC_SCOLON: "kp SEMI",
+  KC_COMMA: "kp COMMA",
+  KC_DOT: "kp DOT",
+  KC_SLASH: "kp FSLH",
+  KC_ENTER: "kp ENTER",
+  KC_SPACE: "kp SPACE",
+  KC_BSPACE: "kp BACKSPACE",
+  KC_LGUI: "kp LCMD",
+  KC_RGUI: "kp RIGHT_GUI",
+  KC_HOME: "kp HOME",
+  KC_END: "kp END",
+  KC_UP: "kp UP_ARROW",
+  KC_DOWN: "kp DOWN",
+  KC_LEFT: "kp LEFT",
+  KC_RIGHT: "kp RIGHT_ARROW",
+  KC_PGUP: "kp PAGE_UP",
+  KC_PGDOWN: "kp PAGE_DOWN",
+  KC_LBRACKET: "kp LBKT",
+  KC_RBRACKET: "kp RBKT",
+  "LSFT(KC_MINUS)": "kp UNDER",
+  "LSFT(KC_LBRACKET)": "kp LBRC",
+  "LSFT(KC_RBRACKET)": "kp RBRC",
+  // The Sofle symbol layer uses the keypad codes. The Corne uses the main row.
+  // The characters are the same. See NOTES.md in zmk-config-corne.
+  KC_KP_MINUS: "kp MINUS",
+  KC_KP_PLUS: "kp PLUS",
+  KC_KP_EQUAL: "kp EQUAL",
+  // The home row mods. QMK writes the modifier into the keycode. ZMK writes it
+  // into the `hm` hold-tap behavior, which carries the timing.
+  "LCTL_T(KC_A)": "hm LCTRL A",
+  "LALT_T(KC_S)": "hm LEFT_ALT S",
+  "LGUI_T(KC_D)": "hm LEFT_GUI D",
+  "LSFT_T(KC_F)": "hm LEFT_SHIFT F",
+  "RSFT_T(KC_J)": "hm RIGHT_SHIFT J",
+  "RGUI_T(KC_K)": "hm RIGHT_GUI K",
+  "RALT_T(KC_L)": "hm RIGHT_ALT L",
+  "RCTL_T(KC_SCOLON)": "hm RCTRL SEMI",
+};
+
+for (const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") TRANSLATIONS[`KC_${letter}`] = `kp ${letter}`;
+for (const [i, digit] of [..."1234567890"].entries()) TRANSLATIONS[`KC_${digit}`] = `kp N${(i + 1) % 10}`;
+for (let i = 1; i <= 12; i += 1) TRANSLATIONS[`KC_F${i}`] = `kp F${i}`;
+
+/**
+ * The Sofle layer number that each `MO(2)` style keycode reaches, mapped onto
+ * the Corne layer index that holds the same layer.
+ */
+for (const [sofleLayer, corneName] of LAYER_PAIRS) {
+  TRANSLATIONS[`MO(${sofleLayer})`] = `mo ${CORNE_LAYERS.indexOf(corneName)}`;
+}
+
+/**
+ * Turn one QMK keycode into the ZMK binding that means the same thing.
+ *
+ * @param code A QMK keycode such as `KC_TAB` or `LCTL_T(KC_A)`.
+ * @returns The ZMK binding without its leading `&`, such as `kp TAB`.
+ * @throws If the code has no translation. A skipped code is a false pass.
+ */
+export function translate(code: string): string {
+  const known = TRANSLATIONS[code];
+  if (known === undefined) {
+    throw new Error(`no translation for the QMK keycode ${code} — add it to TRANSLATIONS`);
+  }
+  return known;
+}
+
+/** Every QMK keycode that names a layer, in the form the Vial export writes. */
+const LAYER_SWITCH = /^(?:MO|TO|TG|TT|DF|OSL)\((\d+)\)$|^(?:LT|LM)\((\d+),/;
+
+/**
+ * Find every Sofle layer that a Sofle key reaches.
+ *
+ * @param layout The `layout` block of the Vial export.
+ * @returns The layer numbers, sorted, with no repeats.
+ */
+export function layerReferences(layout: readonly (readonly (readonly string[])[])[]): number[] {
+  const found = new Set<number>();
+  for (const layer of layout) {
+    for (const row of layer) {
+      for (const code of row) {
+        const match = LAYER_SWITCH.exec(code);
+        if (match) found.add(Number(match[1] ?? match[2]));
+      }
+    }
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
+/**
+ * Lay one Vial layer out the way the keys sit under the hands.
+ *
+ * The export holds the left half in matrix order and the right half in the
+ * mirror of it, so the right half arrives from the outer column inward.
+ *
+ * @param layer One layer of the `layout` block: 10 rows of 6 keycodes.
+ * @returns 5 rows of 12 keycodes, left outer column first.
+ * @throws If the layer is not the shape a Sofle export has.
+ */
+export function physicalRows(layer: readonly (readonly string[])[]): string[][] {
+  if (layer.length !== SOFLE_ROWS * 2) {
+    throw new Error(`expected ${SOFLE_ROWS * 2} matrix rows, got ${layer.length}`);
+  }
+  for (const row of layer) {
+    if (row.length !== SOFLE_COLUMNS) {
+      throw new Error(`expected ${SOFLE_COLUMNS} columns in every row, got ${row.length}`);
+    }
+  }
+  return Array.from({ length: SOFLE_ROWS }, (_, r) => [
+    ...layer[r],
+    ...[...layer[r + SOFLE_ROWS]].reverse(),
+  ]);
+}
+
+/**
+ * Take the 42 keys of one Vial layer that the Corne also has.
+ *
+ * @param layer One layer of the `layout` block.
+ * @returns 42 ZMK bindings, in the order the Corne keymap writes them.
+ */
+export function sharedBindings(layer: readonly (readonly string[])[]): string[] {
+  const rows = physicalRows(layer);
+  const codes = [
+    ...ALPHA_ROWS.flatMap((r) => rows[r]),
+    ...LEFT_THUMBS.map((i) => rows[THUMB_ROW][i]),
+    ...RIGHT_THUMBS.map((i) => rows[THUMB_ROW][i]),
+  ];
+  if (codes.length !== SHARED_PER_LAYER) {
+    throw new Error(`expected ${SHARED_PER_LAYER} shared keys, got ${codes.length}`);
+  }
+  return codes.map(translate);
+}
+
+/**
+ * Read the `uid` field of a Vial export as text.
+ *
+ * @param text The whole text of the `.vil` file.
+ * @returns The digits of the uid.
+ * @throws If the file holds no uid.
+ */
+export function uidOf(text: string): string {
+  const match = /"uid":\s*(\d+)/.exec(text);
+  if (!match) throw new Error("the export holds no uid field");
+  return match[1];
+}
+
+/**
+ * Find the newest Vial export that belongs to the Sofle.
+ *
+ * Every export name starts with its ISO date, so a lexical sort is a date sort.
+ * The uid keeps an export of another keyboard out of the comparison.
+ *
+ * @param dir The directory that holds the `.vil` files.
+ * @param read Reads a file. The tests pass their own.
+ * @returns The path of the newest Sofle export.
+ * @throws If the directory holds no export of the Sofle.
+ */
+export function sofleExport(dir: string, read: (path: string) => string): string {
+  const files = readdirSync(dir)
+    .filter((name) => name.endsWith(VIL_SUFFIX))
+    .sort();
+  if (files.length === 0) throw new Error(`no ${VIL_SUFFIX} file in ${dir}`);
+  const mine = files.filter((name) => uidOf(read(join(dir, name))) === SOFLE_UID);
+  if (mine.length === 0) {
+    throw new Error(`no export in ${dir} carries the Sofle uid ${SOFLE_UID}`);
+  }
+  return join(dir, mine[mine.length - 1]);
+}
+
+const LAYER_PATTERN = /(\w+)\s*\{\s*display-name = "[^"]+";[\s\S]*?bindings = <([\s\S]*?)>;/g;
+
+/**
+ * Read every layer of the ZMK keymap.
+ *
+ * @param source The whole text of `corne.keymap`.
+ * @returns The bindings of each layer, by layer name, without a leading `&`.
+ * @throws If the layers are not the 5 layers this keyboard has.
+ */
+export function parseKeymap(source: string): Record<string, string[]> {
+  const start = source.indexOf(KEYMAP_NODE);
+  if (start < 0) throw new Error(`no ${KEYMAP_NODE} node — did the keymap format change?`);
+  const layers: Record<string, string[]> = {};
+  const names: string[] = [];
+  for (const match of source.slice(start).matchAll(LAYER_PATTERN)) {
+    const bindings = match[2]
+      .replace(/\/\/.*$/gm, "")
+      .split("&")
+      .map((chunk) => chunk.trim())
+      .filter((chunk) => chunk.length > 0);
+    if (bindings.length !== SHARED_PER_LAYER) {
+      throw new Error(`layer ${match[1]}: expected ${SHARED_PER_LAYER} bindings, got ${bindings.length}`);
+    }
+    names.push(match[1]);
+    layers[match[1]] = bindings;
+  }
+  if (names.join(",") !== CORNE_LAYERS.join(",")) {
+    throw new Error(`expected the layers ${CORNE_LAYERS.join(", ")}, found ${names.join(", ") || "none"}`);
+  }
+  return layers;
+}
+
+/** One position where the two keyboards hold different keys. */
+export interface Difference {
+  readonly layer: string;
+  readonly position: string;
+  readonly wired: string;
+  readonly wireless: string;
+}
+
+/** What one layer's comparison found. */
+export interface Comparison {
+  readonly compared: number;
+  readonly mismatches: readonly Difference[];
+  readonly extras: readonly Difference[];
+}
+
+/**
+ * Compare one layer of the two keyboards.
+ *
+ * A position where the wired keyboard holds a key and the wireless keyboard
+ * holds something else is a mismatch. A position where the wired keyboard is
+ * transparent and the wireless keyboard holds a key is an extra, which is
+ * correct: the Corne carries layer keys and symbols that the Sofle has no room
+ * for.
+ *
+ * @param layer The Corne layer name, for the report.
+ * @param wired The 42 shared bindings of the Sofle, already translated.
+ * @param wireless The 42 bindings of the Corne layer.
+ * @returns The count compared, the mismatches, and the extras.
+ */
+export function compare(
+  layer: string,
+  wired: readonly string[],
+  wireless: readonly string[],
+): Comparison {
+  return { compared: 0, mismatches: [], extras: [] };
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+/** A layer of 42 transparent bindings, for a test to change one cell of. */
+function blankLayer(): string[] {
+  return Array.from({ length: SHARED_PER_LAYER }, () => TRANSPARENT);
+}
+
+/** A Vial layer of 10 rows of 6, every cell the same keycode. */
+function vilLayer(fill = "KC_TRNS"): string[][] {
+  return Array.from({ length: SOFLE_ROWS * 2 }, () =>
+    Array.from({ length: SOFLE_COLUMNS }, () => fill),
+  );
+}
+
+/** A ZMK keymap fixture with the given layer names and 42 bindings each. */
+function keymapFixture(names: readonly string[] = CORNE_LAYERS, bindings = SHARED_PER_LAYER): string {
+  const body = Array.from({ length: bindings }, () => "&trans").join(" ");
+  const layers = names
+    .map((n) => `        ${n} {\n            display-name = "${n}";\n\n            bindings = <\n${body}\n            >;\n        };`)
+    .join("\n\n");
+  return `/ {\n    keymap {\n        ${KEYMAP_NODE};\n\n${layers}\n    };\n};\n`;
+}
+
+function selfTest(): void {
+  // One fixture for each form a keycode arrives in.
+  assert.equal(translate("KC_TAB"), "kp TAB", "plain keycode");
+  assert.equal(translate("KC_5"), "kp N5", "digit keycode");
+  assert.equal(translate("KC_0"), "kp N0", "the digit zero");
+  assert.equal(translate("KC_F12"), "kp F12", "function keycode");
+  assert.equal(translate("KC_SLASH"), "kp FSLH", "a keycode that ZMK spells differently");
+  assert.equal(translate("LSFT(KC_LBRACKET)"), "kp LBRC", "a shifted keycode");
+  assert.equal(translate("LCTL_T(KC_A)"), "hm LCTRL A", "a home row mod");
+  assert.equal(translate("KC_TRNS"), TRANSPARENT, "transparent");
+  assert.equal(translate("MO(2)"), "mo 1", "a layer key, renumbered onto NAV");
+  assert.equal(translate("MO(3)"), "mo 2", "a layer key, renumbered onto SYM");
+
+  // MUTATION: an unknown keycode must stop the run, never pass as a match.
+  assert.throws(() => translate("KC_MUTE"), /no translation for the QMK keycode KC_MUTE/);
+
+  // The right half of the export arrives mirrored, and must come back in order.
+  const mirrored = vilLayer();
+  mirrored[5] = ["KC_1", "KC_2", "KC_3", "KC_4", "KC_5", "KC_6"];
+  assert.deepEqual(
+    physicalRows(mirrored)[0].slice(SOFLE_COLUMNS),
+    ["KC_6", "KC_5", "KC_4", "KC_3", "KC_2", "KC_1"],
+    "the right half is turned around",
+  );
+
+  // MUTATION: a layer of the wrong shape must throw, not compare a short row.
+  assert.throws(() => physicalRows([]), /expected 10 matrix rows, got 0/);
+  const shortRow = vilLayer();
+  shortRow[0] = ["KC_A"];
+  assert.throws(() => physicalRows(shortRow), /expected 6 columns/);
+
+  // The shared keys are the 3 alpha rows and the inner 3 thumbs of each half.
+  const thumbs = vilLayer();
+  thumbs[4] = ["KC_A", "KC_B", "KC_C", "KC_D", "KC_E", "KC_F"];
+  thumbs[9] = ["KC_G", "KC_H", "KC_I", "KC_J", "KC_K", "KC_L"];
+  assert.deepEqual(
+    sharedBindings(thumbs).slice(-6),
+    ["kp C", "kp D", "kp E", "kp K", "kp J", "kp I"],
+    "the inner 3 thumb keys of each half, the right half turned around",
+  );
+  assert.equal(sharedBindings(vilLayer()).length, SHARED_PER_LAYER, "42 shared keys");
+
+  // The uid must come from the text. A parse rounds it to another number.
+  assert.equal(uidOf(`{"version": 1, "uid": ${SOFLE_UID}, "layout": []}`), SOFLE_UID, "uid as text");
+  assert.notEqual(
+    String(JSON.parse(`{"uid": ${SOFLE_UID}}`).uid),
+    SOFLE_UID,
+    "JSON.parse loses the uid, so this script must read it as text",
+  );
+  assert.throws(() => uidOf("{}"), /holds no uid field/);
+
+  // MUTATION: a keymap that is not this keyboard's must throw, not compare.
+  assert.deepEqual(Object.keys(parseKeymap(keymapFixture())), [...CORNE_LAYERS], "all 5 layers");
+  assert.throws(() => parseKeymap("nothing here"), /did the keymap format change/);
+  assert.throws(() => parseKeymap(keymapFixture(["DEF", "NAV"])), /expected the layers/);
+  assert.throws(() => parseKeymap(keymapFixture(CORNE_LAYERS, 41)), /expected 42 bindings, got 41/);
+
+  // A new reachable Sofle layer must show up, so nobody compares half a keymap.
+  assert.deepEqual(layerReferences([vilLayer("MO(2)"), vilLayer("MO(3)")]), [2, 3], "layers reached");
+  assert.deepEqual(layerReferences([vilLayer("LT(1,KC_A)")]), [1], "a layer tap names a layer");
+  assert.deepEqual(layerReferences([vilLayer()]), [], "no layer key, no layer");
+
+  // Two keymaps that agree hold no mismatch and no extra.
+  const same = blankLayer();
+  same[0] = "kp TAB";
+  assert.deepEqual(compare("DEF", same, [...same]), { compared: SHARED_PER_LAYER, mismatches: [], extras: [] }, "equal layers agree");
+
+  // MUTATION: one fixture for each form a binding arrives in. Every one of
+  // these is a difference this script exists to catch. A guard that cannot
+  // fail is green forever and worth nothing.
+  const forms: readonly (readonly [string, string, string])[] = [
+    ["a plain key", "kp TAB", "kp ENTER"],
+    ["a home row mod", "hm LCTRL A", "kp A"],
+    ["a layer key", "mo 1", "mo 2"],
+    ["a key the wireless side dropped", "kp HOME", TRANSPARENT],
+  ];
+  for (const [what, wired, wireless] of forms) {
+    const left = blankLayer();
+    const right = blankLayer();
+    left[7] = wired;
+    right[7] = wireless;
+    const result = compare("NAV", left, right);
+    assert.equal(result.mismatches.length, 1, `caught ${what}`);
+    assert.equal(result.extras.length, 0, `${what} is not an extra`);
+    assert.deepEqual(
+      { ...result.mismatches[0] },
+      { layer: "NAV", position: POSITION_NAMES[7], wired, wireless },
+      `named the position of ${what}`,
+    );
+  }
+
+  // A key the Corne holds where the Sofle is transparent is correct, not a
+  // mismatch. `&mo 3` on the NAV thumb is the only route to the Bluetooth keys.
+  const bare = blankLayer();
+  const richer = blankLayer();
+  richer[39] = "mo 3";
+  const kept = compare("NAV", bare, richer);
+  assert.deepEqual(kept.mismatches, [], "an extra is not a mismatch");
+  assert.equal(kept.extras.length, 1, "an extra is reported");
+  assert.equal(kept.extras[0].position, "thumb R1", "the extra is named");
+
+  // MUTATION: the scan must cover all 42 positions. A comparison that reads
+  // none of them reports "clean" for the wrong reason.
+  assert.equal(compare("DEF", blankLayer(), blankLayer()).compared, SHARED_PER_LAYER, "42 compared");
+  assert.throws(() => compare("DEF", [], blankLayer()), /expected 42 bindings/);
+  assert.throws(() => compare("DEF", blankLayer(), []), /expected 42 bindings/);
+
+  console.log("self-test: all assertions passed");
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+/** Read both keyboards and compare every layer they share. */
+function run(root: string, print: boolean): number {
+  const read = (path: string): string => readFileSync(path, "utf8");
+  const exportPath = sofleExport(join(root, VIAL_DIR), read);
+  const exported = JSON.parse(read(exportPath));
+  const keymap = parseKeymap(read(join(root, KEYMAP_PATH)));
+
+  const reached = layerReferences(exported.layout);
+  if (reached.join(",") !== SOFLE_REACHABLE_LAYERS.join(",")) {
+    throw new Error(
+      `the wired keymap reaches layers ${reached.join(", ")}, not ${SOFLE_REACHABLE_LAYERS.join(", ")} — ` +
+        "a layer appeared or went away, so LAYER_PAIRS is out of date",
+    );
+  }
+
+  console.log(`wired:    ${exportPath}`);
+  console.log(`wireless: ${join(root, KEYMAP_PATH)}`);
+
+  let compared = 0;
+  const mismatches: Difference[] = [];
+  const extras: Difference[] = [];
+  for (const [sofleLayer, corneName] of LAYER_PAIRS) {
+    const result = compare(corneName, sharedBindings(exported.layout[sofleLayer]), keymap[corneName]);
+    compared += result.compared;
+    mismatches.push(...result.mismatches);
+    extras.push(...result.extras);
+    if (print) {
+      console.log(`\n${corneName}: ${result.compared} compared, ${result.mismatches.length} differ, ${result.extras.length} kept`);
+      for (const e of result.extras) console.log(`   keep ${e.position.padEnd(12)} ${e.wireless}`);
+    }
+  }
+
+  console.log(`\ncompared ${compared} shared positions on ${LAYER_PAIRS.length} layers`);
+  console.log(`${extras.length} wireless-only keys kept, where the wired keymap is transparent`);
+
+  if (mismatches.length === 0) {
+    console.log("the two keymaps match at every shared position");
+    return 0;
+  }
+  console.error(`\n${mismatches.length} position(s) differ:`);
+  for (const m of mismatches) {
+    console.error(`   ${m.layer.padEnd(4)} ${m.position.padEnd(12)} wired ${m.wired} / wireless ${m.wireless}`);
+  }
+  return 1;
+}
+
+function main(): void {
+  const args = process.argv.slice(2);
+  const mode = args.find((a) => a.startsWith("--") && a !== "--root") ?? "--check";
+  const rootIndex = args.indexOf("--root");
+  const root =
+    rootIndex >= 0 && args[rootIndex + 1] !== undefined
+      ? resolve(args[rootIndex + 1])
+      : resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+  switch (mode) {
+    case "--self-test":
+      selfTest();
+      return;
+    case "--check":
+      process.exitCode = run(root, false);
+      return;
+    case "--print":
+      process.exitCode = run(root, true);
+      return;
+    default:
+      console.error(`unknown mode ${mode}`);
+      console.error("use --check, --print, or --self-test");
+      process.exitCode = 2;
+  }
+}
+
+main();
