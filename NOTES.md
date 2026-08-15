@@ -143,13 +143,33 @@ put any of them back.
   `05b389d` in the history restores them if I want one later.
 - **The empty `combos` node is gone.** I define no combos.
 
-CAUTION: EDIT A BINDING AND THE ART ABOVE IT GOES STALE.
-CHANGE BOTH IN THE SAME COMMIT, OR THE FILE LIES ABOUT ITSELF.
+## The tool that keeps the art true
 
-Two rules keep the file honest:
+`scripts/keymap-art.ts` derives the art from the bindings. Do not edit the art
+by hand. Edit a binding, then run the tool.
+
+| Command | Result |
+| --- | --- |
+| `./scripts/keymap-art.ts --check` | Exit 1 if any layer's art is stale |
+| `./scripts/keymap-art.ts --write` | Rewrite the art from the bindings |
+| `./scripts/keymap-art.ts --print` | Print the art, change nothing |
+| `./scripts/keymap-art.ts --self-test` | Run the tests for the tool itself |
+
+CAUTION: EDIT A BINDING AND THE ART ABOVE IT GOES STALE.
+RUN `--write` IN THE SAME COMMIT, OR THE FILE LIES ABOUT ITSELF.
+
+`--write` never touches a binding. It replaces only the comment block between
+`display-name` and `bindings`.
+
+Two facts the tool depends on:
 
 - Every layer holds 42 bindings. That is 3 rows of 12, then 6 thumb keys.
+  The tool refuses to render a layer with any other count.
 - The art uses `▽` for `&trans`, and `MO <layer>` for a momentary layer key.
+
+I proved that `--check` can fail. I corrupted a cell, changed a binding,
+deleted a line, moved the art sideways, and removed the block. `--check`
+caught all five. A guard that cannot fail is worth nothing.
 
 ## The history of the decisions
 
