@@ -1,5 +1,27 @@
 on: [push, pull_request, workflow_dispatch]
 
 jobs:
+  keymap-art:
+    name: Keymap art
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Run the tool's own tests first. A broken tool and stale art fail in
+      # the same way, so prove the tool works before trusting its verdict.
+      - name: Test the tool
+        run: npx --yes tsx scripts/keymap-art.ts --self-test
+
+      - name: Check that the art matches the bindings
+        run: npx --yes tsx scripts/keymap-art.ts --check
+
+  # This job does not wait for keymap-art. The art is a comment, so stale art
+  # must never stop me from getting firmware.
   build:
     uses: zmkfirmware/zmk/.github/workflows/build-user-config.yml@main

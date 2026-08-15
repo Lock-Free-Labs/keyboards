@@ -171,6 +171,15 @@ I proved that `--check` can fail. I corrupted a cell, changed a binding,
 deleted a line, moved the art sideways, and removed the block. `--check`
 caught all five. A guard that cannot fail is worth nothing.
 
+### GitHub Actions runs the check
+
+The `keymap-art` job in `.github/workflows/build.yml` runs `--self-test` and
+then `--check` on every push. Stale art turns the build red.
+
+The `build` job does not wait for the `keymap-art` job. The art is a comment,
+so stale art must never stop me from getting firmware. A red art check and a
+good `.uf2` file can happen together, and that is correct.
+
 ## The history of the decisions
 
 The commit messages are the record. The important ones:
