@@ -16,13 +16,19 @@
  * export. The Corne timing lives in the `hm` behavior and in `corne.conf`.
  *
  * Usage:
- *   scripts/keymap-parity.ts --check [--root DIR]   Exit 1 if the two differ.
- *   scripts/keymap-parity.ts --print [--root DIR]   Print every position.
- *   scripts/keymap-parity.ts --self-test            Run the tests for this script.
+ *   scripts/keymap-parity.ts --check      Exit 1 if the two keymaps differ.
+ *   scripts/keymap-parity.ts --print      Print every position that differs.
+ *   scripts/keymap-parity.ts --self-test  Run the tests for this script.
  *
- * `--root` defaults to the parent directory of this script. The child
- * repositories are gitignored, so a worktree of this repository holds no
- * `vial/` directory. A run from a worktree needs `--root ~/code/keyboards`.
+ * Two options change where the script looks:
+ *
+ *   --root DIR      The directory that holds `vial/` and `zmk-config-corne/`.
+ *                   It defaults to the parent directory of this script.
+ *   --keymap FILE   One `corne.keymap` file, instead of the one under `--root`.
+ *
+ * The child repositories are gitignored, so a worktree of this repository holds
+ * no `vial/` directory. A run from a worktree needs `--root ~/code/keyboards`.
+ * Give `--keymap` the path in a worktree to check a keymap before it merges.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -347,7 +353,31 @@ export function compare(
   wired: readonly string[],
   wireless: readonly string[],
 ): Comparison {
-  return { compared: 0, mismatches: [], extras: [] };
+  for (const [side, bindings] of [
+    ["wired", wired],
+    ["wireless", wireless],
+  ] as const) {
+    if (bindings.length !== SHARED_PER_LAYER) {
+      throw new Error(
+        `layer ${layer}, ${side}: expected ${SHARED_PER_LAYER} bindings, got ${bindings.length}`,
+      );
+    }
+  }
+
+  const mismatches: Difference[] = [];
+  const extras: Difference[] = [];
+  for (let i = 0; i < SHARED_PER_LAYER; i += 1) {
+    if (wired[i] === wireless[i]) continue;
+    const difference = {
+      layer,
+      position: POSITION_NAMES[i],
+      wired: wired[i],
+      wireless: wireless[i],
+    };
+    if (wired[i] === TRANSPARENT) extras.push(difference);
+    else mismatches.push(difference);
+  }
+  return { compared: SHARED_PER_LAYER, mismatches, extras };
 }
 
 // ---------------------------------------------------------------------------
@@ -490,11 +520,11 @@ function selfTest(): void {
 // ---------------------------------------------------------------------------
 
 /** Read both keyboards and compare every layer they share. */
-function run(root: string, print: boolean): number {
+function run(root: string, keymapPath: string, print: boolean): number {
   const read = (path: string): string => readFileSync(path, "utf8");
   const exportPath = sofleExport(join(root, VIAL_DIR), read);
   const exported = JSON.parse(read(exportPath));
-  const keymap = parseKeymap(read(join(root, KEYMAP_PATH)));
+  const keymap = parseKeymap(read(keymapPath));
 
   const reached = layerReferences(exported.layout);
   if (reached.join(",") !== SOFLE_REACHABLE_LAYERS.join(",")) {
@@ -505,7 +535,7 @@ function run(root: string, print: boolean): number {
   }
 
   console.log(`wired:    ${exportPath}`);
-  console.log(`wireless: ${join(root, KEYMAP_PATH)}`);
+  console.log(`wireless: ${keymapPath}`);
 
   let compared = 0;
   const mismatches: Difference[] = [];
@@ -535,24 +565,30 @@ function run(root: string, print: boolean): number {
   return 1;
 }
 
+/** The options that take a value, so the mode is never one of them. */
+const VALUE_OPTIONS = ["--root", "--keymap"];
+
 function main(): void {
   const args = process.argv.slice(2);
-  const mode = args.find((a) => a.startsWith("--") && a !== "--root") ?? "--check";
-  const rootIndex = args.indexOf("--root");
-  const root =
-    rootIndex >= 0 && args[rootIndex + 1] !== undefined
-      ? resolve(args[rootIndex + 1])
-      : resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const mode = args.find((a) => a.startsWith("--") && !VALUE_OPTIONS.includes(a)) ?? "--check";
+  const valueOf = (name: string): string | undefined => {
+    const index = args.indexOf(name);
+    return index >= 0 ? args[index + 1] : undefined;
+  };
+  const givenRoot = valueOf("--root");
+  const root = givenRoot ? resolve(givenRoot) : resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const givenKeymap = valueOf("--keymap");
+  const keymapPath = givenKeymap ? resolve(givenKeymap) : join(root, KEYMAP_PATH);
 
   switch (mode) {
     case "--self-test":
       selfTest();
       return;
     case "--check":
-      process.exitCode = run(root, false);
+      process.exitCode = run(root, keymapPath, false);
       return;
     case "--print":
-      process.exitCode = run(root, true);
+      process.exitCode = run(root, keymapPath, true);
       return;
     default:
       console.error(`unknown mode ${mode}`);
