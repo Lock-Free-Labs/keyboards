@@ -1,0 +1,89 @@
+# Keyboards
+
+This directory holds every keyboard firmware repository that I use.
+Start here. The full path is `~/code/keyboards`.
+
+## Which repository do I want?
+
+| I want to change this | Go to | Read this first |
+| --- | --- | --- |
+| The **wireless** Corne | `zmk-config-corne/` | [`zmk-config-corne/NOTES.md`](zmk-config-corne/NOTES.md) |
+| The firmware of a **wired** keyboard: Totem, Corne, Sofle, Lotus58, Lily58 | `vial-qmk/` | `vial-qmk/build-my-keyboard.sh` |
+| The **keymap** of the wired Sofle, through the Vial GUI | `vial/` | [`vial/README.md`](vial/README.md) |
+| Nothing | `qmk_firmware/` | It is a plain upstream mirror. |
+
+CAUTION: I OWN TWO CORNES, AND EACH ONE USES A DIFFERENT REPOSITORY.
+THE WIRELESS CORNE RUNS ZMK. THE WIRED CORNE RUNS QMK.
+A CHANGE IN THE WRONG REPOSITORY DOES NOTHING TO THE KEYBOARD IN MY HANDS.
+
+## The wireless Corne — `zmk-config-corne/`
+
+ZMK, not QMK. Remote is `git@github.com:timmattison/zmk-config-corne.git`.
+
+- Controllers are `nice_nano_v2`. Displays are `nice_view`.
+- The Bluetooth name is `CorneWireless`.
+- ZMK Studio is on, and only the **left** half talks to it over USB.
+- GitHub Actions builds the firmware. I do not build it on this machine.
+- The keymap is `config/corne.keymap`. The options are `config/corne.conf`.
+
+[`NOTES.md`](zmk-config-corne/NOTES.md) in that repository gives the layers, the
+thumb keys that reach each layer, the home row mods, the reason for each option,
+and the procedures for ZMK Studio and for a firmware flash.
+
+The `README.md` in that repository came from KeyboardHoarders upstream.
+It is not mine. Read `NOTES.md` instead.
+
+## The wired keyboards — `vial-qmk/`
+
+Vial and QMK. Remote is `git@github.com:timmattison/vial-qmk.git`.
+The branch is `vial`, not `master`.
+
+`build-my-keyboard.sh` is the list of what I actually build:
+
+| Name | Keyboard path | Keymap | Note |
+| --- | --- | --- | --- |
+| `totem` | `geigeigeist/totem` | `vial` | |
+| `crkbd` | `crkbd/rev1` | `vial` | The **wired** Corne |
+| `sofle` | `sofle/rev1` | `bertotrackpad` | Needs `CONVERT_TO=rp2040_ce` |
+| `lotus58` | `tweetydabird/lotus58` | `vial` | |
+| `lily58` | `lily58/r2g` | `vial` | An older `kbh` keymap also exists |
+
+### Procedure: build a wired keyboard
+
+1. Change to the `vial-qmk` directory.
+2. Run `./build-my-keyboard.sh <name>`, for example `./build-my-keyboard.sh totem`.
+3. Find the `.uf2` file in the repository root.
+
+For a keyboard that is not in the list, run `./build-keyboard.sh <path> [keymap]`.
+The keymap defaults to `vial`.
+
+Both scripts add the Homebrew ARM and AVR toolchains to `PATH`.
+A bare `make` command fails without them. Always use a script.
+
+## The Vial GUI backups — `vial/`
+
+A small repository of its own, on branch `main`. It holds the `.vil` files that
+I export from the Vial GUI. Each file is a live keymap, saved from the keyboard.
+
+`2026-08-14-wired.vil` is the **Sofle**. I confirmed this from the `uid` field.
+It matches `VIAL_KEYBOARD_UID` in `vial-qmk/keyboards/sofle/rev1`. The file has
+4 layers and 4 encoder entries.
+
+Remember the difference between the two Vial directories:
+
+| Directory | Purpose |
+| --- | --- |
+| `vial-qmk/` | Builds the firmware. This is C source code. |
+| `vial/` | Keeps the keymap that the Vial GUI wrote to the keyboard. |
+
+The remote is `git@github.com:timmattison/vial.git`. The repository is private.
+
+After the Vial GUI writes a keymap to a keyboard, export the `.vil` file into
+this directory, then commit it and push it. A keymap that lives only on the
+keyboard has no backup.
+
+## The upstream mirror — `qmk_firmware/`
+
+A fork of upstream QMK on branch `master`. It holds no commit of mine, and it
+holds only the `default` crkbd keymap. I build nothing from it. It is a
+reference copy. All of my QMK work lives in `vial-qmk`.
