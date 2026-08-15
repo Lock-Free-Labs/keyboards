@@ -4,8 +4,13 @@ This directory holds every keyboard firmware repository that I use.
 Start here. The full path is `~/code/keyboards`.
 
 This map is a private repository of its own, `git@github.com:timmattison/keyboards.git`.
-It tracks this file only. Each child directory below keeps its own history and
-its own remote, and `.gitignore` excludes every one of them.
+It tracks this file and `scripts/`. Each child directory below keeps its own
+history and its own remote, and `.gitignore` excludes every one of them.
+
+A script lives here only when it is about two children at the same time. No
+child repository can hold such a script, because no child can see its sibling.
+[`scripts/keymap-parity.ts`](scripts/keymap-parity.ts) is the one script of
+that kind today.
 
 ## Which repository do I want?
 
@@ -85,6 +90,41 @@ The remote is `git@github.com:timmattison/vial.git`. The repository is private.
 After the Vial GUI writes a keymap to a keyboard, export the `.vil` file into
 this directory, then commit it and push it. A keymap that lives only on the
 keyboard has no backup.
+
+## The two keymaps that must agree — `scripts/keymap-parity.ts`
+
+The wired Sofle and the wireless Corne carry the same keymap at every key
+position the two keyboards share. The Sofle holds 58 keys and 2 encoders. The
+Corne holds 42 keys. So 126 positions are shared, which is 42 positions on each
+of 3 layers.
+
+Two repositories hold the two halves of that claim, and neither one can see the
+other. This script reads both and reports every position where they part.
+
+| Command | Result |
+| --- | --- |
+| `./scripts/keymap-parity.ts --check` | Exit 1 if any shared position differs |
+| `./scripts/keymap-parity.ts --print` | The same, and print every position |
+| `./scripts/keymap-parity.ts --self-test` | Run the tests for the script itself |
+| `./scripts/keymap-parity.ts --check --keymap PATH` | Check one keymap file, in a worktree |
+
+The script compares the keymap only. It reads no timing value. The Sofle timing
+lives in the `settings` and `tap_dance` blocks of the export. The Corne timing
+lives in the `hm` behavior and in `corne.conf`. Read the section on the Sofle in
+[`zmk-config-corne/NOTES.md`](zmk-config-corne/NOTES.md) for the reason.
+
+The script fails closed. A QMK keycode with no translation stops the run, and so
+does a keymap that is missing a layer, a layer without 42 bindings, an export
+whose `uid` is not the Sofle's, and a wired keymap that reaches a layer the
+script does not know. A comparison that quietly skips a key reports "clean" for
+the wrong reason.
+
+CAUTION: A NEW EXPORT OF ANOTHER KEYBOARD IS NEVER COMPARED.
+THE SCRIPT TAKES THE NEWEST `.vil` FILE THAT CARRIES THE SOFLE `uid`.
+
+The 21 positions where the Sofle is transparent and the Corne holds a key are
+correct, and the script prints them as kept. Two of them carry the only route to
+a layer. `NOTES.md` in `zmk-config-corne` names them.
 
 ## The upstream mirror — `qmk_firmware/`
 
