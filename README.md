@@ -3,6 +3,10 @@
 This directory holds every keyboard firmware repository that I use.
 Start here. The full path is `~/code/keyboards`.
 
+This map is a private repository of its own, `git@github.com:timmattison/keyboards.git`.
+It tracks this file only. Each child directory below keeps its own history and
+its own remote, and `.gitignore` excludes every one of them.
+
 ## Which repository do I want?
 
 | I want to change this | Go to | Read this first |
