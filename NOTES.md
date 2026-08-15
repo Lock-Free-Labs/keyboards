@@ -7,7 +7,7 @@ This file records what my wireless Corne actually is, and why.
 
 | Part | What I use |
 | --- | --- |
-| Controller | `nice_nano_v2`, one in each half |
+| Controller | A nice!nano v2, one in each half. The board target is `nice_nano@2.0.0//zmk` |
 | Display | `nice_view`, through `nice_view_adapter`, on both halves |
 | Shields | `corne_left` and `corne_right` |
 | Layout | 3 rows of 6 columns for each half, plus 3 thumb keys for each half |
@@ -24,6 +24,38 @@ This file records what my wireless Corne actually is, and why.
 | `settings_reset` | A recovery image. Flash it to erase the saved Bluetooth profiles. |
 
 Only the **left** half talks to ZMK Studio. Plug the left half into the computer.
+
+### The board name carries a revision and a variant
+
+`config/west.yml` follows ZMK `main`, so this repository took Zephyr 4.1 when
+ZMK did. A board name now reads as `board@revision/soc/variant`, and the old
+name `nice_nano_v2` no longer resolves.
+
+| Was | Is |
+| --- | --- |
+| `nice_nano_v2` | `nice_nano@2.0.0//zmk` |
+
+The empty field between the two slashes is the SoC, which one board of this
+kind does not need. `nice_nano//zmk` also works, because 2.0.0 is the default
+revision today. I write the revision out, because a new default builds
+firmware for another controller without a word.
+
+Only boards changed. `corne_left`, `corne_right`, `nice_view`,
+`nice_view_adapter`, `settings_reset`, and the `studio-rpc-usb-uart` snippet
+all keep their names.
+
+The artifact names hold the board name, so they changed too. The `firmware`
+artifact of a green run holds these three files:
+
+| File | Flash it to |
+| --- | --- |
+| `corne_left nice_view_adapter nice_view-nice_nano@2.0.0__zmk-zmk.uf2` | The left half |
+| `corne_right nice_view_adapter nice_view-nice_nano@2.0.0__zmk-zmk.uf2` | The right half |
+| `settings_reset-nice_nano@2.0.0__zmk-zmk.uf2` | Either half, to erase the profiles |
+
+Each `/` of the board name becomes one `_` in a file name. This board name holds
+two slashes, because the SoC field between them is empty, so a file name holds
+`__`. Read the shield at the front of the name to tell the two halves apart.
 
 ## Configuration and the reason for each option
 
@@ -179,6 +211,58 @@ then `--check` on every push. Stale art turns the build red.
 The `build` job does not wait for the `keymap-art` job. The art is a comment,
 so stale art must never stop me from getting firmware. A red art check and a
 good `.uf2` file can happen together, and that is correct.
+
+## The tool that keeps the prose plain
+
+I write the prose in this repository in ASD-STE100 Simplified Technical
+English. Rule 3.4 of that standard approves three modal verbs: `can`, `will`,
+and `must`. `scripts/ste-check.ts` reads every file that git tracks and reports
+each unapproved modal, with its line and its column.
+
+| Word | Write this instead |
+| --- | --- |
+| `should` | `must`, or a plain instruction |
+| `may` | `can`, for permission and for ability |
+| `might` | `can`, or state the condition |
+| `would` | `will`, or write the sentence in the present tense |
+| `shall` | `must` |
+
+| Command | Result |
+| --- | --- |
+| `./scripts/ste-check.ts --check` | Exit 1 if a tracked file holds one of the five |
+| `./scripts/ste-check.ts --list` | Print every hit, exit 0 |
+| `./scripts/ste-check.ts --self-test` | Run the tests for the tool itself |
+
+A contraction fires too. `wouldn't`, `shouldn't`, and `shan't` each hold an
+unapproved modal, and rule 4.2 bans every contraction.
+
+The tool skips quoted technical text, because the standard does not cover it. A
+fenced code block and a backtick span are both quoted text, so a keycode name
+and a command in this file stay silent. The tool blanks each quoted span in
+place, so every reported column still points at the right character.
+
+`README.md` is out of scope. It came from KeyboardHoarders, as line 3 of this
+file says. The standard covers my prose, not the prose of another author. The
+tool also steps over bytes that are not text, and over an empty file such as
+`boards/shields/.gitkeep`.
+
+The tool tests the closed list of five words and nothing else. It makes no
+judgement about voice, about sentence length, or about the other rules of the
+standard. A text matcher cannot judge those honestly, and a guard that guesses
+is worse than no guard at all.
+
+The file list comes from `git ls-files`. A hardcoded list of directories goes
+blind to a new directory, and a blind guard prints the same word as a clean
+one. The tool stops with an error, and never with a clean report, if the file
+list comes out empty or if a listed file does not open.
+
+### GitHub Actions runs this check too
+
+The `ste` job in `.github/workflows/build.yml` runs `--self-test` and then
+`--check` on every push. The order matters: a broken tool and a real violation
+fail in the same way, so the tool proves itself first.
+
+The `build` job does not wait for the `ste` job either. Prose is not firmware.
 
 ## The history of the decisions
 

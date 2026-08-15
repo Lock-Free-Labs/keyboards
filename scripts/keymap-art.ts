@@ -251,7 +251,7 @@ export function parseLayers(source: string): Layer[] {
  * Return the keymap with every layer's art rebuilt from its bindings.
  *
  * This function is the single definition of correct. `--check` reports the
- * art as stale exactly when this function would change the file.
+ * art as stale exactly when this function changes the file.
  *
  * @param source The whole text of the keymap file.
  * @returns The text with correct art.
