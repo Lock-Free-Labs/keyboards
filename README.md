@@ -135,8 +135,8 @@ wireless side alone, so it never removes the need for `--root`.
 
 The script compares the keymap only. It reads no timing value. The Sofle timing
 lives in the `settings` and `tap_dance` blocks of the export. The Corne timing
-lives in the `hm` behavior and in `corne.conf`. Read the section on the Sofle in
-[`zmk-config-corne/NOTES.md`](zmk-config-corne/NOTES.md) for the reason.
+lives in the `hm` behavior and in `corne.conf`. The two firmwares write timing in
+forms that no comparison can line up, so the script leaves timing alone.
 
 The script fails closed. A QMK keycode with no translation stops the run, and so
 does a keymap that is missing a layer, a layer without 42 bindings, an export

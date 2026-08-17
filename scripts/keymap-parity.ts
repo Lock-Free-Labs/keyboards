@@ -167,7 +167,7 @@ const TRANSLATIONS: Record<string, string> = {
   "LSFT(KC_LBRACKET)": "kp LBRC",
   "LSFT(KC_RBRACKET)": "kp RBRC",
   // The Sofle symbol layer uses the keypad codes. The Corne uses the main row.
-  // The characters are the same. See NOTES.md in zmk-config-corne.
+  // Both send the same character, so these three codes compare as equal.
   KC_KP_MINUS: "kp MINUS",
   KC_KP_PLUS: "kp PLUS",
   KC_KP_EQUAL: "kp EQUAL",
