@@ -31,9 +31,13 @@ A CHANGE IN THE WRONG REPOSITORY DOES NOTHING TO THE KEYBOARD IN MY HANDS.
 
 ### I remember a left file and a right file. Which keyboard was that?
 
-Two of my keyboards give two files. The wireless Corne gives `corne_left` and
-`corne_right`, from GitHub Actions. The wired **Totem** gives a left build and a
-right build, because it defines `EE_HANDS`. No other keyboard of mine does.
+Three of my keyboards give two files:
+
+- The **wireless Corne** gives `corne_left` and `corne_right`, from GitHub Actions.
+- The **Totem** gives a left build and a right build. It defines `EE_HANDS`.
+- The **wired Corne** does the same, and for the same reason.
+
+The Sofle, the Lotus58, and the Lily58 each take one build for both halves.
 
 ## The wireless Corne — `zmk-config-corne/`
 
@@ -59,71 +63,87 @@ The branch is `vial`, not `master`.
 
 `build-my-keyboard.sh` is the list of what I actually build:
 
-| Name | Keyboard path | Keymap | Builds | Note |
-| --- | --- | --- | --- | --- |
-| `totem` | `geigeigeist/totem` | `vial` | **Two** | It defines `EE_HANDS`. Read the section below. |
-| `crkbd` | `crkbd/rev1` | `vial` | One | The **wired** Corne. Needs `CONVERT_TO=rp2040_ce`, and nobody confirmed that board yet — see [`TODO.md`](TODO.md) |
-| `sofle` | `sofle/rev1` | `bertotrackpad` | One | Needs `CONVERT_TO=rp2040_ce` |
-| `lotus58` | `tweetydabird/lotus58` | `vial` | One | |
-| `lily58` | `lily58/r2g` | `vial` | One | An older `kbh` keymap also exists |
+| Name | Keyboard path | Keymap | Builds | Bootloader | Firmware |
+| --- | --- | --- | --- | --- | --- |
+| `totem` | `geigeigeist/totem` | `vial` | **Two** | `rp2040` | `.uf2` |
+| `crkbd` | `crkbd/rev1` | `vial` | **Two** | `rp2040` through `CONVERT_TO=rp2040_ce`, and nobody confirmed that board yet — see [`TODO.md`](TODO.md) | `.uf2` |
+| `sofle` | `sofle/rev1` | `bertotrackpad` | One | `rp2040` through `CONVERT_TO=rp2040_ce` | `.uf2` |
+| `lotus58` | `tweetydabird/lotus58` | `vial` | One | `caterina` | `.hex` |
+| `lily58` | `lily58/r2g` | `vial` | One | `atmel-dfu` | `.hex` |
 
-### Why the Totem takes two builds
+The wired **Corne** is `crkbd`, not `corne`. The script refuses the name
+`corne`.
 
-`keyboards/geigeigeist/totem/config.h` defines `EE_HANDS`. Thus the Totem keeps
-its handedness in the emulated EEPROM of each half. The build writes that value,
-so each half needs a firmware of its own. This is the keyboard that gives me a
-left file and a right file. No other wired keyboard of mine defines `EE_HANDS`.
+### Why the Totem and the wired Corne take two builds
 
-`build-my-keyboard.sh` reads the same `config.h` files that QMK reads. It asks
-for a side when it finds `EE_HANDS`, and it refuses a side when it finds none.
-Thus the script never guesses, and I cannot flash a mirrored half by accident.
+Both define `EE_HANDS`, so both keep their handedness in the EEPROM of each
+half. The flash writes that value, so each half needs a firmware of its own.
 
-### Procedure: build a wired keyboard that takes one build
+The two definitions sit in different places, and that difference matters:
 
-1. Change to the `vial-qmk` directory.
-2. Run `./build-my-keyboard.sh <name>`, for example `./build-my-keyboard.sh sofle`.
-3. Find the `.uf2` file in the repository root.
-4. Put one half into the bootloader, then copy the file to the drive.
-5. Do the same steps for the other half.
+| Keyboard | Where `EE_HANDS` lives |
+| --- | --- |
+| Totem | `keyboards/geigeigeist/totem/config.h` |
+| Wired Corne | `keyboards/crkbd/keymaps/vial/config.h` |
 
-### Procedure: build and flash the Totem
+`crkbd/rev1` holds no `keymaps` directory. QMK looks beside the keyboard, then
+in each directory above it, and it takes the first keymap it finds. Thus
+`crkbd/rev1:vial` resolves to `keyboards/crkbd/keymaps/vial`.
+
+`build-my-keyboard.sh` resolves the keymap the same way, and it reads the same
+`config.h` files that QMK reads. It asks for a side when it finds `EE_HANDS`,
+and it refuses a side when it finds none. Thus the script never guesses.
+
+### Procedure: build and flash a keyboard that takes two builds
 
 CAUTION: FLASH THE LEFT BUILD TO THE LEFT HALF ONLY.
 THE WRONG HANDEDNESS MIRRORS ONE HALF OF THE KEYBOARD.
 
 1. Change to the `vial-qmk` directory.
-2. Run `./build-my-keyboard.sh totem left`.
-3. Plug the **left** half into the computer.
-4. Double-tap the reset button on the XIAO. The window is 500 ms.
-5. Wait. The build copies the firmware to the `RPI-RP2` drive itself.
-6. Run `./build-my-keyboard.sh totem right`, then repeat steps 3 thru 5.
+2. Run `./build-my-keyboard.sh <name> left`, for example `totem left` or
+   `crkbd left`.
+3. Disconnect the halves from each other, then plug the **left** half into the computer.
+4. Put that half into the bootloader. The table below gives the way.
+5. Wait. The build flashes that half itself, then it stops.
+6. Run `./build-my-keyboard.sh <name> right`, then repeat steps 3 thru 5.
+7. Reconnect the halves, then plug one half into the computer.
 
-A side runs the `uf2-split-left` or the `uf2-split-right` make target. That
-target builds the firmware and then flashes it. It waits for the drive, so
-step 2 comes before step 3.
+| Keyboard | Reach the bootloader | What the flash does |
+| --- | --- | --- |
+| Totem | Double-tap reset, in a 500 ms window | Copies the `.uf2` to the `RPI-RP2` drive |
+| Wired Corne | `QK_BOOT`, on layer 3 at the bottom-right key | Copies the `.uf2` to the `RPI-RP2` drive |
 
-`QK_BOOT` also reaches the bootloader. It sits on the `ADJUST` layer, at the
-top-left key.
+`QK_BOOT` also reaches the bootloader on the Totem. It sits on the `ADJUST`
+layer, at the top-left key.
+
+The Totem defines `RP2040_BOOTLOADER_DOUBLE_TAP_RESET`. The wired Corne does
+not, so a double-tap of reset does nothing on the Corne.
+
+The script picks the make target from the bootloader. Both keyboards reach
+`rp2040`, so both take `uf2-split-<side>`. That target passes
+`-DINIT_EE_HANDS_<SIDE>`, and that flag writes the handedness.
 
 The script renames each firmware to hold the side, for example
-`geigeigeist_totem_vial_left.uf2`. Without that step both builds write one name,
-and the second build overwrites the first.
+`geigeigeist_totem_vial_left.uf2` and `crkbd_rev1_vial_rp2040_ce_left.uf2`.
+Without that step both builds write one name, and the second build overwrites
+the first.
+
+### Procedure: build a keyboard that takes one build
+
+1. Change to the `vial-qmk` directory.
+2. Run `./build-my-keyboard.sh <name>`, for example `./build-my-keyboard.sh sofle`.
+3. Find the firmware in the repository root. The table above gives the extension.
+4. Put one half into the bootloader, then flash it.
+5. Do the same steps for the other half.
+
+The script builds a one-build keyboard, and it does not flash it. Only a side
+makes it flash, because only the split targets write the handedness. For the
+Sofle, copy the `.uf2` to the `RPI-RP2` drive. For the Lotus58 and the Lily58,
+run `make <path>:<keymap>:flash` from the `vial-qmk` directory.
 
 CAUTION: DO NOT FLASH `totem_vial_left.uf2` OR `totem_vial_right.uf2`.
 COMMIT `bc15637ae9` BROUGHT THEM FROM KEYBOARDHOARDERS UPSTREAM ON 2025-11-05.
 THEY HOLD THE KEYMAP OF SOMEBODY ELSE, NOT MINE.
-
-The Totem and the wired Corne define `EE_HANDS`, so each half needs its own
-run. Name the side, and run the script twice:
-
-```
-./build-my-keyboard.sh crkbd left
-./build-my-keyboard.sh crkbd right
-```
-
-A sided run also flashes that half, and it waits for the half to appear as a
-UF2 drive. The file that it keeps carries the side, such as
-`crkbd_rev1_vial_rp2040_ce_left.uf2`.
 
 For a keyboard that is not in the list, run `./build-keyboard.sh <path> [keymap]`.
 The keymap defaults to `vial`. That script takes no side.
@@ -132,7 +152,9 @@ Both scripts add the Homebrew ARM and AVR toolchains to `PATH`.
 A bare `make` command fails without them. Always use a script.
 
 `./test-build-my-keyboard.sh` tests `build-my-keyboard.sh`. It builds no
-firmware, because it puts a fake `make` on `PATH` and reads the target.
+firmware, because it puts a fake `make` on `PATH` and reads the target. It also
+runs every mapped keyboard against the real tree, so a keyboard that changes
+its bootloader or its keymap location cannot go unnoticed.
 
 ## The Vial GUI backups — `vial/`
 
