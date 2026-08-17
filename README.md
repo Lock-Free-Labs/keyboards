@@ -52,7 +52,7 @@ The branch is `vial`, not `master`.
 | Name | Keyboard path | Keymap | Note |
 | --- | --- | --- | --- |
 | `totem` | `geigeigeist/totem` | `vial` | |
-| `crkbd` | `crkbd/rev1` | `vial` | The **wired** Corne |
+| `crkbd` | `crkbd/rev1` | `vial` | The **wired** Corne. Needs `CONVERT_TO=rp2040_ce` |
 | `sofle` | `sofle/rev1` | `bertotrackpad` | Needs `CONVERT_TO=rp2040_ce` |
 | `lotus58` | `tweetydabird/lotus58` | `vial` | |
 | `lily58` | `lily58/r2g` | `vial` | An older `kbh` keymap also exists |
@@ -62,6 +62,18 @@ The branch is `vial`, not `master`.
 1. Change to the `vial-qmk` directory.
 2. Run `./build-my-keyboard.sh <name>`, for example `./build-my-keyboard.sh totem`.
 3. Find the `.uf2` file in the repository root.
+
+The Totem and the wired Corne define `EE_HANDS`, so each half needs its own
+run. Name the side, and run the script twice:
+
+```
+./build-my-keyboard.sh crkbd left
+./build-my-keyboard.sh crkbd right
+```
+
+A sided run also flashes that half, and it waits for the half to appear as a
+UF2 drive. The file that it keeps carries the side, such as
+`crkbd_rev1_vial_rp2040_ce_left.uf2`.
 
 For a keyboard that is not in the list, run `./build-keyboard.sh <path> [keymap]`.
 The keymap defaults to `vial`.
