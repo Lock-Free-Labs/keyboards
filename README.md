@@ -117,12 +117,21 @@ The DEF layer matches at all 42 positions, so no row and no half is out of line.
 The two keymaps live in their own repositories, `vial/` and `zmk-config-corne/`.
 A fix lands in one of those, never here. This script only names the positions.
 
+Run a command that gives no `--root` from `~/code/keyboards`:
+
 | Command | Result |
 | --- | --- |
-| `./scripts/keymap-parity.ts --check` | Exit 1 if any shared position differs |
+| `./scripts/keymap-parity.ts --check` | Compare, and name only what differs |
 | `./scripts/keymap-parity.ts --print` | The same, and print every position |
 | `./scripts/keymap-parity.ts --self-test` | Run the tests for the script itself |
-| `./scripts/keymap-parity.ts --check --keymap PATH` | Check one keymap file, in a worktree |
+| `./scripts/keymap-parity.ts --check --root ~/code/keyboards` | Compare from a worktree |
+| `./scripts/keymap-parity.ts --check --root ~/code/keyboards --keymap PATH` | Compare one keymap file, before it merges |
+
+`--root` names the directory that holds `vial/` and `zmk-config-corne/`. It
+defaults to the parent directory of the script. The child repositories are
+gitignored, so a worktree of this repository holds no `vial/` directory. Every
+run from a worktree needs `--root ~/code/keyboards`. `--keymap` changes the
+wireless side alone, so it never removes the need for `--root`.
 
 The script compares the keymap only. It reads no timing value. The Sofle timing
 lives in the `settings` and `tap_dance` blocks of the export. The Corne timing
