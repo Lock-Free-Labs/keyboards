@@ -498,6 +498,25 @@ function selfTest(): void {
   shortRow[0] = ["KC_A"];
   assert.throws(() => physicalRows(shortRow), /expected 6 columns/);
 
+  // MUTATION: an export that holds fewer layers than LAYER_PAIRS names must
+  // stop the run with the message the rest of this script gives, not die on a
+  // property of undefined. One fixture for each form a missing layer takes.
+  for (const [what, missing] of [
+    ["a layer past the end of the export", undefined],
+    ["a layer the export writes as null", null],
+  ] as const) {
+    assert.throws(
+      () => physicalRows(missing as unknown as string[][]),
+      /the export holds no such layer/,
+      `${what} stops the run`,
+    );
+  }
+  assert.throws(
+    () => sharedBindings(undefined as unknown as string[][]),
+    /the export holds no such layer/,
+    "the missing layer is named through sharedBindings too",
+  );
+
   // The shared keys are the 3 alpha rows and the inner 3 thumbs of each half.
   const thumbs = vilLayer();
   thumbs[4] = ["KC_A", "KC_B", "KC_C", "KC_D", "KC_E", "KC_F"];
