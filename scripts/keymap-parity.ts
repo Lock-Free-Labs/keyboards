@@ -549,17 +549,38 @@ export function failureReport(error: unknown, wantStack: boolean): string {
  * Say whether this module is the program that was run, and not one that was
  * imported.
  *
- * @param entry The path the program was started with, `process.argv[1]`.
+ * The two paths are compared through the files they name, never as text.
+ * `import.meta.url` always carries the resolved path of this module, while
+ * `process.argv[1]` carries whatever was typed. So the two disagree as text
+ * whenever the script is reached through a symlink, or through a second mount
+ * of the same disk — `/Users/timmattison/code` and `/Volumes/SamsungSSDs/code`
+ * are one directory here, and the first is the one this machine works through.
+ * Both were measured under `npx tsx` and both resolve to one file.
+ *
+ * The answer leans toward yes, because the two mistakes are not the same size.
+ * A yes on an import runs a comparison nobody asked for and says so out loud. A
+ * no when the script is the program runs nothing, prints nothing, and exits 0,
+ * which is this script reporting "clean" for the wrong reason. So anything this
+ * function cannot resolve is a yes.
+ *
+ * @param entry The path the program was started with, `process.argv[1]`. It is
+ *   undefined when nothing was started from a file, as under `node --eval`.
  * @param modulePath The path of this module.
  * @param real Resolves a path to the file it names. The tests pass their own.
- * @returns True to run the comparison.
+ * @returns True to run the comparison. False only when both paths resolve and
+ *   name different files, which is the one case that is certainly an import.
  */
 export function runsAsEntryPoint(
   entry: string | undefined,
   modulePath: string,
   real: (path: string) => string = realpathSync,
 ): boolean {
-  return entry === modulePath;
+  if (entry === undefined) return true;
+  try {
+    return real(entry) === real(modulePath);
+  } catch {
+    return true;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1108,4 +1129,10 @@ function main(): void {
   }
 }
 
-main();
+// This module exports the pieces of the comparison, so a file may one day
+// import `translate` or `compare` to test them from the outside. An import must
+// not set an exit code or read a keyboard, so the comparison runs only when
+// this file is the program. `runsAsEntryPoint` answers yes whenever it cannot
+// tell, so the worst it can do is compare when nobody asked — never stay quiet
+// and exit 0 when somebody did.
+if (runsAsEntryPoint(process.argv[1], fileURLToPath(import.meta.url))) main();
