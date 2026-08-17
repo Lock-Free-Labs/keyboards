@@ -537,6 +537,31 @@ function selfTest(): void {
   );
   assert.equal(sharedBindings(vilLayer()).length, SHARED_PER_LAYER, "42 shared keys");
 
+  // MUTATION: the tables that are written out by hand must hold the shape the
+  // derived counts assume. Nothing else reads these, and each one fails in
+  // silence: a short POSITION_NAMES leaves compare() naming an undefined
+  // position, a repeated name puts the report on the wrong key, a Corne name
+  // that no layer carries translates to `mo -1`, and a reachable Sofle layer
+  // with no pair is a layer that nobody compares at all.
+  assert.equal(POSITION_NAMES.length, SHARED_PER_LAYER, "one name for every shared position");
+  assert.equal(
+    new Set(POSITION_NAMES).size,
+    POSITION_NAMES.length,
+    "every position carries its own name, so the report names the key that moved",
+  );
+  for (const [sofleLayer, corneName] of LAYER_PAIRS) {
+    assert.ok(
+      CORNE_LAYERS.includes(corneName),
+      `LAYER_PAIRS sends Sofle layer ${sofleLayer} to ${corneName}, which is a layer of the keymap`,
+    );
+  }
+  for (const sofleLayer of SOFLE_REACHABLE_LAYERS) {
+    assert.ok(
+      LAYER_PAIRS.some((pair) => pair[0] === sofleLayer),
+      `the reachable Sofle layer ${sofleLayer} has a Corne layer to compare against`,
+    );
+  }
+
   // The uid must come from the text. A parse rounds it to another number.
   assert.equal(uidOf(`{"version": 1, "uid": ${SOFLE_UID}, "layout": []}`), SOFLE_UID, "uid as text");
   assert.notEqual(
