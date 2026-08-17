@@ -39,6 +39,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { inspect } from "node:util";
 import assert from "node:assert/strict";
 
 const VIAL_DIR = "vial";
@@ -484,6 +485,20 @@ export function parseArguments(args: readonly string[]): Arguments {
   };
 }
 
+/** Set this variable to any value to see the stack of a failure, not the line. */
+const STACK_VARIABLE = "KEYMAP_PARITY_STACK";
+
+/**
+ * Turn a caught failure into the text that stands on stderr.
+ *
+ * @param error What the run threw. A throw carries any value, not only an Error.
+ * @param wantStack True to give the stack instead of the one line.
+ * @returns The text to print.
+ */
+export function failureReport(error: unknown, wantStack: boolean): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -832,6 +847,32 @@ function selfTest(): void {
     );
   }
 
+  // A failure must reach the user as the line the script wrote, and no failure
+  // may take an exit code that means something else. One fixture for each form
+  // a thrown value arrives in, because a throw carries any value at all.
+  assert.equal(failureReport(new Error("boom"), false), "boom", "an Error gives its own words");
+  assert.match(
+    failureReport(new Error("boom"), true),
+    /boom[\s\S]*\n\s+at /,
+    `${STACK_VARIABLE} gives the stack under the words, for a bug that needs it`,
+  );
+  assert.match(
+    failureReport("boom", false),
+    /not an Error[\s\S]*boom/,
+    "a thrown string is named for what it is, and is still readable",
+  );
+  assert.match(
+    failureReport({ code: "ENOENT", path: "/vial" }, false),
+    /ENOENT[\s\S]*\/vial/,
+    "a thrown object keeps its fields, instead of reading [object Object]",
+  );
+  assert.match(failureReport(undefined, false), /not an Error[\s\S]*undefined/, "a thrown undefined");
+  assert.match(
+    failureReport(new Error(""), false),
+    /\S/,
+    "an Error with no message still names the place it came from, not a blank line",
+  );
+
   console.log("self-test: all assertions passed");
 }
 
@@ -890,7 +931,7 @@ function main(): void {
   try {
     given = parseArguments(process.argv.slice(2));
   } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
+    console.error(failureReport(error, process.env[STACK_VARIABLE] !== undefined));
     console.error(USAGE);
     process.exitCode = 2;
     return;
