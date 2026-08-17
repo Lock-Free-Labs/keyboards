@@ -92,7 +92,9 @@ in each directory above it, and it takes the first keymap it finds. Thus
 
 `build-my-keyboard.sh` resolves the keymap the same way, and it reads the same
 `config.h` files that QMK reads. It asks for a side when it finds `EE_HANDS`,
-and it refuses a side when it finds none. Thus the script never guesses.
+and it refuses a side when it finds none. Thus the script never guesses which
+firmware to build. It cannot tell which half is in the bootloader, so the
+caution below still applies.
 
 ### Procedure: build and flash a keyboard that takes two builds
 
