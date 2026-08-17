@@ -31,7 +31,7 @@
  * Give `--keymap` the path in a worktree to check a keymap before it merges.
  */
 import { readFileSync, readdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
@@ -272,11 +272,16 @@ export function uidOf(text: string): string {
  *
  * @param dir The directory that holds the `.vil` files.
  * @param read Reads a file. The tests pass their own.
+ * @param list Names the files of a directory. The tests pass their own.
  * @returns The path of the newest Sofle export.
  * @throws If the directory holds no export of the Sofle.
  */
-export function sofleExport(dir: string, read: (path: string) => string): string {
-  const files = readdirSync(dir)
+export function sofleExport(
+  dir: string,
+  read: (path: string) => string,
+  list: (path: string) => string[] = (path) => readdirSync(path),
+): string {
+  const files = list(dir)
     .filter((name) => name.endsWith(VIL_SUFFIX))
     .sort();
   if (files.length === 0) throw new Error(`no ${VIL_SUFFIX} file in ${dir}`);
@@ -405,6 +410,26 @@ function keymapFixture(names: readonly string[] = CORNE_LAYERS, bindings = SHARE
   return `/ {\n    keymap {\n        ${KEYMAP_NODE};\n\n${layers}\n    };\n};\n`;
 }
 
+/** The text of a `.vil` export that carries the given uid. */
+function vilFile(uid: string): string {
+  return `{"version": 1, "uid": ${uid}, "layout": []}`;
+}
+
+/** A directory of `.vil` files that stands only in the test, by name to text. */
+function fakeVialDir(files: Record<string, string>): {
+  read: (path: string) => string;
+  list: (path: string) => string[];
+} {
+  return {
+    read: (path) => {
+      const text = files[basename(path)];
+      if (text === undefined) throw new Error(`the test holds no file named ${basename(path)}`);
+      return text;
+    },
+    list: () => Object.keys(files),
+  };
+}
+
 function selfTest(): void {
   // One fixture for each form a keycode arrives in.
   assert.equal(translate("KC_TAB"), "kp TAB", "plain keycode");
@@ -455,6 +480,25 @@ function selfTest(): void {
     "JSON.parse loses the uid, so this script must read it as text",
   );
   assert.throws(() => uidOf("{}"), /holds no uid field/);
+
+  // MUTATION: a Sofle export named outside the date convention must stop the
+  // run. An undated name sorts after every dated one, so it would take the
+  // newest place by accident and the comparison would read a stale keymap.
+  const undated = fakeVialDir({
+    "2026-08-14-wired.vil": vilFile(SOFLE_UID),
+    "backup.vil": vilFile(SOFLE_UID),
+  });
+  assert.throws(
+    () => sofleExport(VIAL_DIR, undated.read, undated.list),
+    /backup\.vil.*does not start with its ISO date/,
+    "an undated Sofle export stops the run",
+  );
+  const lone = fakeVialDir({ "sofle.vil": vilFile(SOFLE_UID) });
+  assert.throws(
+    () => sofleExport(VIAL_DIR, lone.read, lone.list),
+    /sofle\.vil.*does not start with its ISO date/,
+    "the only Sofle export stops the run when it carries no date",
+  );
 
   // MUTATION: a keymap that is not this keyboard's must throw, not compare.
   assert.deepEqual(Object.keys(parseKeymap(keymapFixture())), [...CORNE_LAYERS], "all 5 layers");
