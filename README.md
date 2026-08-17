@@ -213,28 +213,43 @@ keyboard has no backup.
 ## The two keymaps that must agree — `scripts/keymap-parity.ts`
 
 The wired Sofle and the wireless Corne must carry the same keymap at every key
-position the two keyboards share. Today they do not. The Sofle holds 58 keys and
-2 encoders. The Corne holds 42 keys. So 126 positions are shared, which is 42
-positions on each of 3 layers.
+position the two keyboards share. The Sofle holds 58 keys and 2 encoders. The
+Corne holds 42 keys. So 126 positions are shared, which is 42 positions on each
+of 3 layers.
 
 Two repositories hold the two halves of that rule, and neither one can see the
 other. This script reads both and reports every position where they part.
 
-`--check` is red today. It reports 7 positions that differ:
+`--check` goes green with commit `ecc18d6` in `zmk-config-corne`. It compares
+126 positions and keeps 21 wireless-only keys.
 
-| Layer | Position | Wired Sofle | Wireless Corne |
-| --- | --- | --- | --- |
-| NAV | top TAB | `kp GRAVE` | `trans` |
-| NAV | top BSLH | `kp F12` | `trans` |
-| NAV | home S | `kp HOME` | `trans` |
-| NAV | home F | `kp END` | `trans` |
-| NAV | low N | `kp N0` | `trans` |
-| SYM | home J | `kp PLUS` | `kp EQUAL` |
-| SYM | low M | `kp EQUAL` | `kp PLUS` |
-
-The DEF layer matches at all 42 positions, so no row and no half is out of line.
 The two keymaps live in their own repositories, `vial/` and `zmk-config-corne/`.
 A fix lands in one of those, never here. This script only names the positions.
+
+### The 7 positions that parted, and how each one settled
+
+They parted once, and commit `ecc18d6` in `zmk-config-corne` closed all 7.
+The Corne moved, because the Sofle keymap changes only through the Vial app.
+
+| Layer | Position | The keymaps now agree on | It came from |
+| --- | --- | --- | --- |
+| NAV | top TAB | `kp GRAVE` | The Sofle. The Corne was transparent. |
+| NAV | top BSLH | `kp F12` | The Sofle. The Corne was transparent. |
+| NAV | home S | `kp HOME` | The Sofle. The Corne was transparent. |
+| NAV | home F | `kp END` | The Sofle. The Corne was transparent. |
+| NAV | low N | `kp N0` | The Sofle. The Corne was transparent. |
+| SYM | home J | `kp PLUS` | The Sofle. The Corne held `kp EQUAL`. |
+| SYM | low M | `kp EQUAL` | The Sofle. The Corne held `kp PLUS`. |
+
+`HOME` and `END` take the places of the Alt and Shift home row mods on the Corne
+NAV layer. The Sofle already behaves that way. Ctrl on `A` survives on both.
+
+The SYM change puts `-` and `+` side by side on the home row, so the low row
+stops being the shifted form of the row above it at that one key. I chose the
+same keys on both keyboards over the cleaner pattern on one.
+
+CAUTION: A GREEN `--check` MEANS THE TWO KEYMAP FILES AGREE, NOT THE TWO KEYBOARDS.
+THE CORNE CARRIES THE OLD KEYMAP UNTIL I FLASH BOTH HALVES.
 
 Run a command that gives no `--root` from `~/code/keyboards`:
 
