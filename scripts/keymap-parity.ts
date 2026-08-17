@@ -309,9 +309,20 @@ export function sofleExport(
 const LAYER_PATTERN = /(\w+)\s*\{\s*display-name = "[^"]+";[\s\S]*?bindings = <([\s\S]*?)>;/g;
 
 /**
+ * The two comment forms of devicetree. The block form goes first, so that a
+ * line comment marker inside a block comment cannot start a line comment.
+ */
+const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
+const LINE_COMMENT = /\/\/.*$/gm;
+
+/**
  * Read every layer of the ZMK keymap.
  *
- * @param source The whole text of `corne.keymap`.
+ * Comments of both devicetree forms go away before the bindings are read. The
+ * keymap draws its layers as line-comment art today, but either form can stand
+ * between two bindings, where its text would join a binding or count as one.
+ *
+ * @param source The whole text of `corne.keymap`, comments and all.
  * @returns The bindings of each layer, by layer name, without a leading `&`.
  * @throws If the layers are not the 5 layers this keyboard has.
  */
@@ -322,7 +333,8 @@ export function parseKeymap(source: string): Record<string, string[]> {
   const names: string[] = [];
   for (const match of source.slice(start).matchAll(LAYER_PATTERN)) {
     const bindings = match[2]
-      .replace(/\/\/.*$/gm, "")
+      .replace(BLOCK_COMMENT, "")
+      .replace(LINE_COMMENT, "")
       .split("&")
       .map((chunk) => chunk.trim())
       .filter((chunk) => chunk.length > 0);
