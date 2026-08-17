@@ -29,6 +29,12 @@ CAUTION: I OWN TWO CORNES, AND EACH ONE USES A DIFFERENT REPOSITORY.
 THE WIRELESS CORNE RUNS ZMK. THE WIRED CORNE RUNS QMK.
 A CHANGE IN THE WRONG REPOSITORY DOES NOTHING TO THE KEYBOARD IN MY HANDS.
 
+### I remember a left file and a right file. Which keyboard was that?
+
+Two of my keyboards give two files. The wireless Corne gives `corne_left` and
+`corne_right`, from GitHub Actions. The wired **Totem** gives a left build and a
+right build, because it defines `EE_HANDS`. No other keyboard of mine does.
+
 ## The wireless Corne — `zmk-config-corne/`
 
 ZMK, not QMK. Remote is `git@github.com:timmattison/zmk-config-corne.git`.
@@ -53,19 +59,59 @@ The branch is `vial`, not `master`.
 
 `build-my-keyboard.sh` is the list of what I actually build:
 
-| Name | Keyboard path | Keymap | Note |
-| --- | --- | --- | --- |
-| `totem` | `geigeigeist/totem` | `vial` | |
-| `crkbd` | `crkbd/rev1` | `vial` | The **wired** Corne. Needs `CONVERT_TO=rp2040_ce`, and nobody confirmed that board yet — see [`TODO.md`](TODO.md) |
-| `sofle` | `sofle/rev1` | `bertotrackpad` | Needs `CONVERT_TO=rp2040_ce` |
-| `lotus58` | `tweetydabird/lotus58` | `vial` | |
-| `lily58` | `lily58/r2g` | `vial` | An older `kbh` keymap also exists |
+| Name | Keyboard path | Keymap | Builds | Note |
+| --- | --- | --- | --- | --- |
+| `totem` | `geigeigeist/totem` | `vial` | **Two** | It defines `EE_HANDS`. Read the section below. |
+| `crkbd` | `crkbd/rev1` | `vial` | One | The **wired** Corne. Needs `CONVERT_TO=rp2040_ce`, and nobody confirmed that board yet — see [`TODO.md`](TODO.md) |
+| `sofle` | `sofle/rev1` | `bertotrackpad` | One | Needs `CONVERT_TO=rp2040_ce` |
+| `lotus58` | `tweetydabird/lotus58` | `vial` | One | |
+| `lily58` | `lily58/r2g` | `vial` | One | An older `kbh` keymap also exists |
 
-### Procedure: build a wired keyboard
+### Why the Totem takes two builds
+
+`keyboards/geigeigeist/totem/config.h` defines `EE_HANDS`. Thus the Totem keeps
+its handedness in the emulated EEPROM of each half. The build writes that value,
+so each half needs a firmware of its own. This is the keyboard that gives me a
+left file and a right file. No other wired keyboard of mine defines `EE_HANDS`.
+
+`build-my-keyboard.sh` reads the same `config.h` files that QMK reads. It asks
+for a side when it finds `EE_HANDS`, and it refuses a side when it finds none.
+Thus the script never guesses, and I cannot flash a mirrored half by accident.
+
+### Procedure: build a wired keyboard that takes one build
 
 1. Change to the `vial-qmk` directory.
-2. Run `./build-my-keyboard.sh <name>`, for example `./build-my-keyboard.sh totem`.
+2. Run `./build-my-keyboard.sh <name>`, for example `./build-my-keyboard.sh sofle`.
 3. Find the `.uf2` file in the repository root.
+4. Put one half into the bootloader, then copy the file to the drive.
+5. Do the same steps for the other half.
+
+### Procedure: build and flash the Totem
+
+CAUTION: FLASH THE LEFT BUILD TO THE LEFT HALF ONLY.
+THE WRONG HANDEDNESS MIRRORS ONE HALF OF THE KEYBOARD.
+
+1. Change to the `vial-qmk` directory.
+2. Run `./build-my-keyboard.sh totem left`.
+3. Plug the **left** half into the computer.
+4. Double-tap the reset button on the XIAO. The window is 500 ms.
+5. Wait. The build copies the firmware to the `RPI-RP2` drive itself.
+6. Run `./build-my-keyboard.sh totem right`, then repeat steps 3 thru 5.
+
+A side runs the `uf2-split-left` or the `uf2-split-right` make target. That
+target builds the firmware and then flashes it. It waits for the drive, so
+step 2 comes before step 3.
+
+`QK_BOOT` also reaches the bootloader. It sits on the `ADJUST` layer, at the
+top-left key.
+
+The script renames each firmware to hold the side, for example
+`geigeigeist_totem_vial_left.uf2`. Without that step both builds write one name,
+and the second build overwrites the first.
+
+CAUTION: DO NOT FLASH `totem_vial_left.uf2` OR `totem_vial_right.uf2`.
+COMMIT `bc15637ae9` BROUGHT THEM FROM KEYBOARDHOARDERS UPSTREAM ON 2025-11-05.
+THEY HOLD THE KEYMAP OF SOMEBODY ELSE, NOT MINE.
 
 The Totem and the wired Corne define `EE_HANDS`, so each half needs its own
 run. Name the side, and run the script twice:
@@ -80,10 +126,13 @@ UF2 drive. The file that it keeps carries the side, such as
 `crkbd_rev1_vial_rp2040_ce_left.uf2`.
 
 For a keyboard that is not in the list, run `./build-keyboard.sh <path> [keymap]`.
-The keymap defaults to `vial`.
+The keymap defaults to `vial`. That script takes no side.
 
 Both scripts add the Homebrew ARM and AVR toolchains to `PATH`.
 A bare `make` command fails without them. Always use a script.
+
+`./test-build-my-keyboard.sh` tests `build-my-keyboard.sh`. It builds no
+firmware, because it puts a fake `make` on `PATH` and reads the target.
 
 ## The Vial GUI backups — `vial/`
 
