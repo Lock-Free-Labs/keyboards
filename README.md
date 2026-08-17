@@ -138,14 +138,39 @@ lives in the `settings` and `tap_dance` blocks of the export. The Corne timing
 lives in the `hm` behavior and in `corne.conf`. The two firmwares write timing in
 forms that no comparison can line up, so the script leaves timing alone.
 
-The script fails closed. A QMK keycode with no translation stops the run, and so
-does a keymap that is missing a layer, a layer without 42 bindings, an export
-whose `uid` is not the Sofle's, and a wired keymap that reaches a layer the
-script does not know. A comparison that quietly skips a key reports "clean" for
-the wrong reason.
+The exit code is the answer, and each code means one thing:
 
-CAUTION: A NEW EXPORT OF ANOTHER KEYBOARD IS NEVER COMPARED.
-THE SCRIPT TAKES THE NEWEST `.vil` FILE THAT CARRIES THE SOFLE `uid`.
+| Code | Meaning |
+| --- | --- |
+| 0 | The two keymaps match at every shared position. |
+| 1 | They differ. The positions stand on stderr. |
+| 2 | The script could not answer. Bad usage, bad input, or a file it cannot read. |
+
+A caller must be able to tell 1 from 2. Parted keymaps are a keyboard to fix, and
+a script that could not answer is a script to fix.
+
+The script fails closed. Each of these stops the run with exit code 2:
+
+- A QMK keycode with no translation.
+- A keymap that is missing a layer.
+- A layer without 42 bindings.
+- An export that holds fewer layers than the script compares.
+- An export whose `uid` is not the Sofle's.
+- A Sofle export whose name does not start with its ISO date.
+- A wired keymap that reaches a layer the script does not know.
+- An option that carries no value, such as `--root` with nothing after it.
+
+A comparison that quietly skips a key reports "clean" for the wrong reason.
+
+A failure prints one line, and no stack. Set `KEYMAP_PARITY_STACK` to `1` to see
+the stack of a failure that needs it.
+
+CAUTION: THE SCRIPT COMPARES ONLY THE NEWEST `.vil` FILE THAT CARRIES THE SOFLE `uid`.
+NAME EVERY SOFLE EXPORT `YYYY-MM-DD-*`, BECAUSE THE DATE IS WHAT MAKES IT THE NEWEST.
+AN EXPORT OF ANOTHER KEYBOARD IS NEVER COMPARED, BECAUSE THE `uid` KEEPS IT OUT.
+
+A Sofle export with no date stops the run and names the file. An undated name
+sorts after every dated one, so it would take the newest place by accident.
 
 The 21 positions where the Sofle is transparent and the Corne holds a key are
 correct, and the script prints them as kept. Two of them carry the only route to
