@@ -220,15 +220,14 @@ of 3 layers.
 Two repositories hold the two halves of that rule, and neither one can see the
 other. This script reads both and reports every position where they part.
 
-`--check` goes green with commit `ecc18d6` in `zmk-config-corne`. It compares
-126 positions and keeps 21 wireless-only keys.
+`--check` is green. It compares 126 positions and keeps 21 wireless-only keys.
 
 The two keymaps live in their own repositories, `vial/` and `zmk-config-corne/`.
 A fix lands in one of those, never here. This script only names the positions.
 
 ### The 7 positions that parted, and how each one settled
 
-They parted once, and commit `ecc18d6` in `zmk-config-corne` closed all 7.
+They parted once, and commit `7a5cf04` in `zmk-config-corne` closed all 7.
 The Corne moved, because the Sofle keymap changes only through the Vial app.
 
 | Layer | Position | The keymaps now agree on | It came from |
