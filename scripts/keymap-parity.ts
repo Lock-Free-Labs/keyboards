@@ -495,6 +495,57 @@ function selfTest(): void {
   );
   assert.throws(() => uidOf("{}"), /holds no uid field/);
 
+  // The newest Sofle export wins, and the newest is the one that sorts last.
+  const many = fakeVialDir({
+    "2026-01-02-wired.vil": vilFile(SOFLE_UID),
+    "2026-08-14-wired.vil": vilFile(SOFLE_UID),
+    "2026-03-09-wired.vil": vilFile(SOFLE_UID),
+  });
+  assert.equal(
+    sofleExport(VIAL_DIR, many.read, many.list),
+    join(VIAL_DIR, "2026-08-14-wired.vil"),
+    "the last name lexically is the newest export",
+  );
+
+  // Another keyboard's export may sit in the same directory. The uid keeps it
+  // out, whatever it is named, even when its name sorts after every Sofle one.
+  const mixed = fakeVialDir({
+    "2026-08-14-wired.vil": vilFile(SOFLE_UID),
+    "zzz-other-keyboard.vil": vilFile("1"),
+  });
+  assert.equal(
+    sofleExport(VIAL_DIR, mixed.read, mixed.list),
+    join(VIAL_DIR, "2026-08-14-wired.vil"),
+    "an export with another uid is skipped, and its name is not this rule's business",
+  );
+
+  // A file that is not a `.vil` export is never read.
+  const noisy = fakeVialDir({
+    "2026-08-14-wired.vil": vilFile(SOFLE_UID),
+    "README.md": "this file holds no uid, so a read of it would throw",
+  });
+  assert.equal(
+    sofleExport(VIAL_DIR, noisy.read, noisy.list),
+    join(VIAL_DIR, "2026-08-14-wired.vil"),
+    "a file that is not an export is left alone",
+  );
+
+  // MUTATION: a directory with nothing to compare against must stop the run,
+  // never hand back a path. Both forms of nothing: no export at all, and no
+  // export of this keyboard.
+  const bareDir = fakeVialDir({});
+  assert.throws(
+    () => sofleExport(VIAL_DIR, bareDir.read, bareDir.list),
+    new RegExp(`no \\${VIL_SUFFIX} file in ${VIAL_DIR}`),
+    "a directory with no export stops the run",
+  );
+  const foreign = fakeVialDir({ "2026-08-14-other.vil": vilFile("1") });
+  assert.throws(
+    () => sofleExport(VIAL_DIR, foreign.read, foreign.list),
+    new RegExp(`no export in ${VIAL_DIR} carries the Sofle uid ${SOFLE_UID}`),
+    "a directory of other keyboards' exports stops the run",
+  );
+
   // MUTATION: a Sofle export named outside the date convention must stop the
   // run. An undated name sorts after every dated one, so it would take the
   // newest place by accident and the comparison would read a stale keymap.
