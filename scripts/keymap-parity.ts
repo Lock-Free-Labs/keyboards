@@ -1,12 +1,14 @@
 #!/usr/bin/env -S npx tsx
 /**
- * Prove that the wireless Corne keymap still matches the wired Sofle export.
+ * Say whether the wireless Corne keymap matches the wired Sofle export.
  *
  * The wired Sofle keymap lives in `vial/` as a Vial `.vil` export. The wireless
- * Corne keymap lives in `zmk-config-corne/config/corne.keymap`. On 2026-08-14 I
- * made the two agree at every key position the two keyboards share. Nothing
- * held them together after that, so an edit to either one could part them in
- * silence. This script is the thing that holds them together.
+ * Corne keymap lives in `zmk-config-corne/config/corne.keymap`. The two must
+ * carry the same keymap at every key position the two keyboards share. Today
+ * they do not, so `--check` is red. The README lists every position that
+ * differs. Nothing else holds the two keymaps together, so an edit to either
+ * one can part them in silence. This script names every position where they
+ * part, and the fix lands in the repository that holds the keymap.
  *
  * The Sofle holds 58 keys and 2 encoders. The Corne holds 42 keys. So 126
  * positions are shared, which is 42 positions on each of 3 layers.
