@@ -104,11 +104,18 @@ THE WRONG HANDEDNESS MIRRORS ONE HALF OF THE KEYBOARD.
 1. Change to the `vial-qmk` directory.
 2. Run `./build-my-keyboard.sh <name> left`, for example `totem left` or
    `crkbd left`.
-3. Disconnect the halves from each other, then plug the **left** half into the computer.
-4. Put that half into the bootloader. The table below gives the way.
-5. Wait. The build flashes that half itself, then it stops.
-6. Run `./build-my-keyboard.sh <name> right`, then repeat steps 3 thru 5.
-7. Reconnect the halves, then plug one half into the computer.
+3. Disconnect the halves from each other.
+4. Plug the **left** half into the computer.
+5. Put the left half into the bootloader. The table below gives the way.
+6. Wait. The build flashes the left half itself, then it stops.
+7. Run `./build-my-keyboard.sh <name> right`, for example `totem right` or
+   `crkbd right`.
+8. Disconnect the left half from the computer.
+9. Plug the **right** half into the computer.
+10. Put the right half into the bootloader. The table below gives the way.
+11. Wait. The build flashes the right half itself, then it stops.
+12. Reconnect the halves.
+13. Plug one half into the computer.
 
 | Keyboard | Reach the bootloader | What the flash does |
 | --- | --- | --- |
