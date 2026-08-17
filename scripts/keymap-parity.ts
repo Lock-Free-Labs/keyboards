@@ -218,9 +218,16 @@ export function layerReferences(layout: readonly (readonly (readonly string[])[]
  *
  * @param layer One layer of the `layout` block: 10 rows of 6 keycodes.
  * @returns 5 rows of 12 keycodes, left outer column first.
- * @throws If the layer is not the shape a Sofle export has.
+ * @throws If the layer is missing, or is not the shape a Sofle export has. An
+ *   export that holds fewer layers than `LAYER_PAIRS` names arrives here with
+ *   nothing, and a layer nobody read is a comparison nobody made.
  */
 export function physicalRows(layer: readonly (readonly string[])[]): string[][] {
+  if (!Array.isArray(layer)) {
+    throw new Error(
+      `expected ${SOFLE_ROWS * 2} matrix rows, got ${typeof layer} — the export holds no such layer`,
+    );
+  }
   if (layer.length !== SOFLE_ROWS * 2) {
     throw new Error(`expected ${SOFLE_ROWS * 2} matrix rows, got ${layer.length}`);
   }
@@ -240,6 +247,8 @@ export function physicalRows(layer: readonly (readonly string[])[]): string[][] 
  *
  * @param layer One layer of the `layout` block.
  * @returns 42 ZMK bindings, in the order the Corne keymap writes them.
+ * @throws If the layer is missing or is not the shape a Sofle export has, or if
+ *   a keycode has no translation.
  */
 export function sharedBindings(layer: readonly (readonly string[])[]): string[] {
   const rows = physicalRows(layer);
