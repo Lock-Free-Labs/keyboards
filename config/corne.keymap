@@ -53,21 +53,21 @@
             display-name = "NavNum";
 
             // ╭────────┬────────┬────────┬────────┬────────┬────────╮   ╭────────┬────────┬────────┬────────┬────────┬────────╮
-            // │   ▽    │   1    │   2    │   3    │   4    │   5    │   │   6    │   7    │   8    │   9    │   0    │   ▽    │
+            // │   `    │   1    │   2    │   3    │   4    │   5    │   │   6    │   7    │   8    │   9    │   0    │  F12   │
             // ├────────┼────────┼────────┼────────┼────────┼────────┤   ├────────┼────────┼────────┼────────┼────────┼────────┤
-            // │   ▽    │   ▽    │   ▽    │   ↑    │   ▽    │  PGUP  │   │   0    │   4    │   5    │   6    │   ▽    │   ▽    │
+            // │   ▽    │   ▽    │  HOME  │   ↑    │  END   │  PGUP  │   │   0    │   4    │   5    │   6    │   ▽    │   ▽    │
             // ├────────┼────────┼────────┼────────┼────────┼────────┤   ├────────┼────────┼────────┼────────┼────────┼────────┤
-            // │   ▽    │   ▽    │   ←    │   ↓    │   →    │  PGDN  │   │   ▽    │   1    │   2    │   3    │   ▽    │   ▽    │
+            // │   ▽    │   ▽    │   ←    │   ↓    │   →    │  PGDN  │   │   0    │   1    │   2    │   3    │   ▽    │   ▽    │
             // ╰────────┴────────┴────────┴────────┴────────┴────────╯   ╰────────┴────────┴────────┴────────┴────────┴────────╯
             //                             ╭────────┬────────┬────────╮   ╭────────┬────────┬────────╮
             //                             │   ▽    │   ▽    │   ▽    │   │ MO ADJ │   ▽    │   ▽    │
             //                             ╰────────┴────────┴────────╯   ╰────────┴────────┴────────╯
 
             bindings = <
-&trans  &kp N1  &kp N2    &kp N3        &kp N4           &kp N5           &kp N6  &kp N7  &kp N8  &kp N9  &kp N0  &trans
-&trans  &trans  &trans    &kp UP_ARROW  &trans           &kp PAGE_UP      &kp N0  &kp N4  &kp N5  &kp N6  &trans  &trans
-&trans  &trans  &kp LEFT  &kp DOWN      &kp RIGHT_ARROW  &kp PAGE_DOWN    &trans  &kp N1  &kp N2  &kp N3  &trans  &trans
-                          &trans        &trans           &trans           &mo 3   &trans  &trans
+&kp GRAVE  &kp N1  &kp N2    &kp N3        &kp N4           &kp N5           &kp N6  &kp N7  &kp N8  &kp N9  &kp N0  &kp F12
+&trans     &trans  &kp HOME  &kp UP_ARROW  &kp END          &kp PAGE_UP      &kp N0  &kp N4  &kp N5  &kp N6  &trans  &trans
+&trans     &trans  &kp LEFT  &kp DOWN      &kp RIGHT_ARROW  &kp PAGE_DOWN    &kp N0  &kp N1  &kp N2  &kp N3  &trans  &trans
+                             &trans        &trans           &trans           &mo 3   &trans  &trans
             >;
         };
 
@@ -77,9 +77,9 @@
             // ╭────────┬────────┬────────┬────────┬────────┬────────╮   ╭────────┬────────┬────────┬────────┬────────┬────────╮
             // │   ▽    │   !    │   @    │   #    │   $    │   %    │   │   ^    │   &    │   *    │   (    │   )    │   ▽    │
             // ├────────┼────────┼────────┼────────┼────────┼────────┤   ├────────┼────────┼────────┼────────┼────────┼────────┤
-            // │   ▽    │   ▽    │   ▽    │   ↑    │  LSFT  │   `    │   │   -    │   =    │   [    │   ]    │   \    │   ▽    │
+            // │   ▽    │   ▽    │   ▽    │   ↑    │  LSFT  │   `    │   │   -    │   +    │   [    │   ]    │   \    │   ▽    │
             // ├────────┼────────┼────────┼────────┼────────┼────────┤   ├────────┼────────┼────────┼────────┼────────┼────────┤
-            // │   ▽    │   ▽    │   ←    │   ↓    │   →    │   ~    │   │   _    │   +    │   {    │   }    │   |    │   ▽    │
+            // │   ▽    │   ▽    │   ←    │   ↓    │   →    │   ~    │   │   _    │   =    │   {    │   }    │   |    │   ▽    │
             // ╰────────┴────────┴────────┴────────┴────────┴────────╯   ╰────────┴────────┴────────┴────────┴────────┴────────╯
             //                             ╭────────┬────────┬────────╮   ╭────────┬────────┬────────╮
             //                             │   ▽    │   ▽    │MO EXTRA│   │   ▽    │   ▽    │   ▽    │
@@ -87,8 +87,8 @@
 
             bindings = <
 &trans  &kp EXCL  &kp AT          &kp HASH        &kp DLLR         &kp PRCNT    &kp CARET  &kp AMPS   &kp ASTRK  &kp LEFT_PARENTHESIS  &kp RPAR  &trans
-&trans  &trans    &trans          &kp UP_ARROW    &kp LEFT_SHIFT   &kp GRAVE    &kp MINUS  &kp EQUAL  &kp LBKT   &kp RBKT              &kp BSLH  &trans
-&trans  &trans    &kp LEFT_ARROW  &kp DOWN_ARROW  &kp RIGHT_ARROW  &kp TILDE    &kp UNDER  &kp PLUS   &kp LBRC   &kp RBRC              &kp PIPE  &trans
+&trans  &trans    &trans          &kp UP_ARROW    &kp LEFT_SHIFT   &kp GRAVE    &kp MINUS  &kp PLUS   &kp LBKT   &kp RBKT              &kp BSLH  &trans
+&trans  &trans    &kp LEFT_ARROW  &kp DOWN_ARROW  &kp RIGHT_ARROW  &kp TILDE    &kp UNDER  &kp EQUAL  &kp LBRC   &kp RBRC              &kp PIPE  &trans
                                   &trans          &trans           &mo 4        &trans     &trans     &trans
             >;
         };
