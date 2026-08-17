@@ -129,6 +129,61 @@ The outer columns hold `TAB`, `ESCAPE`, and `GRAVE` on the left. They hold
 
 I bound only 3 Bluetooth profiles. ZMK gives 5 by default.
 
+## The wired Sofle sets this keymap
+
+`~/code/keyboards/vial/2026-08-14-wired.vil` is the Vial export of my wired
+Sofle. On 2026-08-14 I made this keymap match that file at every key position
+the two keyboards share.
+
+The Sofle holds 58 keys and 2 encoders. The Corne holds 42 keys. So 126
+positions are shared, which is 42 positions on each of 3 layers. Sofle layer 0
+maps onto `DEF`, layer 2 maps onto `NAV`, and layer 3 maps onto `SYM`.
+
+I took the keymap only. I did not take the timing. Only the `layout` block of
+the `.vil` file is the keymap:
+
+- The `settings` block holds the QMK timing values.
+- The `tap_dance` block holds 8 entries that repeat the home row mods at 150 ms.
+  No Sofle layer binds one of them.
+- The `combo`, `key_override`, `alt_repeat_key`, and `macro` blocks are empty.
+
+The ZMK timing lives in the `hm` block of `corne.keymap` and in `corne.conf`.
+Both files keep their own values.
+
+### What this keymap keeps that the Sofle does not have
+
+The Sofle holds `KC_TRNS` at 21 shared positions where this keymap holds a real
+key. I kept all 21. Two of them carry the only route to a layer:
+
+| Position | Binding | Reason |
+| --- | --- | --- |
+| `NAV`, right inner thumb | `&mo 3` | The only route to `ADJ` and the Bluetooth keys |
+| `SYM`, left inner thumb | `&mo 4` | The only route to `EXTRA` |
+
+The other 19 are the `SYM` layer content that the Sofle leaves empty: the
+shifted number row, the left hand arrows, `LSFT`, `` ` ``, `~`, `\`, and `|`.
+
+CAUTION: A LITERAL COPY OF THE SOFLE KEYMAP ERASES `&mo 3` AND `&mo 4`.
+THAT LEAVES NO KEY THAT REACHES THE BLUETOOTH PROFILE KEYS.
+
+### What the Sofle holds and this Corne cannot
+
+| Sofle item | Result |
+| --- | --- |
+| The number row on layer 0 | The `NAV` top row already holds `1` thru `0` |
+| `F1` thru `F11` on layer 2 | `ADJ` already holds `F1` thru `F12` |
+| `KC_BTN1` and `KC_BTN2` | No home. `EXTRA` has mouse move and scroll, no click |
+| The outer thumbs, 4 modifier keys | No home. The home row mods give all 4 |
+| The encoder volume keys | No home |
+| The encoder wheel keys | `EXTRA` already holds `&msc SCRL_UP` and `&msc SCRL_DOWN` |
+| The trackpad | No home |
+| Layer 1, a Colemak-DH alphabet | Dead on the Sofle. No Sofle key binds it |
+
+The Sofle uses the keypad codes `KC_KP_MINUS`, `KC_KP_PLUS`, and `KC_KP_EQUAL`
+on its symbol layer. This keymap uses `&kp MINUS`, `&kp PLUS`, and `&kp EQUAL`.
+The characters are the same. An application that reads the keypad keys apart
+from the main row sees a difference.
+
 ## Procedure: change the keymap with ZMK Studio
 
 1. Open `zmk.studio`.
@@ -280,6 +335,7 @@ The commit messages are the record. The important ones:
 | `3f1edcd` | Raise the Bluetooth power, because of a disconnect problem |
 | `58dec5b` | Turn off the 2M PHY, to get better range |
 | `05b389d` | Remove the upstream files I do not use |
+| `375375f` | Match the wired Sofle keymap at every shared key position |
 
 ## Related repositories
 
