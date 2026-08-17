@@ -66,7 +66,9 @@
  * shape: each one stops the run with exit code 2 and names what it could not
  * resolve.
  */
-import { realpathSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
@@ -168,6 +170,42 @@ const BULLET_NAMES: Record<string, string> = {
   Lily58: "lily58",
 };
 
+/**
+ * The stand-in for `make`. It records the argv, and it writes the firmware file
+ * that the real make writes. It compiles nothing, and it reaches no network.
+ *
+ * QMK names the firmware in builddefs/build_keyboard.mk lines 29 to 44: the
+ * keyboard path with each slash as an underscore, then the keymap, then the
+ * converter when the build names one. This shim writes the same name, because
+ * `build-my-keyboard.sh` renames that file after the build.
+ *
+ * `MAKE_FORMAT` holds the extension. An empty value writes no file at all,
+ * which is what the first pass over each keyboard wants.
+ */
+const FAKE_MAKE = `#!/usr/bin/env bash
+set -u
+printf '%s' "$*" > "$MAKE_ARGV_FILE"
+if [ -z "$MAKE_FORMAT" ]; then exit 0; fi
+target=""
+converter=""
+for arg in "$@"; do
+    case "$arg" in
+        CONVERT_TO=*) converter=$(printf '%s' "$arg" | cut -d= -f2) ;;
+        *=*)          ;;
+        -*)           ;;
+        *)            if [ -z "$target" ]; then target="$arg"; fi ;;
+    esac
+done
+keyboard=$(printf '%s' "$target" | cut -d: -f1)
+keymap=$(printf '%s' "$target" | cut -d: -f2)
+base=$(printf '%s_%s' "$keyboard" "$keymap" | tr / _)
+if [ -n "$converter" ]; then base=$(printf '%s_%s' "$base" "$converter"); fi
+: > "$base.$MAKE_FORMAT"
+`;
+
+/** The line of `build-my-keyboard.sh` that refuses a build with no side. */
+const EE_HANDS_REFUSAL = "defines EE_HANDS";
+
 // ---------------------------------------------------------------------------
 // The truth, as the tree gives it
 // ---------------------------------------------------------------------------
@@ -243,8 +281,17 @@ export interface TwoFileSection {
  *   function maps no name. A silent empty list checks nothing at all.
  */
 export function mappedKeyboardNames(source: string): string[] {
-  void source;
-  return [];
+  const start = source.indexOf("get_keyboard_path()");
+  if (start < 0) throw new Error(`${BUILD_SCRIPT} holds no get_keyboard_path function — did it change shape?`);
+  const body = source.slice(start).split(/^\}/m)[0];
+  const names: string[] = [];
+  for (const match of body.matchAll(/^\s*([a-z0-9][a-z0-9_-]*)\)\s*echo "[^"]*"/gm)) {
+    names.push(match[1]);
+  }
+  if (names.length === 0) {
+    throw new Error(`get_keyboard_path in ${BUILD_SCRIPT} maps no keyboard — did it change shape?`);
+  }
+  return names;
 }
 
 /** What one `make` command line asks the build for. */
@@ -266,8 +313,28 @@ export interface MakeCall {
  *   comes from a build script of another shape, and nobody can read it.
  */
 export function parseMakeArgv(argv: string): MakeCall {
-  void argv;
-  return { keyboardPath: "", keymap: "", splitTarget: undefined, converter: undefined };
+  const words = argv.trim().split(/\s+/).filter((word) => word.length > 0);
+  let target = "";
+  let converter: string | undefined;
+  for (const word of words) {
+    const conversion = /^CONVERT_TO=(.+)$/.exec(word);
+    if (conversion) {
+      converter = conversion[1];
+      continue;
+    }
+    if (word.includes("=") || word.startsWith("-")) continue;
+    if (target.length === 0) target = word;
+  }
+  const parts = target.split(":");
+  if (target.length === 0 || parts.length < 2 || parts[0].length === 0 || parts[1].length === 0) {
+    throw new Error(`the build script called make with [${argv}], which names no keyboard and keymap`);
+  }
+  return {
+    keyboardPath: parts[0],
+    keymap: parts[1],
+    splitTarget: parts.length > 2 ? parts[2] : undefined,
+    converter,
+  };
 }
 
 /**
@@ -279,8 +346,13 @@ export function parseMakeArgv(argv: string): MakeCall {
  *   no build writes, and the README would then send the reader after it.
  */
 export function firmwareFormat(bootloader: string): string {
-  void bootloader;
-  return "";
+  const known = BOOTLOADER_FORMATS[bootloader];
+  if (known === undefined) {
+    throw new Error(
+      `the ${bootloader} bootloader maps to no firmware format — add it to BOOTLOADER_FORMATS`,
+    );
+  }
+  return known;
 }
 
 /**
@@ -295,8 +367,9 @@ export function firmwareFormat(bootloader: string): string {
  * @throws If the file sets no bootloader.
  */
 export function converterBootloader(source: string): string {
-  void source;
-  return "";
+  const match = /^\s*BOOTLOADER\s*:?=\s*(\S+)/m.exec(source);
+  if (!match) throw new Error("the converter.mk sets no BOOTLOADER — did QMK change shape?");
+  return match[1];
 }
 
 /**
@@ -307,8 +380,10 @@ export function converterBootloader(source: string): string {
  * @returns The value, or undefined when the report holds no such field.
  */
 export function qmkField(source: string, field: string): string | undefined {
-  void source;
-  void field;
+  for (const line of source.split("\n")) {
+    const mark = `${field}: `;
+    if (line.startsWith(mark)) return line.slice(mark.length).trim();
+  }
   return undefined;
 }
 
@@ -321,8 +396,14 @@ export function qmkField(source: string, field: string): string | undefined {
  *   the wireless Corne no place in the two-file count.
  */
 export function shieldNames(source: string): string[] {
-  void source;
-  return [];
+  const found = new Set<string>();
+  for (const match of source.matchAll(/^\s*-?\s*shield:\s*(.+)$/gm)) {
+    for (const word of match[1].trim().replace(/^["']|["']$/g, "").split(/\s+/)) {
+      if (word.length > 0) found.add(word);
+    }
+  }
+  if (found.size === 0) throw new Error(`${BUILD_YAML} names no shield — did it change shape?`);
+  return [...found];
 }
 
 /**
@@ -332,25 +413,33 @@ export function shieldNames(source: string): string[] {
  * @returns True when the matrix holds both the left shield and the right one.
  */
 export function zmkGivesTwoFiles(shields: readonly string[]): boolean {
-  void shields;
-  void CORNE_SHIELDS;
-  return false;
+  return CORNE_SHIELDS.every((shield) => shields.includes(shield));
 }
 
 // ---------------------------------------------------------------------------
 // The README
 // ---------------------------------------------------------------------------
 
+/** Cut one Markdown table line into its cells. An empty answer is no row. */
+function splitRow(line: string): string[] {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("|") || !trimmed.endsWith("|") || trimmed.length < 2) return [];
+  return trimmed.slice(1, -1).split("|").map((cell) => cell.trim());
+}
+
+/** Say whether every cell of a row is the dashes below a table header. */
+function isSeparator(cells: readonly string[]): boolean {
+  return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
+}
+
 /** Take the words of a cell, without the backticks and the bold marks. */
 export function plainCell(cell: string): string {
-  void cell;
-  return "";
+  return cell.replace(/[`*]/g, "").trim();
 }
 
 /** Take every backticked word of a cell, in the order the cell writes them. */
 export function backtickedTokens(cell: string): string[] {
-  void cell;
-  return [];
+  return [...cell.matchAll(/`([^`\n]+)`/g)].map((match) => match[1]);
 }
 
 /**
@@ -363,8 +452,40 @@ export function backtickedTokens(cell: string): string[] {
  *   table that nobody could read is a table that nobody checked.
  */
 export function parseKeyboardTable(readme: string): TableRow[] {
-  void readme;
-  return [];
+  const lines = readme.split("\n");
+  const headers: number[] = [];
+  for (const [index, line] of lines.entries()) {
+    const cells = splitRow(line);
+    if (cells.length === TABLE_COLUMNS.length && cells.every((cell, i) => cell === TABLE_COLUMNS[i])) {
+      headers.push(index);
+    }
+  }
+  if (headers.length === 0) {
+    throw new Error(`${README_NAME} holds no table with the columns ${TABLE_COLUMNS.join(", ")}`);
+  }
+  if (headers.length > 1) {
+    throw new Error(
+      `${README_NAME} holds ${headers.length} tables with the columns ${TABLE_COLUMNS.join(", ")} — ` +
+        "the script cannot tell which one holds the keyboards",
+    );
+  }
+  const header = headers[0];
+  if (!isSeparator(splitRow(lines[header + 1] ?? ""))) {
+    throw new Error(`${README_NAME} line ${header + 2}: the keyboard table has no dashes below its header`);
+  }
+  const rows: TableRow[] = [];
+  for (let index = header + 2; index < lines.length; index += 1) {
+    const cells = splitRow(lines[index]);
+    if (cells.length === 0) break;
+    if (cells.length !== TABLE_COLUMNS.length) {
+      throw new Error(
+        `${README_NAME} line ${index + 1}: the row holds ${cells.length} cells, and the table holds ${TABLE_COLUMNS.length}`,
+      );
+    }
+    rows.push({ line: index + 1, cells });
+  }
+  if (rows.length === 0) throw new Error(`${README_NAME}: the keyboard table holds no row`);
+  return rows;
 }
 
 /**
@@ -378,9 +499,14 @@ export function parseKeyboardTable(readme: string): TableRow[] {
  *   once for each line, because each line is a claim of its own.
  */
 export function firmwareNames(readme: string): NamedFirmware[] {
-  void readme;
-  void FIRMWARE_EXTENSIONS;
-  return [];
+  const pattern = new RegExp(`^[A-Za-z0-9][A-Za-z0-9_.-]*\\.(?:${FIRMWARE_EXTENSIONS.join("|")})$`);
+  const found: NamedFirmware[] = [];
+  for (const [index, line] of readme.split("\n").entries()) {
+    for (const token of backtickedTokens(line)) {
+      if (pattern.test(token)) found.push({ line: index + 1, name: token });
+    }
+  }
+  return found;
 }
 
 /**
@@ -391,9 +517,9 @@ export function firmwareNames(readme: string): NamedFirmware[] {
  * @throws If the word is no number word that this script knows.
  */
 export function numberWord(word: string): number {
-  void word;
-  void NUMBER_WORDS;
-  return 0;
+  const index = NUMBER_WORDS.findIndex((known) => known.toLowerCase() === word.toLowerCase());
+  if (index < 0) throw new Error(`"${word}" is no number word — the count sentence must start with one`);
+  return index + 1;
 }
 
 /**
@@ -404,8 +530,9 @@ export function numberWord(word: string): number {
  * @throws If the count is outside the words that this script knows.
  */
 export function wordForNumber(count: number): string {
-  void count;
-  return "";
+  const word = NUMBER_WORDS[count - 1];
+  if (word === undefined) throw new Error(`${count} has no number word — add it to NUMBER_WORDS`);
+  return word;
 }
 
 /**
@@ -420,9 +547,35 @@ export function wordForNumber(count: number): string {
  *   that is no number word, or a bullet with no bold name, or no bullet.
  */
 export function parseTwoFileSection(readme: string): TwoFileSection {
-  void readme;
-  void TWO_FILE_ANCHOR;
-  return { line: 0, word: "", count: 0, bullets: [] };
+  const lines = readme.split("\n");
+  const anchors: number[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (TWO_FILE_ANCHOR.test(line.trim())) anchors.push(index);
+  }
+  if (anchors.length === 0) {
+    throw new Error(`${README_NAME} holds no sentence of the form "<Count> of my keyboards give two files:"`);
+  }
+  if (anchors.length > 1) {
+    throw new Error(`${README_NAME} holds ${anchors.length} two-file count sentences, and the script reads one`);
+  }
+  const anchor = anchors[0];
+  const word = (TWO_FILE_ANCHOR.exec(lines[anchor].trim()) as RegExpExecArray)[1];
+  const bullets: NamedFirmware[] = [];
+  let index = anchor + 1;
+  while (index < lines.length && lines[index].trim().length === 0) index += 1;
+  for (; index < lines.length; index += 1) {
+    const line = lines[index].trim();
+    if (!line.startsWith("- ")) break;
+    const bold = /\*\*([^*]+)\*\*/.exec(line);
+    if (!bold) {
+      throw new Error(`${README_NAME} line ${index + 1}: the bullet names no keyboard in bold`);
+    }
+    bullets.push({ line: index + 1, name: bold[1].trim() });
+  }
+  if (bullets.length === 0) {
+    throw new Error(`${README_NAME} line ${anchor + 1}: the two-file count sentence has no bullet below it`);
+  }
+  return { line: anchor + 1, word, count: numberWord(word), bullets };
 }
 
 // ---------------------------------------------------------------------------
@@ -440,9 +593,9 @@ export function parseTwoFileSection(readme: string): TwoFileSection {
  * @returns The words, sorted, as the cell must hold them between backticks.
  */
 export function expectedBootloaderTokens(bootloader: string, converter: string | undefined): string[] {
-  void bootloader;
-  void converter;
-  return [];
+  const tokens = [bootloader];
+  if (converter !== undefined) tokens.push(`CONVERT_TO=${converter}`);
+  return tokens.sort();
 }
 
 /**
@@ -453,8 +606,7 @@ export function expectedBootloaderTokens(bootloader: string, converter: string |
  *   rename, because only they compile the side into the firmware.
  */
 export function hasSidedName(firmware: readonly string[]): boolean {
-  void firmware;
-  return false;
+  return firmware.some((name) => /_(?:left|right)\.[a-z0-9]+$/.test(name));
 }
 
 /**
@@ -468,17 +620,50 @@ export function hasSidedName(firmware: readonly string[]): boolean {
  *   builds, or no answer at all for one that somebody does.
  */
 export function compareTable(rows: readonly TableRow[], truths: readonly Truth[]): Difference[] {
-  void rows;
-  void truths;
-  void NAME_COLUMN;
-  void PATH_COLUMN;
-  void KEYMAP_COLUMN;
-  void BUILDS_COLUMN;
-  void BOOTLOADER_COLUMN;
-  void FIRMWARE_COLUMN;
-  void TWO_BUILDS;
-  void ONE_BUILD;
-  return [];
+  const byName = new Map<string, TableRow[]>();
+  for (const row of rows) {
+    const name = plainCell(row.cells[NAME_COLUMN]);
+    byName.set(name, [...(byName.get(name) ?? []), row]);
+  }
+  for (const [name, found] of byName) {
+    if (found.length > 1) {
+      throw new Error(
+        `${README_NAME}: the keyboard table holds ${found.length} rows for ${name}, and the script maps it once`,
+      );
+    }
+    if (!truths.some((truth) => truth.name === name)) {
+      throw new Error(
+        `${README_NAME} line ${found[0].line}: the table names ${name}, and ${BUILD_SCRIPT} maps no such keyboard`,
+      );
+    }
+  }
+  const differences: Difference[] = [];
+  for (const truth of truths) {
+    const found = byName.get(truth.name);
+    if (found === undefined) {
+      throw new Error(`${BUILD_SCRIPT} maps ${truth.name}, and the keyboard table of ${README_NAME} holds no row for it`);
+    }
+    const row = found[0];
+    const claims: readonly (readonly [number, string, string])[] = [
+      [PATH_COLUMN, plainCell(row.cells[PATH_COLUMN]), truth.keyboardPath],
+      [KEYMAP_COLUMN, plainCell(row.cells[KEYMAP_COLUMN]), truth.keymap],
+      [BUILDS_COLUMN, plainCell(row.cells[BUILDS_COLUMN]), truth.buildsTwo ? TWO_BUILDS : ONE_BUILD],
+      [
+        BOOTLOADER_COLUMN,
+        backtickedTokens(row.cells[BOOTLOADER_COLUMN]).sort().join(", "),
+        expectedBootloaderTokens(truth.bootloader, truth.converter).join(", "),
+      ],
+      [FIRMWARE_COLUMN, plainCell(row.cells[FIRMWARE_COLUMN]), `.${truth.format}`],
+    ];
+    for (const [column, claim, tree] of claims) {
+      if (claim === tree) continue;
+      differences.push({
+        line: row.line,
+        message: `the ${TABLE_COLUMNS[column]} cell of ${truth.name} says ${claim || "nothing"}, and the tree says ${tree}`,
+      });
+    }
+  }
+  return differences;
 }
 
 /**
@@ -492,10 +677,15 @@ export function compareTable(rows: readonly TableRow[], truths: readonly Truth[]
  *   and `UPSTREAM_FIRMWARE` is then out of date.
  */
 export function acceptedFirmwareNames(produced: readonly string[], present: readonly string[]): string[] {
-  void produced;
-  void present;
-  void UPSTREAM_FIRMWARE;
-  return [];
+  for (const name of UPSTREAM_FIRMWARE) {
+    if (!present.includes(name)) {
+      throw new Error(
+        `${UPSTREAM_FIRMWARE.join(" and ")} stand in UPSTREAM_FIRMWARE, and the tree holds no ${name} — ` +
+          "the warning in the README and this list both need an edit",
+      );
+    }
+  }
+  return [...new Set([...produced, ...UPSTREAM_FIRMWARE])];
 }
 
 /**
@@ -509,9 +699,23 @@ export function compareFirmwareNames(
   named: readonly NamedFirmware[],
   accepted: readonly string[],
 ): Difference[] {
-  void named;
-  void accepted;
-  return [];
+  const differences: Difference[] = [];
+  for (const claim of named) {
+    if (accepted.includes(claim.name)) continue;
+    differences.push({
+      line: claim.line,
+      message: `the README names ${claim.name}, and no build writes a file of that name`,
+    });
+  }
+  return differences;
+}
+
+/** Give the bold name that the README writes for one keyboard. */
+function bulletNameOf(keyboard: string): string {
+  for (const [bold, name] of Object.entries(BULLET_NAMES)) {
+    if (name === keyboard) return bold;
+  }
+  return keyboard;
 }
 
 /**
@@ -527,10 +731,40 @@ export function compareTwoFileSection(
   section: TwoFileSection,
   twoFileKeyboards: readonly string[],
 ): Difference[] {
-  void section;
-  void twoFileKeyboards;
-  void BULLET_NAMES;
-  return [];
+  const differences: Difference[] = [];
+  const named: string[] = [];
+  for (const bullet of section.bullets) {
+    const keyboard = BULLET_NAMES[bullet.name];
+    if (keyboard === undefined) {
+      throw new Error(
+        `${README_NAME} line ${bullet.line}: the bullet names the ${bullet.name}, ` +
+          "and BULLET_NAMES maps no such keyboard",
+      );
+    }
+    named.push(keyboard);
+    if (!twoFileKeyboards.includes(keyboard)) {
+      differences.push({
+        line: bullet.line,
+        message: `the bullet names the ${bullet.name}, and that keyboard gives one file`,
+      });
+    }
+  }
+  for (const keyboard of twoFileKeyboards) {
+    if (named.includes(keyboard)) continue;
+    differences.push({
+      line: section.line,
+      message: `the ${bulletNameOf(keyboard)} gives two files, and no bullet below this line names it`,
+    });
+  }
+  if (section.count !== twoFileKeyboards.length) {
+    differences.push({
+      line: section.line,
+      message:
+        `the count says ${section.word}, and ${twoFileKeyboards.length} keyboards give two files — ` +
+        `the word is ${wordForNumber(twoFileKeyboards.length)}`,
+    });
+  }
+  return differences;
 }
 
 // ---------------------------------------------------------------------------
@@ -603,9 +837,20 @@ export interface Arguments {
  *   asked about.
  */
 export function parseArguments(args: readonly string[]): Arguments {
-  void OPTION_PREFIX;
-  void VALUE_OPTIONS;
-  return { mode: args[0] ?? CHECK_MODE, root: undefined, branch: undefined };
+  const valueOf = (name: string): string | undefined => {
+    const index = args.indexOf(name);
+    if (index < 0) return undefined;
+    const value = args[index + 1];
+    if (value === undefined || value.length === 0 || value.startsWith(OPTION_PREFIX)) {
+      throw new Error(`${name} takes a value, and none follows it — write ${name} <value>`);
+    }
+    return value;
+  };
+  return {
+    mode: args.find((a) => a.startsWith(OPTION_PREFIX) && !VALUE_OPTIONS.includes(a)) ?? CHECK_MODE,
+    root: valueOf(ROOT_OPTION),
+    branch: valueOf(BRANCH_OPTION),
+  };
 }
 
 /**
@@ -621,9 +866,9 @@ export function parseArguments(args: readonly string[]): Arguments {
  * @returns The text to print. Never empty, whatever was thrown.
  */
 export function failureReport(error: unknown, wantStack: boolean): string {
-  void wantStack;
-  void NOT_AN_ERROR;
-  return inspect(error);
+  if (!(error instanceof Error)) return `${NOT_AN_ERROR} ${inspect(error)}`;
+  if (wantStack) return error.stack || error.message || inspect(error);
+  return error.message || error.stack || inspect(error);
 }
 
 /**
@@ -655,15 +900,53 @@ export function runsAsEntryPoint(
   modulePath: string,
   real: (path: string) => string = realpathSync,
 ): boolean {
-  void entry;
-  void modulePath;
-  void real;
-  return true;
+  if (entry === undefined) return true;
+  try {
+    return real(entry) === real(modulePath);
+  } catch {
+    return true;
+  }
 }
 
 // ---------------------------------------------------------------------------
 // The tree
 // ---------------------------------------------------------------------------
+
+/** What one run of a command gave back. */
+interface Ran {
+  readonly status: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/** Run one command, and give back what each stream held. */
+function run(command: string, args: readonly string[], options: { cwd?: string; env?: NodeJS.ProcessEnv }): Ran {
+  const result = spawnSync(command, [...args], {
+    cwd: options.cwd,
+    env: options.env ?? process.env,
+    encoding: "utf8",
+  });
+  if (result.error) {
+    throw new Error(`the run of ${command} failed: ${result.error.message}`);
+  }
+  return { status: result.status ?? 0, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+}
+
+/** Run one command, and stop the whole run when it fails. */
+function mustRun(command: string, args: readonly string[], options: { cwd?: string }): string {
+  const ran = run(command, args, options);
+  if (ran.status !== 0) {
+    throw new Error(`${command} ${args.join(" ")} failed with ${ran.status}: ${ran.stderr.trim() || ran.stdout.trim()}`);
+  }
+  return ran.stdout;
+}
+
+/** Every firmware file that stands in one directory, sorted by name. */
+function firmwareAt(directory: string): string[] {
+  return readdirSync(directory)
+    .filter((name) => FIRMWARE_EXTENSIONS.some((extension) => name.endsWith(`.${extension}`)))
+    .sort();
+}
 
 /** Everything that the tree says, for one branch of `vial-qmk`. */
 export interface Tree {
@@ -689,12 +972,160 @@ export interface Tree {
  *   bootloader maps to no format, or a build gives an answer nobody can read.
  */
 export function readTree(root: string, branch: string): Tree {
-  void root;
-  void VIAL_QMK_DIR;
-  void BUILD_SCRIPT;
-  void BUILD_YAML;
-  void ZMK_CORNE;
-  return { branch, truths: [], produced: [], present: [], twoFileKeyboards: [] };
+  const vialQmk = join(root, VIAL_QMK_DIR);
+  if (!existsSync(join(vialQmk, ".git"))) {
+    throw new Error(`${vialQmk} is no git repository — give the directory that holds it with ${ROOT_OPTION}`);
+  }
+  const buildYaml = join(root, BUILD_YAML);
+  if (!existsSync(buildYaml)) {
+    throw new Error(`${buildYaml} is absent — give the directory that holds ${ZMK_DIR} with ${ROOT_OPTION}`);
+  }
+  const branches = run("git", ["-C", vialQmk, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {});
+  if (branches.status !== 0) {
+    throw new Error(`${VIAL_QMK_DIR} holds no branch ${branch} — name the branch of the claims with ${BRANCH_OPTION}`);
+  }
+
+  const stamp = `${process.pid}-${process.hrtime.bigint()}`;
+  const sandbox = join(tmpdir(), `readme-claims-${stamp}`);
+  const worktree = join(sandbox, "tree");
+  const fakeBin = join(sandbox, "bin");
+  let cleaned = false;
+  const cleanUp = (): void => {
+    if (cleaned) return;
+    cleaned = true;
+    rmSync(sandbox, { recursive: true, force: true });
+    spawnSync("git", ["-C", vialQmk, "worktree", "prune"], { encoding: "utf8" });
+  };
+  process.on("exit", cleanUp);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => {
+      cleanUp();
+      process.exit(EXIT_BROKEN);
+    });
+  }
+
+  try {
+    mkdirSync(fakeBin, { recursive: true });
+    const makePath = join(fakeBin, "make");
+    writeFileSync(makePath, FAKE_MAKE);
+    chmodSync(makePath, 0o755);
+    mustRun("git", ["-C", vialQmk, "worktree", "add", "--detach", worktree, branch], {});
+
+    const argvFile = join(sandbox, "make-argv.txt");
+    const environment: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
+      MAKE_ARGV_FILE: argvFile,
+      QMK_HOME: worktree,
+    };
+
+    /** Run the build script once, and give back the argv that make received. */
+    const build = (args: readonly string[], format: string): { ran: Ran; argv: string } => {
+      rmSync(argvFile, { force: true });
+      const ran = run(`./${BUILD_SCRIPT}`, args, {
+        cwd: worktree,
+        env: { ...environment, MAKE_FORMAT: format },
+      });
+      const argv = existsSync(argvFile) ? readFileSync(argvFile, "utf8") : "";
+      return { ran, argv };
+    };
+
+    /** Ask the QMK CLI for one field of one keyboard. */
+    const askQmk = (keyboardPath: string, field: string): string | undefined => {
+      const ran = run("qmk", ["info", "-kb", keyboardPath, "-f", "text"], { cwd: worktree, env: environment });
+      return qmkField(ran.stdout, field);
+    };
+
+    const present = firmwareAt(worktree);
+    const names = mappedKeyboardNames(readFileSync(join(worktree, BUILD_SCRIPT), "utf8"));
+    const truths: Truth[] = [];
+
+    for (const name of names) {
+      const plain = build([name], "");
+      let call: MakeCall;
+      let buildsTwo: boolean;
+      if (plain.ran.status === 0 && plain.argv.length > 0) {
+        call = parseMakeArgv(plain.argv);
+        buildsTwo = false;
+      } else if (plain.ran.stderr.includes(EE_HANDS_REFUSAL)) {
+        const sided = build([name, "left"], "");
+        if (sided.argv.length === 0) {
+          throw new Error(`${BUILD_SCRIPT} ${name} left called no make: ${sided.ran.stderr.trim()}`);
+        }
+        call = parseMakeArgv(sided.argv);
+        buildsTwo = true;
+      } else {
+        throw new Error(`${BUILD_SCRIPT} ${name} gave no build: ${plain.ran.stderr.trim() || plain.ran.stdout.trim()}`);
+      }
+
+      let bootloader = askQmk(call.keyboardPath, "bootloader");
+      if (bootloader === undefined) {
+        throw new Error(
+          `the QMK CLI named no bootloader for ${call.keyboardPath} — ` +
+            `run 'qmk info -kb ${call.keyboardPath} -f text' in ${worktree} and read the error`,
+        );
+      }
+      if (call.converter !== undefined) {
+        const pinCompatible = askQmk(call.keyboardPath, "pin_compatible");
+        if (pinCompatible === undefined) {
+          throw new Error(
+            `${call.keyboardPath} converts to ${call.converter}, and the QMK CLI gives it no pin_compatible value`,
+          );
+        }
+        const converterMk = join("converters", `${pinCompatible}_to_${call.converter}`, "converter.mk");
+        const platforms = readdirSync(join(worktree, "platforms"))
+          .map((platform) => join(worktree, "platforms", platform, converterMk))
+          .filter((path) => existsSync(path));
+        if (platforms.length !== 1) {
+          throw new Error(
+            `${platforms.length} converters answer for ${pinCompatible}_to_${call.converter}, and QMK takes one`,
+          );
+        }
+        bootloader = converterBootloader(readFileSync(platforms[0], "utf8"));
+      }
+      const format = firmwareFormat(bootloader);
+
+      for (const stale of firmwareAt(worktree)) unlinkSync(join(worktree, stale));
+      const sides = buildsTwo ? [["left"], ["right"]] : [[]];
+      for (const side of sides) {
+        const made = build([name, ...side], format);
+        if (made.ran.status !== 0) {
+          throw new Error(`${BUILD_SCRIPT} ${[name, ...side].join(" ")} failed: ${made.ran.stderr.trim()}`);
+        }
+      }
+      const firmware = firmwareAt(worktree);
+      if (firmware.length === 0) {
+        throw new Error(`the build of ${name} left no firmware file, so nobody can name it`);
+      }
+
+      truths.push({
+        name,
+        keyboardPath: call.keyboardPath,
+        keymap: call.keymap,
+        converter: call.converter,
+        buildsTwo,
+        bootloader,
+        format,
+        firmware,
+      });
+    }
+
+    const shields = shieldNames(readFileSync(buildYaml, "utf8"));
+    const twoFileKeyboards = [
+      ...(zmkGivesTwoFiles(shields) ? [ZMK_CORNE] : []),
+      ...truths.filter((truth) => hasSidedName(truth.firmware)).map((truth) => truth.name),
+    ];
+
+    return {
+      branch,
+      truths,
+      produced: truths.flatMap((truth) => truth.firmware),
+      present,
+      twoFileKeyboards,
+    };
+  } finally {
+    cleanUp();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1295,11 +1726,44 @@ function selfTest(): void {
  *   a broken script must not read as a wrong README.
  */
 function check(root: string, readmePath: string, branch: string): number {
-  void readTree(root, branch);
-  void readmePath;
-  void README_NAME;
-  void DEFAULT_BRANCH;
-  return EXIT_BROKEN;
+  const tree = readTree(root, branch);
+  const readme = readFileSync(readmePath, "utf8");
+
+  const differences = [
+    ...compareTable(parseKeyboardTable(readme), tree.truths),
+    ...compareFirmwareNames(firmwareNames(readme), acceptedFirmwareNames(tree.produced, tree.present)),
+    ...compareTwoFileSection(parseTwoFileSection(readme), tree.twoFileKeyboards),
+  ].sort((a, b) => a.line - b.line);
+
+  console.log(`README claims vs. ${VIAL_QMK_DIR} (branch ${tree.branch})`);
+  console.log("");
+  const nameWidth = Math.max(...tree.truths.map((truth) => truth.name.length));
+  const bootWidth = Math.max(...tree.truths.map((truth) => truth.bootloader.length));
+  for (const truth of tree.truths) {
+    const row = differences.some((difference) => difference.message.includes(` of ${truth.name} `));
+    console.log(
+      `  ${truth.name.padEnd(nameWidth)}  builds=${truth.buildsTwo ? 2 : 1}` +
+        `  boot=${truth.bootloader.padEnd(bootWidth)}` +
+        `  fw=.${truth.format}` +
+        `  sided-name=${hasSidedName(truth.firmware) ? "yes" : "no "}` +
+        `  ${row ? "DIFFERS" : "OK"}`,
+    );
+  }
+  console.log("");
+  console.log(
+    `checked ${tree.truths.length} keyboards, ${firmwareNames(readme).length} firmware names, ` +
+      `and ${tree.twoFileKeyboards.length} keyboards that give two files`,
+  );
+
+  if (differences.length === 0) {
+    console.log(`every claim in ${readmePath} matches the tree`);
+    return EXIT_MATCH;
+  }
+  console.error(`\n${differences.length} claim(s) differ:`);
+  for (const difference of differences) {
+    console.error(`   ${README_NAME}:${String(difference.line).padStart(3)}  ${difference.message}`);
+  }
+  return EXIT_DIFFER;
 }
 
 /**
