@@ -415,9 +415,20 @@ function vilLayer(fill = "KC_TRNS"): string[][] {
   );
 }
 
-/** A ZMK keymap fixture with the given layer names and 42 bindings each. */
-function keymapFixture(names: readonly string[] = CORNE_LAYERS, bindings = SHARED_PER_LAYER): string {
-  const body = Array.from({ length: bindings }, () => "&trans").join(" ");
+/**
+ * A ZMK keymap fixture with the given layer names and 42 bindings each.
+ *
+ * `comment` stands between the first two bindings of every layer, which is
+ * where a comment does the most harm: it can join its text to a binding.
+ */
+function keymapFixture(
+  names: readonly string[] = CORNE_LAYERS,
+  bindings = SHARED_PER_LAYER,
+  comment = "",
+): string {
+  const keys = Array.from({ length: bindings }, () => "&trans");
+  if (comment.length > 0) keys.splice(1, 0, comment);
+  const body = keys.join(" ");
   const layers = names
     .map((n) => `        ${n} {\n            display-name = "${n}";\n\n            bindings = <\n${body}\n            >;\n        };`)
     .join("\n\n");
@@ -570,6 +581,27 @@ function selfTest(): void {
   assert.throws(() => parseKeymap("nothing here"), /did the keymap format change/);
   assert.throws(() => parseKeymap(keymapFixture(["DEF", "NAV"])), /expected the layers/);
   assert.throws(() => parseKeymap(keymapFixture(CORNE_LAYERS, 41)), /expected 42 bindings, got 41/);
+
+  // Devicetree holds two comment forms, and the keymap may carry either one.
+  // One fixture for each form a block comment arrives in. A comment that
+  // survives joins its text to a binding, or counts as a binding of its own.
+  // The count is the bindings the fixture writes itself: the last comment
+  // carries one binding of its own, between two comments, where a greedy match
+  // would swallow it.
+  const blockComments: readonly (readonly [string, number, string])[] = [
+    ["on one line", SHARED_PER_LAYER, "/* the thumb cluster */"],
+    ["over many lines", SHARED_PER_LAYER, "/*\n             * the thumb cluster\n             */"],
+    ["holding a line comment", SHARED_PER_LAYER, "/* the cluster // no line comment */"],
+    ["holding an ampersand", SHARED_PER_LAYER, "/* &kp SPACE stood here once */"],
+    ["on each side of a binding", SHARED_PER_LAYER - 1, "/* the first */ &trans /* the second */"],
+  ];
+  for (const [what, keys, comment] of blockComments) {
+    assert.deepEqual(
+      parseKeymap(keymapFixture(CORNE_LAYERS, keys, comment)).DEF,
+      blankLayer(),
+      `a block comment ${what} is no binding`,
+    );
+  }
 
   // A new reachable Sofle layer must show up, so nobody compares half a keymap.
   assert.deepEqual(layerReferences([vilLayer("MO(2)"), vilLayer("MO(3)")]), [2, 3], "layers reached");
