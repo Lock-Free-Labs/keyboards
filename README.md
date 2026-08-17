@@ -120,10 +120,14 @@ THE WRONG HANDEDNESS MIRRORS ONE HALF OF THE KEYBOARD.
 | Keyboard | Reach the bootloader | What the flash does |
 | --- | --- | --- |
 | Totem | Double-tap reset, in a 500 ms window | Copies the `.uf2` to the `RPI-RP2` drive |
-| Wired Corne | `QK_BOOT`, on layer 3 at the bottom-right key | Copies the `.uf2` to the `RPI-RP2` drive |
+| Wired Corne | Hold the `BOOT` button, then connect the half | Copies the `.uf2` to the `RPI-RP2` drive |
 
-`QK_BOOT` also reaches the bootloader on the Totem. It sits on the `ADJUST`
-layer, at the top-left key.
+`QK_BOOT` also reaches the bootloader, but only on the half that you connect
+to the computer. That half runs the keymap. On the Totem the key sits on the
+`ADJUST` layer, at the top-left key of the **left** half. On the wired Corne
+it sits on layer 3, at the bottom-right key of the **right** half. So each
+keyboard gives `QK_BOOT` on one half only, and the other half needs the
+method in the table above.
 
 The Totem defines `RP2040_BOOTLOADER_DOUBLE_TAP_RESET`. The wired Corne does
 not, so a double-tap of reset does nothing on the Corne.
