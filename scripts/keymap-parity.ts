@@ -798,6 +798,26 @@ function selfTest(): void {
     "an option nobody wrote has no value",
   );
 
+  // MUTATION: an option that takes a value must stop the run when none follows
+  // it. `--check --root` would otherwise check the default root, which is a
+  // check that nobody asked for, and it would report on the wrong keyboard.
+  // One fixture for each form a missing value takes.
+  const missingValues: readonly (readonly [string, string, readonly string[]])[] = [
+    ["nothing follows the option", ROOT_OPTION, [CHECK_MODE, ROOT_OPTION]],
+    ["the option stands alone", ROOT_OPTION, [ROOT_OPTION]],
+    ["another option follows", ROOT_OPTION, [ROOT_OPTION, PRINT_MODE]],
+    ["an empty value follows", ROOT_OPTION, [ROOT_OPTION, ""]],
+    ["the other option holds nothing", KEYMAP_OPTION, [PRINT_MODE, KEYMAP_OPTION]],
+    ["the mode follows the other option", KEYMAP_OPTION, [KEYMAP_OPTION, SELF_TEST_MODE]],
+  ];
+  for (const [what, option, args] of missingValues) {
+    assert.throws(
+      () => parseArguments(args),
+      new RegExp(`${option} takes a value`),
+      `${option} stops the run when ${what}`,
+    );
+  }
+
   console.log("self-test: all assertions passed");
 }
 
