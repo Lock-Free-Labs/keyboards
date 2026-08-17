@@ -16,7 +16,7 @@
  * export. The Corne timing lives in the `hm` behavior and in `corne.conf`.
  *
  * Usage:
- *   scripts/keymap-parity.ts --check      Exit 1 if the two keymaps differ.
+ *   scripts/keymap-parity.ts --check      Compare, and say only what differs.
  *   scripts/keymap-parity.ts --print      Print every position that differs.
  *   scripts/keymap-parity.ts --self-test  Run the tests for this script.
  *
@@ -26,6 +26,19 @@
  *   --root DIR      The directory that holds `vial/` and `zmk-config-corne/`.
  *                   It defaults to the parent directory of this script.
  *   --keymap FILE   One `corne.keymap` file, instead of the one under `--root`.
+ *
+ * The exit code is the answer, and each code means one thing:
+ *
+ *   0   The two keymaps match at every shared position.
+ *   1   They differ. The positions stand on stderr.
+ *   2   The script could not answer, so nobody knows whether they match. Bad
+ *       usage, a keymap of another shape, a missing or unreadable file, a
+ *       keycode with no translation. The reason stands on stderr as one line.
+ *
+ * A caller must be able to tell 1 from 2: parted keymaps are a keyboard to fix,
+ * and a script that could not answer is a script to fix. So no failure of the
+ * script itself may leave through Node, which would print a stack over the
+ * message and exit 1. Set `KEYMAP_PARITY_STACK` to see the stack as well.
  *
  * An option with no value stops the run with a usage error and exit code 2. A
  * value is missing when nothing follows the option, when the next argument is
@@ -439,8 +452,33 @@ const KEYMAP_OPTION = "--keymap";
 /** The options that take a value, so the mode is never one of them. */
 const VALUE_OPTIONS = [ROOT_OPTION, KEYMAP_OPTION];
 
-/** The one line that names the whole command line, for every usage error. */
-const USAGE = `use ${CHECK_MODE}, ${PRINT_MODE}, or ${SELF_TEST_MODE}, with ${ROOT_OPTION} DIR or ${KEYMAP_OPTION} FILE`;
+/**
+ * The three answers this script gives, as exit codes. A caller reads these, so
+ * they are a contract: every one of them means one thing and nothing else.
+ *
+ * The whole point of the third one is that a caller can tell the keymaps
+ * parting from the tool breaking. A run that dies on its own would otherwise
+ * take the code that means "they differ", and a caller would file a keyboard
+ * bug against a broken script.
+ */
+const EXIT_MATCH = 0;
+const EXIT_DIFFER = 1;
+const EXIT_BROKEN = 2;
+
+/** Set this variable to any value to see the stack of a failure, not the line. */
+const STACK_VARIABLE = "KEYMAP_PARITY_STACK";
+
+/** What stands before a thrown value that no `catch` can read as an Error. */
+const NOT_AN_ERROR = "the run threw a value that is not an Error:";
+
+/** The lines that name the whole command line, for every usage error. */
+const USAGE = [
+  `use ${CHECK_MODE}, ${PRINT_MODE}, or ${SELF_TEST_MODE}, with ${ROOT_OPTION} DIR or ${KEYMAP_OPTION} FILE`,
+  `exit ${EXIT_MATCH}: the two keymaps match. ` +
+    `exit ${EXIT_DIFFER}: they differ. ` +
+    `exit ${EXIT_BROKEN}: the script could not answer.`,
+  `set ${STACK_VARIABLE} to see the stack of a failure.`,
+].join("\n");
 
 /** One command line, as written, before a path is resolved against anything. */
 export interface Arguments {
@@ -485,18 +523,26 @@ export function parseArguments(args: readonly string[]): Arguments {
   };
 }
 
-/** Set this variable to any value to see the stack of a failure, not the line. */
-const STACK_VARIABLE = "KEYMAP_PARITY_STACK";
-
 /**
  * Turn a caught failure into the text that stands on stderr.
  *
- * @param error What the run threw. A throw carries any value, not only an Error.
- * @param wantStack True to give the stack instead of the one line.
- * @returns The text to print.
+ * Every message this script writes says what went wrong and what to do about
+ * it, and a stack buries all of it. So the report gives the words alone. The
+ * stack is not thrown away: `KEYMAP_PARITY_STACK` brings it back for the
+ * failure that needs it, which is the failure nobody wrote a message for.
+ *
+ * A throw carries any value at all, not only an Error, and `String` turns most
+ * of those into `[object Object]`. So a value that is not an Error goes through
+ * `inspect`, which keeps its fields, and is named for what it is.
+ *
+ * @param error What the run threw.
+ * @param wantStack True to give the stack under the words.
+ * @returns The text to print. Never empty, whatever was thrown.
  */
 export function failureReport(error: unknown, wantStack: boolean): string {
-  return error instanceof Error ? error.message : String(error);
+  if (!(error instanceof Error)) return `${NOT_AN_ERROR} ${inspect(error)}`;
+  if (wantStack) return error.stack || error.message || inspect(error);
+  return error.message || error.stack || inspect(error);
 }
 
 // ---------------------------------------------------------------------------
@@ -880,7 +926,19 @@ function selfTest(): void {
 // Entry point
 // ---------------------------------------------------------------------------
 
-/** Read both keyboards and compare every layer they share. */
+/**
+ * Read both keyboards and compare every layer they share.
+ *
+ * @param root The directory that holds `vial/` and `zmk-config-corne/`.
+ * @param keymapPath The `corne.keymap` file to compare against.
+ * @param print True to name every wireless-only key that the comparison keeps.
+ * @returns `EXIT_MATCH` when the two keymaps agree at every shared position,
+ *   and `EXIT_DIFFER` when any position differs.
+ * @throws If the comparison cannot be made: a directory with no export of this
+ *   keyboard, a keymap of another shape, a keycode with no translation. The
+ *   caller turns any of these into `EXIT_BROKEN`, which is never `EXIT_DIFFER`:
+ *   a broken script must not read as parted keymaps.
+ */
 function run(root: string, keymapPath: string, print: boolean): number {
   const read = (path: string): string => readFileSync(path, "utf8");
   const exportPath = sofleExport(join(root, VIAL_DIR), read);
@@ -917,45 +975,61 @@ function run(root: string, keymapPath: string, print: boolean): number {
 
   if (mismatches.length === 0) {
     console.log("the two keymaps match at every shared position");
-    return 0;
+    return EXIT_MATCH;
   }
   console.error(`\n${mismatches.length} position(s) differ:`);
   for (const m of mismatches) {
     console.error(`   ${m.layer.padEnd(4)} ${m.position.padEnd(12)} wired ${m.wired} / wireless ${m.wireless}`);
   }
-  return 1;
+  return EXIT_DIFFER;
 }
 
+/**
+ * Read the command line, do what it asks, and set the exit code.
+ *
+ * Every failure of the script itself lands in one `catch` here, which is what
+ * makes `EXIT_DIFFER` mean parted keymaps and nothing else. Without it, a throw
+ * leaves through Node, which prints the stack over the message the script
+ * wrote and exits 1 — the code that already means the keyboards differ.
+ */
 function main(): void {
+  const wantStack = process.env[STACK_VARIABLE] !== undefined;
   let given: Arguments;
   try {
     given = parseArguments(process.argv.slice(2));
   } catch (error) {
-    console.error(failureReport(error, process.env[STACK_VARIABLE] !== undefined));
+    console.error(failureReport(error, wantStack));
     console.error(USAGE);
-    process.exitCode = 2;
+    process.exitCode = EXIT_BROKEN;
     return;
   }
-  const root =
-    given.root !== undefined
-      ? resolve(given.root)
-      : resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const keymapPath = given.keymap !== undefined ? resolve(given.keymap) : join(root, KEYMAP_PATH);
 
-  switch (given.mode) {
-    case SELF_TEST_MODE:
-      selfTest();
-      return;
-    case CHECK_MODE:
-      process.exitCode = run(root, keymapPath, false);
-      return;
-    case PRINT_MODE:
-      process.exitCode = run(root, keymapPath, true);
-      return;
-    default:
-      console.error(`unknown mode ${given.mode}`);
-      console.error(USAGE);
-      process.exitCode = 2;
+  try {
+    const root =
+      given.root !== undefined
+        ? resolve(given.root)
+        : resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const keymapPath = given.keymap !== undefined ? resolve(given.keymap) : join(root, KEYMAP_PATH);
+
+    switch (given.mode) {
+      case SELF_TEST_MODE:
+        selfTest();
+        process.exitCode = EXIT_MATCH;
+        return;
+      case CHECK_MODE:
+        process.exitCode = run(root, keymapPath, false);
+        return;
+      case PRINT_MODE:
+        process.exitCode = run(root, keymapPath, true);
+        return;
+      default:
+        console.error(`unknown mode ${given.mode}`);
+        console.error(USAGE);
+        process.exitCode = EXIT_BROKEN;
+    }
+  } catch (error) {
+    console.error(failureReport(error, wantStack));
+    process.exitCode = EXIT_BROKEN;
   }
 }
 
