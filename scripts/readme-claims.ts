@@ -1,0 +1,1355 @@
+#!/usr/bin/env -S npx tsx
+/**
+ * Say whether the README's claims about the wired keyboards match the tree.
+ *
+ * `README.md` names five wired keyboards, the bootloader of each one, and the
+ * firmware file that each build leaves. `vial-qmk/build-my-keyboard.sh` holds
+ * the truth. Nothing else holds the two together, so a change to the build
+ * script leaves the README wrong in silence.
+ *
+ * One difference matters more than the rest. "Two builds" and "two files" are
+ * different properties. A ChibiOS board compiles the side into the firmware, so
+ * the two halves hold different bytes and the build keeps a file for each half.
+ * An AVR board sends the side through the programmer, so both halves take one
+ * file. The wired Corne needs two builds and leaves one file. A README that
+ * names `crkbd_rev1_vial_left.hex` sends the reader after a file that no build
+ * writes.
+ *
+ * The script compiles no firmware. It puts a fake `make` on `PATH`, runs the
+ * real `build-my-keyboard.sh`, and reads the target that the script chose.
+ * `vial-qmk/test-build-my-keyboard.sh` invented that trick, and this script
+ * reuses it. The QMK CLI answers for the bootloader, because QMK resolves
+ * `development_board` into a processor and a bootloader. This script repeats no
+ * part of that table.
+ *
+ * The run happens in a temporary detached worktree of the branch. `vial-qmk`
+ * often holds work in flight on another branch, and the claims describe the
+ * `vial` branch. So this script reads the branch through a worktree of its own,
+ * and it never touches the working tree or the index of `vial-qmk`. The
+ * worktree goes away again, whether the run passes, fails, or stops.
+ *
+ * Usage:
+ *   scripts/readme-claims.ts --check      Compare, and say only what differs.
+ *   scripts/readme-claims.ts --self-test  Run the tests for this script.
+ *
+ * Two options change what the script reads. Each one takes the value that
+ * follows it:
+ *
+ *   --root DIR      The directory that holds `vial-qmk/` and
+ *                   `zmk-config-corne/`. It defaults to the parent directory of
+ *                   this script.
+ *   --branch NAME   The `vial-qmk` branch that the claims describe. It defaults
+ *                   to `vial`.
+ *
+ * The script always reads the `README.md` beside this script, never one below
+ * `--root`. A worktree holds the README to check, and the child repositories
+ * are gitignored. So a run from a worktree needs `--root ~/code/keyboards`, and
+ * it still checks the README of the worktree.
+ *
+ * The exit code is the answer, and each code means one thing:
+ *
+ *   0   Every claim matches the tree.
+ *   1   A claim differs. The claims stand on stderr, each with its README line.
+ *   2   The script could not answer, so nobody knows whether the claims match.
+ *       Bad usage, a missing repository, a branch that does not resolve, a
+ *       bootloader with no known firmware format, a table of another shape.
+ *       The reason stands on stderr as one line.
+ *
+ * A caller must be able to tell 1 from 2: a wrong README is a README to fix,
+ * and a script that could not answer is a script to fix. So no failure of the
+ * script itself may leave through Node, which would print a stack over the
+ * message and exit 1. Set `README_CLAIMS_STACK` to see the stack as well.
+ *
+ * The script fails closed. It reports "clean" for nothing that it could not
+ * read. A keyboard with no row, a row with no keyboard, a bootloader that maps
+ * to no firmware format, a `build.yaml` with no shield, a table of another
+ * shape: each one stops the run with exit code 2 and names what it could not
+ * resolve.
+ */
+import { realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { inspect } from "node:util";
+import assert from "node:assert/strict";
+
+/** The child repositories, and the files this script reads from each one. */
+const VIAL_QMK_DIR = "vial-qmk";
+const ZMK_DIR = "zmk-config-corne";
+const BUILD_SCRIPT = "build-my-keyboard.sh";
+const BUILD_YAML = join(ZMK_DIR, "build.yaml");
+const README_NAME = "README.md";
+
+/** The `vial-qmk` branch that the README describes. */
+const DEFAULT_BRANCH = "vial";
+
+/** The two shields that give the wireless Corne a file for each half. */
+const CORNE_SHIELDS = ["corne_left", "corne_right"] as const;
+
+/** The extensions that a QMK build writes, and that the README names. */
+const FIRMWARE_EXTENSIONS = ["uf2", "hex", "bin"] as const;
+
+/**
+ * The firmware format of each bootloader that this repository can reach.
+ *
+ * QMK sets the format in three places. platforms/avr/bootloader.mk:40 defaults
+ * the AVR boards to hex. platforms/chibios/bootloader.mk:40 defaults the
+ * ChibiOS boards to bin, and lines 118 and 124 raise tinyuf2 and uf2boot to
+ * uf2. platforms/chibios/mcu_selection.mk:176 raises every RP2040 board to uf2,
+ * which covers the rp2040 bootloader.
+ *
+ * The keys are the keys of the same case block in `build-my-keyboard.sh`, which
+ * maps a bootloader to a split flash target. A bootloader outside this table
+ * stops the run. A guess here would name a file that no build writes.
+ */
+const BOOTLOADER_FORMATS: Record<string, string> = {
+  rp2040: "uf2",
+  tinyuf2: "uf2",
+  uf2boot: "uf2",
+  caterina: "hex",
+  "atmel-dfu": "hex",
+  "lufa-dfu": "hex",
+  "qmk-dfu": "hex",
+  "stm32-dfu": "bin",
+  "apm32-dfu": "bin",
+  "gd32v-dfu": "bin",
+};
+
+/**
+ * The firmware files that the README names, and that no build writes.
+ *
+ * Commit `bc15637ae9` brought these two files from KeyboardHoarders upstream on
+ * 2025-11-05. They hold the keymap of somebody else. The README names them to
+ * warn the reader away from them, so the name check must let them through.
+ *
+ * The tree must still hold both files. A file that went away takes its warning
+ * with it, and this list is then out of date. So an absent file stops the run.
+ */
+const UPSTREAM_FIRMWARE = ["totem_vial_left.uf2", "totem_vial_right.uf2"] as const;
+
+/** The columns of the keyboard table, in the order the README writes them. */
+const TABLE_COLUMNS = ["Name", "Keyboard path", "Keymap", "Builds", "Bootloader", "Firmware"] as const;
+
+/** The column that each check reads, by index into a table row. */
+const NAME_COLUMN = 0;
+const PATH_COLUMN = 1;
+const KEYMAP_COLUMN = 2;
+const BUILDS_COLUMN = 3;
+const BOOTLOADER_COLUMN = 4;
+const FIRMWARE_COLUMN = 5;
+
+/** The two words that the Builds cell holds. */
+const TWO_BUILDS = "Two";
+const ONE_BUILD = "One";
+
+/** The sentence that carries the count of keyboards that give two files. */
+const TWO_FILE_ANCHOR = /^(\S+) of my keyboards give two files:$/;
+
+/** The number words that the count sentence can hold, from one upward. */
+const NUMBER_WORDS = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"] as const;
+
+/**
+ * The wireless Corne, which is no keyboard of `build-my-keyboard.sh`. It runs
+ * ZMK, and GitHub Actions builds it. `zmk-config-corne/build.yaml` holds the
+ * shields that give it a file for each half.
+ */
+const ZMK_CORNE = "zmk-corne";
+
+/**
+ * The name that each bullet of the two-file section writes in bold, mapped onto
+ * the keyboard that it names. A bold name outside this table stops the run,
+ * because a bullet that nobody can resolve is a bullet that nobody checked.
+ */
+const BULLET_NAMES: Record<string, string> = {
+  "wireless Corne": ZMK_CORNE,
+  Totem: "totem",
+  "wired Corne": "crkbd",
+  Sofle: "sofle",
+  Lotus58: "lotus58",
+  Lily58: "lily58",
+};
+
+// ---------------------------------------------------------------------------
+// The truth, as the tree gives it
+// ---------------------------------------------------------------------------
+
+/** What one keyboard of `build-my-keyboard.sh` really does. */
+export interface Truth {
+  /** The name that the script maps, such as `totem`. */
+  readonly name: string;
+  /** The keyboard path that the build names, such as `geigeigeist/totem`. */
+  readonly keyboardPath: string;
+  /** The keymap that the build names, such as `vial`. */
+  readonly keymap: string;
+  /** The `CONVERT_TO` value, or undefined when the build names none. */
+  readonly converter: string | undefined;
+  /** True when the script asks for a side, so each half needs a build. */
+  readonly buildsTwo: boolean;
+  /** The bootloader that flashes the board, such as `rp2040`. */
+  readonly bootloader: string;
+  /** The firmware extension, without its dot: `uf2`, `hex`, or `bin`. */
+  readonly format: string;
+  /** Every firmware file that the build leaves in the repository root. */
+  readonly firmware: readonly string[];
+}
+
+/** One claim of the README that does not match the tree. */
+export interface Difference {
+  /** The line of `README.md` that carries the claim, from 1. */
+  readonly line: number;
+  /** What differs, in one sentence. */
+  readonly message: string;
+}
+
+/** One row of the keyboard table, as the README writes it. */
+export interface TableRow {
+  /** The line of `README.md` that holds the row, from 1. */
+  readonly line: number;
+  /** The cells of the row, trimmed, without the outer bars. */
+  readonly cells: readonly string[];
+}
+
+/** One firmware file name that the README writes between backticks. */
+export interface NamedFirmware {
+  readonly line: number;
+  readonly name: string;
+}
+
+/** The count sentence of the two-file section, and the bullets below it. */
+export interface TwoFileSection {
+  /** The line of the count sentence, from 1. */
+  readonly line: number;
+  /** The number word of the count sentence, such as `Three`. */
+  readonly word: string;
+  /** The count that the word gives. */
+  readonly count: number;
+  /** The bold name of each bullet, in the order the README writes them. */
+  readonly bullets: readonly NamedFirmware[];
+}
+
+// ---------------------------------------------------------------------------
+// The readers
+// ---------------------------------------------------------------------------
+
+/**
+ * Find every keyboard name that `build-my-keyboard.sh` maps.
+ *
+ * The names come from the script itself, so a new keyboard arrives here with no
+ * help from anybody. A keyboard that the script maps and the README skips is
+ * then a keyboard that this run stops on.
+ *
+ * @param source The whole text of `build-my-keyboard.sh`.
+ * @returns The keyboard names, in the order the script writes them.
+ * @throws If the script holds no `get_keyboard_path` function, or if the
+ *   function maps no name. A silent empty list checks nothing at all.
+ */
+export function mappedKeyboardNames(source: string): string[] {
+  void source;
+  return [];
+}
+
+/** What one `make` command line asks the build for. */
+export interface MakeCall {
+  readonly keyboardPath: string;
+  readonly keymap: string;
+  /** The split flash target, or undefined when the build names no side. */
+  readonly splitTarget: string | undefined;
+  /** The `CONVERT_TO` value, or undefined when the build names none. */
+  readonly converter: string | undefined;
+}
+
+/**
+ * Read the `make` command line that `build-my-keyboard.sh` chose.
+ *
+ * @param argv The arguments of the make call, as one line of text.
+ * @returns The keyboard path, the keymap, the split target, and the converter.
+ * @throws If the line holds no target, or a target with no keymap. Such a line
+ *   comes from a build script of another shape, and nobody can read it.
+ */
+export function parseMakeArgv(argv: string): MakeCall {
+  void argv;
+  return { keyboardPath: "", keymap: "", splitTarget: undefined, converter: undefined };
+}
+
+/**
+ * Give the firmware format of one bootloader.
+ *
+ * @param bootloader The bootloader name, such as `rp2040`.
+ * @returns The extension without its dot: `uf2`, `hex`, or `bin`.
+ * @throws If the table holds no such bootloader. A guess would name a file that
+ *   no build writes, and the README would then send the reader after it.
+ */
+export function firmwareFormat(bootloader: string): string {
+  void bootloader;
+  return "";
+}
+
+/**
+ * Read the bootloader of a QMK converter.
+ *
+ * A converter changes the controller of a board, so it changes the bootloader
+ * as well. `builddefs/converters.mk:19` finds the converter directory from the
+ * `pin_compatible` value of the keyboard and the `CONVERT_TO` value.
+ *
+ * @param source The whole text of a `converter.mk`.
+ * @returns The bootloader that the converter sets.
+ * @throws If the file sets no bootloader.
+ */
+export function converterBootloader(source: string): string {
+  void source;
+  return "";
+}
+
+/**
+ * Read one field of the `qmk info -f text` report.
+ *
+ * @param source The whole report.
+ * @param field The field name, such as `bootloader`.
+ * @returns The value, or undefined when the report holds no such field.
+ */
+export function qmkField(source: string, field: string): string | undefined {
+  void source;
+  void field;
+  return undefined;
+}
+
+/**
+ * Read every shield name of the ZMK build matrix.
+ *
+ * @param source The whole text of `zmk-config-corne/build.yaml`.
+ * @returns Every word of every `shield:` line, with no repeats.
+ * @throws If the file names no shield. A build matrix that nobody read gives
+ *   the wireless Corne no place in the two-file count.
+ */
+export function shieldNames(source: string): string[] {
+  void source;
+  return [];
+}
+
+/**
+ * Say whether the ZMK build matrix gives the Corne a file for each half.
+ *
+ * @param shields Every shield of the build matrix.
+ * @returns True when the matrix holds both the left shield and the right one.
+ */
+export function zmkGivesTwoFiles(shields: readonly string[]): boolean {
+  void shields;
+  void CORNE_SHIELDS;
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// The README
+// ---------------------------------------------------------------------------
+
+/** Take the words of a cell, without the backticks and the bold marks. */
+export function plainCell(cell: string): string {
+  void cell;
+  return "";
+}
+
+/** Take every backticked word of a cell, in the order the cell writes them. */
+export function backtickedTokens(cell: string): string[] {
+  void cell;
+  return [];
+}
+
+/**
+ * Read the keyboard table of the README.
+ *
+ * @param readme The whole text of `README.md`.
+ * @returns Every row below the header, each one with its line number.
+ * @throws If the README holds no such table, or more than one, or a table with
+ *   no dashes below the header, or a row of another width, or no row at all. A
+ *   table that nobody could read is a table that nobody checked.
+ */
+export function parseKeyboardTable(readme: string): TableRow[] {
+  void readme;
+  return [];
+}
+
+/**
+ * Find every firmware file name that the README writes between backticks.
+ *
+ * A cell such as `.uf2` names an extension, not a file, so the name must start
+ * with a letter or a digit.
+ *
+ * @param readme The whole text of `README.md`.
+ * @returns Each name, with the line that carries it. A repeated name comes back
+ *   once for each line, because each line is a claim of its own.
+ */
+export function firmwareNames(readme: string): NamedFirmware[] {
+  void readme;
+  void FIRMWARE_EXTENSIONS;
+  return [];
+}
+
+/**
+ * Give the count that a number word holds.
+ *
+ * @param word A number word, such as `Three`. The case does not matter.
+ * @returns The count, from 1.
+ * @throws If the word is no number word that this script knows.
+ */
+export function numberWord(word: string): number {
+  void word;
+  void NUMBER_WORDS;
+  return 0;
+}
+
+/**
+ * Give the number word of a count.
+ *
+ * @param count A count, from 1.
+ * @returns The word, such as `Three`.
+ * @throws If the count is outside the words that this script knows.
+ */
+export function wordForNumber(count: number): string {
+  void count;
+  return "";
+}
+
+/**
+ * Read the section that counts the keyboards which give two files.
+ *
+ * The section starts at one sentence, and this function anchors on that
+ * sentence alone. It reads no other English.
+ *
+ * @param readme The whole text of `README.md`.
+ * @returns The count sentence, and the bold name of each bullet below it.
+ * @throws If the README holds no such sentence, or more than one, or a count
+ *   that is no number word, or a bullet with no bold name, or no bullet.
+ */
+export function parseTwoFileSection(readme: string): TwoFileSection {
+  void readme;
+  void TWO_FILE_ANCHOR;
+  return { line: 0, word: "", count: 0, bullets: [] };
+}
+
+// ---------------------------------------------------------------------------
+// The comparison
+// ---------------------------------------------------------------------------
+
+/**
+ * Give the words that the Bootloader cell of one keyboard must hold.
+ *
+ * A converter changes the controller of the board, so the cell names the
+ * bootloader of the converter and the converter itself.
+ *
+ * @param bootloader The bootloader that flashes the board.
+ * @param converter The `CONVERT_TO` value, or undefined when there is none.
+ * @returns The words, sorted, as the cell must hold them between backticks.
+ */
+export function expectedBootloaderTokens(bootloader: string, converter: string | undefined): string[] {
+  void bootloader;
+  void converter;
+  return [];
+}
+
+/**
+ * Say whether a build keeps a file for each half.
+ *
+ * @param firmware Every firmware file that the build leaves.
+ * @returns True when a name carries a side. Only the ChibiOS split targets
+ *   rename, because only they compile the side into the firmware.
+ */
+export function hasSidedName(firmware: readonly string[]): boolean {
+  void firmware;
+  return false;
+}
+
+/**
+ * Compare the keyboard table against the tree.
+ *
+ * @param rows Every row of the table, each one with its line number.
+ * @param truths What the build really does, for every keyboard of the script.
+ * @returns Each cell that differs, with the line that carries it.
+ * @throws If a keyboard has no row, or a row has no keyboard, or a keyboard has
+ *   more than one row. Such a table gives an answer for a keyboard that nobody
+ *   builds, or no answer at all for one that somebody does.
+ */
+export function compareTable(rows: readonly TableRow[], truths: readonly Truth[]): Difference[] {
+  void rows;
+  void truths;
+  void NAME_COLUMN;
+  void PATH_COLUMN;
+  void KEYMAP_COLUMN;
+  void BUILDS_COLUMN;
+  void BOOTLOADER_COLUMN;
+  void FIRMWARE_COLUMN;
+  void TWO_BUILDS;
+  void ONE_BUILD;
+  return [];
+}
+
+/**
+ * Add the upstream files to the names that a build writes.
+ *
+ * @param produced Every firmware file that the builds leave.
+ * @param present Every firmware file that stands in the tree already.
+ * @returns The names that the README may write, with no repeats.
+ * @throws If the tree holds no such upstream file. The README warns the reader
+ *   away from those two files. A file that went away takes its warning with it,
+ *   and `UPSTREAM_FIRMWARE` is then out of date.
+ */
+export function acceptedFirmwareNames(produced: readonly string[], present: readonly string[]): string[] {
+  void produced;
+  void present;
+  void UPSTREAM_FIRMWARE;
+  return [];
+}
+
+/**
+ * Compare every firmware file name of the README against the tree.
+ *
+ * @param named Each name that the README writes, with its line.
+ * @param accepted Every name that a build writes, and the upstream files.
+ * @returns Each name that no build writes, with the line that carries it.
+ */
+export function compareFirmwareNames(
+  named: readonly NamedFirmware[],
+  accepted: readonly string[],
+): Difference[] {
+  void named;
+  void accepted;
+  return [];
+}
+
+/**
+ * Compare the two-file section against the tree.
+ *
+ * @param section The count sentence, and the bullets below it.
+ * @param twoFileKeyboards Every keyboard that gives a file for each half.
+ * @returns The count and the bullets that differ, each with its line.
+ * @throws If a bullet names a keyboard that this script cannot resolve. A
+ *   bullet that nobody read is a bullet that nobody checked.
+ */
+export function compareTwoFileSection(
+  section: TwoFileSection,
+  twoFileKeyboards: readonly string[],
+): Difference[] {
+  void section;
+  void twoFileKeyboards;
+  void BULLET_NAMES;
+  return [];
+}
+
+// ---------------------------------------------------------------------------
+// The command line
+// ---------------------------------------------------------------------------
+
+/** Every argument that names a mode or an option starts with these two marks. */
+const OPTION_PREFIX = "--";
+
+const CHECK_MODE = "--check";
+const SELF_TEST_MODE = "--self-test";
+const ROOT_OPTION = "--root";
+const BRANCH_OPTION = "--branch";
+
+/** The options that take a value, so the mode is never one of them. */
+const VALUE_OPTIONS = [ROOT_OPTION, BRANCH_OPTION];
+
+/**
+ * The three answers this script gives, as exit codes. A caller reads these, so
+ * they are a contract: every one of them means one thing and nothing else.
+ *
+ * The whole point of the third one is that a caller can tell a wrong README
+ * from a broken tool. A run that dies on its own would otherwise take the code
+ * that means "a claim differs", and a caller would edit the README to please a
+ * broken script.
+ */
+const EXIT_MATCH = 0;
+const EXIT_DIFFER = 1;
+const EXIT_BROKEN = 2;
+
+/** Set this variable to any value to see the stack of a failure, not the line. */
+const STACK_VARIABLE = "README_CLAIMS_STACK";
+
+/** What stands before a thrown value that no `catch` can read as an Error. */
+const NOT_AN_ERROR = "the run threw a value that is not an Error:";
+
+/** The lines that name the whole command line, for every usage error. */
+const USAGE = [
+  `use ${CHECK_MODE} or ${SELF_TEST_MODE}, with ${ROOT_OPTION} DIR or ${BRANCH_OPTION} NAME`,
+  `exit ${EXIT_MATCH}: every claim matches. ` +
+    `exit ${EXIT_DIFFER}: a claim differs. ` +
+    `exit ${EXIT_BROKEN}: the script could not answer.`,
+  `set ${STACK_VARIABLE} to see the stack of a failure.`,
+].join("\n");
+
+/** One command line, as written, before a path is resolved against anything. */
+export interface Arguments {
+  /** The mode the command line asks for, such as `--check`. */
+  readonly mode: string;
+  /** The `--root` value, or undefined when the command line gives none. */
+  readonly root: string | undefined;
+  /** The `--branch` value, or undefined when the command line gives none. */
+  readonly branch: string | undefined;
+}
+
+/**
+ * Read one command line.
+ *
+ * The mode is the first argument that starts with `--` and takes no value, so
+ * an option and its value can stand before the mode. A command line that names
+ * no mode means `--check`.
+ *
+ * This function resolves no path, reads no file, and ends no process, so a test
+ * can hand it any command line.
+ *
+ * @param args The arguments that follow the name of the script.
+ * @returns The mode and the option values, as the command line writes them.
+ * @throws If an option that takes a value carries none. `--check --root` would
+ *   otherwise fall back to the default root and check a README that nobody
+ *   asked about.
+ */
+export function parseArguments(args: readonly string[]): Arguments {
+  void OPTION_PREFIX;
+  void VALUE_OPTIONS;
+  return { mode: args[0] ?? CHECK_MODE, root: undefined, branch: undefined };
+}
+
+/**
+ * Turn a caught failure into the text that stands on stderr.
+ *
+ * Every message this script writes says what went wrong and what to do about
+ * it, and a stack buries all of it. So the report gives the words alone. The
+ * stack is not thrown away: `README_CLAIMS_STACK` brings it back for the
+ * failure that needs it, which is the failure nobody wrote a message for.
+ *
+ * @param error What the run threw.
+ * @param wantStack True to give the stack under the words.
+ * @returns The text to print. Never empty, whatever was thrown.
+ */
+export function failureReport(error: unknown, wantStack: boolean): string {
+  void wantStack;
+  void NOT_AN_ERROR;
+  return inspect(error);
+}
+
+/**
+ * Say whether this module is the program that was run, and not one that was
+ * imported.
+ *
+ * The two paths are compared through the files they name, never as text.
+ * `import.meta.url` always carries the resolved path of this module, while
+ * `process.argv[1]` carries whatever was typed. So the two disagree as text
+ * whenever the script is reached through a symlink, or through a second mount
+ * of the same disk — `/Users/timmattison/code` and `/Volumes/SamsungSSDs/code`
+ * are one directory here.
+ *
+ * The answer leans toward yes, because the two mistakes are not the same size.
+ * A yes on an import runs a check that nobody asked for and says so out loud. A
+ * no when the script is the program runs nothing, prints nothing, and exits 0,
+ * which is this script reporting "clean" for the wrong reason. So anything this
+ * function cannot resolve is a yes.
+ *
+ * @param entry The path the program was started with, `process.argv[1]`. It is
+ *   undefined when nothing was started from a file, as under `node --eval`.
+ * @param modulePath The path of this module.
+ * @param real Resolves a path to the file it names. The tests pass their own.
+ * @returns True to run the check. False only when both paths resolve and name
+ *   different files, which is the one case that is certainly an import.
+ */
+export function runsAsEntryPoint(
+  entry: string | undefined,
+  modulePath: string,
+  real: (path: string) => string = realpathSync,
+): boolean {
+  void entry;
+  void modulePath;
+  void real;
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// The tree
+// ---------------------------------------------------------------------------
+
+/** Everything that the tree says, for one branch of `vial-qmk`. */
+export interface Tree {
+  readonly branch: string;
+  readonly truths: readonly Truth[];
+  readonly produced: readonly string[];
+  readonly present: readonly string[];
+  readonly twoFileKeyboards: readonly string[];
+}
+
+/**
+ * Read the whole truth from the tree.
+ *
+ * The run happens in a temporary detached worktree of the branch, so it reads
+ * the branch that the README describes and it changes nothing in `vial-qmk`.
+ * The worktree goes away again in every case, and `git worktree prune` then
+ * clears the record of it.
+ *
+ * @param root The directory that holds `vial-qmk/` and `zmk-config-corne/`.
+ * @param branch The `vial-qmk` branch that the claims describe.
+ * @returns What every build does, and which keyboards give two files.
+ * @throws If a repository is absent, or the branch does not resolve, or a
+ *   bootloader maps to no format, or a build gives an answer nobody can read.
+ */
+export function readTree(root: string, branch: string): Tree {
+  void root;
+  void VIAL_QMK_DIR;
+  void BUILD_SCRIPT;
+  void BUILD_YAML;
+  void ZMK_CORNE;
+  return { branch, truths: [], produced: [], present: [], twoFileKeyboards: [] };
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+/** One truth, with every field set, for a test to change one field of. */
+function truthFixture(over: Partial<Truth> = {}): Truth {
+  return {
+    name: "totem",
+    keyboardPath: "geigeigeist/totem",
+    keymap: "vial",
+    converter: undefined,
+    buildsTwo: true,
+    bootloader: "rp2040",
+    format: "uf2",
+    firmware: ["geigeigeist_totem_vial_left.uf2", "geigeigeist_totem_vial_right.uf2"],
+    ...over,
+  };
+}
+
+/** A keyboard table with one row for each cell text that a test gives. */
+function tableFixture(rows: readonly string[]): string {
+  return [
+    "# Keyboards",
+    "",
+    `| ${TABLE_COLUMNS.join(" | ")} |`,
+    `| ${TABLE_COLUMNS.map(() => "---").join(" | ")} |`,
+    ...rows,
+    "",
+    "The wired Corne is `crkbd`.",
+  ].join("\n");
+}
+
+/** The row that the Totem takes when every cell of it matches the tree. */
+const TOTEM_ROW = "| `totem` | `geigeigeist/totem` | `vial` | **Two** | `rp2040` | `.uf2` |";
+
+/** A two-file section with the given count word and bullets. */
+function twoFileFixture(word: string, bullets: readonly string[]): string {
+  return [
+    "### I remember a left file and a right file. Which keyboard was that?",
+    "",
+    `${word} of my keyboards give two files:`,
+    "",
+    ...bullets.map((name) => `- The **${name}** gives two files.`),
+    "",
+    "The Sofle takes one build for both halves.",
+  ].join("\n");
+}
+
+/**
+ * The paths this script really arrives under. `SCRIPT_REAL` is what both sides
+ * read as when the script runs from its own directory. The other three are what
+ * `process.argv[1]` reads as when the script is reached another way.
+ */
+const SCRIPT_REAL = "/Volumes/SamsungSSDs/code/keyboards/scripts/readme-claims.ts";
+const SCRIPT_ALIAS = "/Users/timmattison/code/keyboards/scripts/readme-claims.ts";
+const SCRIPT_LINK = "/Users/timmattison/.local/bin/readme-claims";
+const IMPORTER = "/Users/timmattison/code/keyboards/scripts/readme-claims.test.ts";
+
+/**
+ * A file system that stands only in the test: path to the file it names.
+ *
+ * `SCRIPT_ALIAS` is a second mount of one disk, and `SCRIPT_LINK` is a symlink
+ * with no extension. Both resolve onto `SCRIPT_REAL`. A path this map does not
+ * hold throws the way `realpathSync` throws.
+ */
+function fakeLinks(): (path: string) => string {
+  const links: Record<string, string> = {
+    [SCRIPT_REAL]: SCRIPT_REAL,
+    [SCRIPT_ALIAS]: SCRIPT_REAL,
+    [SCRIPT_LINK]: SCRIPT_REAL,
+    [IMPORTER]: IMPORTER,
+  };
+  return (path) => {
+    const found = links[path];
+    if (found === undefined) throw new Error(`ENOENT: no such file or directory, lstat '${path}'`);
+    return found;
+  };
+}
+
+function selfTest(): void {
+  // The keyboard names come from the build script, so a new keyboard needs no
+  // edit here. One fixture for each form the case block arrives in.
+  const caseBlock = [
+    "get_keyboard_path() {",
+    '    case "$1" in',
+    '        totem)   echo "geigeigeist/totem" ;;',
+    '        crkbd)   echo "crkbd/rev1" ;;',
+    '        lily58)  echo "lily58/r2g" ;;',
+    '        *)       echo "" ;;',
+    "    esac",
+    "}",
+    "",
+    "get_keymap() {",
+    '    case "$1" in',
+    '        sofle) echo "bertotrackpad" ;;',
+    "    esac",
+    "}",
+  ].join("\n");
+  assert.deepEqual(mappedKeyboardNames(caseBlock), ["totem", "crkbd", "lily58"], "the mapped names");
+
+  // MUTATION: a build script of another shape must stop the run. An empty list
+  // checks no keyboard at all, and it reports clean for that reason.
+  assert.throws(() => mappedKeyboardNames("nothing here"), /holds no get_keyboard_path function/);
+  assert.throws(
+    () => mappedKeyboardNames('get_keyboard_path() {\n    case "$1" in\n    esac\n}\n'),
+    /maps no keyboard/,
+  );
+
+  // One fixture for each form a make command line arrives in.
+  assert.deepEqual(
+    { ...parseMakeArgv("lily58/r2g:vial") },
+    { keyboardPath: "lily58/r2g", keymap: "vial", splitTarget: undefined, converter: undefined },
+    "a plain build",
+  );
+  assert.deepEqual(
+    { ...parseMakeArgv("sofle/rev1:bertotrackpad CONVERT_TO=rp2040_ce") },
+    { keyboardPath: "sofle/rev1", keymap: "bertotrackpad", splitTarget: undefined, converter: "rp2040_ce" },
+    "a build with a converter",
+  );
+  assert.deepEqual(
+    { ...parseMakeArgv("geigeigeist/totem:vial:uf2-split-left") },
+    { keyboardPath: "geigeigeist/totem", keymap: "vial", splitTarget: "uf2-split-left", converter: undefined },
+    "a sided ChibiOS build",
+  );
+  assert.deepEqual(
+    { ...parseMakeArgv("crkbd/rev1:vial:avrdude-split-right") },
+    { keyboardPath: "crkbd/rev1", keymap: "vial", splitTarget: "avrdude-split-right", converter: undefined },
+    "a sided AVR build",
+  );
+
+  // MUTATION: a command line that names no keyboard and keymap must stop the
+  // run. One fixture for each form that a line of no use arrives in.
+  for (const [what, argv] of [
+    ["an empty line", ""],
+    ["a target with no keymap", "lily58/r2g"],
+    ["a variable and nothing else", "CONVERT_TO=rp2040_ce"],
+    ["a keymap with no keyboard", ":vial"],
+  ] as const) {
+    assert.throws(() => parseMakeArgv(argv), /names no keyboard and keymap/, `${what} stops the run`);
+  }
+
+  // The firmware format follows the bootloader. One fixture for each family.
+  assert.equal(firmwareFormat("rp2040"), "uf2", "an RP2040 board writes a uf2");
+  assert.equal(firmwareFormat("tinyuf2"), "uf2", "a tinyuf2 board writes a uf2");
+  assert.equal(firmwareFormat("caterina"), "hex", "a caterina board writes a hex");
+  assert.equal(firmwareFormat("atmel-dfu"), "hex", "an atmel-dfu board writes a hex");
+  assert.equal(firmwareFormat("stm32-dfu"), "bin", "an stm32-dfu board writes a bin");
+
+  // MUTATION: an unknown bootloader must stop the run, never take a default.
+  assert.throws(() => firmwareFormat("wb32-dfu"), /the wb32-dfu bootloader maps to no firmware format/);
+
+  // A converter carries its own bootloader, because it changes the controller.
+  assert.equal(
+    converterBootloader("MCU := RP2040\nBOARD := QMK_PM2040\nBOOTLOADER := rp2040\n"),
+    "rp2040",
+    "the converter names its bootloader",
+  );
+  assert.throws(() => converterBootloader("MCU := RP2040\n"), /sets no BOOTLOADER/);
+
+  // The QMK CLI answers in plain lines of `field: value`.
+  const report = "bootloader: caterina\ndevelopment_board: promicro\npin_compatible: promicro\n";
+  assert.equal(qmkField(report, "bootloader"), "caterina", "the bootloader field");
+  assert.equal(qmkField(report, "pin_compatible"), "promicro", "the pin_compatible field");
+  assert.equal(qmkField(report, "processor"), undefined, "a field that the report skips");
+
+  // The ZMK build matrix names the shields of each half.
+  const matrix = [
+    "include:",
+    '  - board: "nice_nano@2.0.0//zmk"',
+    "    shield: corne_left nice_view_adapter nice_view",
+    '  - board: "nice_nano@2.0.0//zmk"',
+    "    shield: corne_right nice_view_adapter nice_view",
+    '  - board: "nice_nano@2.0.0//zmk"',
+    "    shield: settings_reset",
+  ].join("\n");
+  assert.deepEqual(
+    shieldNames(matrix).sort(),
+    ["corne_left", "corne_right", "nice_view", "nice_view_adapter", "settings_reset"],
+    "every shield of the matrix",
+  );
+  assert.equal(zmkGivesTwoFiles(shieldNames(matrix)), true, "both halves have a shield");
+  assert.equal(zmkGivesTwoFiles(["corne_left"]), false, "one half alone gives one file");
+
+  // MUTATION: a build matrix that nobody read must stop the run.
+  assert.throws(() => shieldNames("include:\n"), /names no shield/);
+
+  // The table comes back with a line number for every row, so a difference
+  // names the line that carries it.
+  const table = parseKeyboardTable(tableFixture([TOTEM_ROW]));
+  assert.equal(table.length, 1, "one row");
+  assert.equal(table[0].line, 5, "the row names its line");
+  assert.equal(plainCell(table[0].cells[NAME_COLUMN]), "totem", "the name cell");
+  assert.equal(plainCell(table[0].cells[BUILDS_COLUMN]), TWO_BUILDS, "the bold Builds cell");
+
+  // MUTATION: a table that nobody could read must stop the run. One fixture for
+  // each form that an unreadable table arrives in.
+  assert.throws(() => parseKeyboardTable("# Keyboards\n"), /holds no table with the columns/);
+  assert.throws(
+    () => parseKeyboardTable(`${tableFixture([TOTEM_ROW])}\n${tableFixture([TOTEM_ROW])}`),
+    /holds 2 tables with the columns/,
+  );
+  assert.throws(
+    () => parseKeyboardTable(`| ${TABLE_COLUMNS.join(" | ")} |\n| \`totem\` | a | b | c | d | e |\n`),
+    /has no dashes below its header/,
+  );
+  assert.throws(
+    () => parseKeyboardTable(tableFixture(["| `totem` | `geigeigeist/totem` |"])),
+    /the row holds 2 cells, and the table holds 6/,
+  );
+  assert.throws(() => parseKeyboardTable(tableFixture([])), /the keyboard table holds no row/);
+
+  // Every firmware file name of the README comes back with its line. One
+  // fixture for each form a backticked word arrives in.
+  const prose = [
+    "The script renames each firmware, for example",
+    "`geigeigeist_totem_vial_left.uf2` and `crkbd_rev1_vial_left.hex`.",
+    "The table above gives the extension, `.uf2` or `.hex`.",
+    "The AVR target writes `eeprom-lefthand.eep`, and the shield is `corne_left`.",
+    "A name outside backticks, such as lily58_r2g_vial.hex, is no claim.",
+  ].join("\n");
+  assert.deepEqual(
+    firmwareNames(prose).map((found) => [found.line, found.name]),
+    [
+      [2, "geigeigeist_totem_vial_left.uf2"],
+      [2, "crkbd_rev1_vial_left.hex"],
+    ],
+    "the file names alone, each with its line",
+  );
+
+  // The count sentence carries a number word, and the words go both ways.
+  assert.equal(numberWord("Three"), 3, "a count word");
+  assert.equal(numberWord("two"), 2, "the case does not matter");
+  assert.equal(wordForNumber(2), TWO_BUILDS, "the word of a count");
+  assert.throws(() => numberWord("Several"), /"Several" is no number word/);
+  assert.throws(() => wordForNumber(11), /11 has no number word/);
+
+  // The two-file section anchors on one sentence, and it reads no other
+  // English.
+  const section = parseTwoFileSection(twoFileFixture("Three", ["wireless Corne", "Totem", "wired Corne"]));
+  assert.equal(section.count, 3, "the count of the sentence");
+  assert.equal(section.word, "Three", "the word of the sentence");
+  assert.equal(section.line, 3, "the line of the sentence");
+  assert.deepEqual(
+    section.bullets.map((bullet) => [bullet.line, bullet.name]),
+    [
+      [5, "wireless Corne"],
+      [6, "Totem"],
+      [7, "wired Corne"],
+    ],
+    "every bullet, each with its line",
+  );
+
+  // MUTATION: a section that nobody could read must stop the run. One fixture
+  // for each form that an unreadable section arrives in.
+  assert.throws(() => parseTwoFileSection("# Keyboards\n"), /holds no sentence of the form/);
+  assert.throws(
+    () =>
+      parseTwoFileSection(
+        `${twoFileFixture("Three", ["Totem"])}\n${twoFileFixture("Two", ["Totem"])}`,
+      ),
+    /holds 2 two-file count sentences/,
+  );
+  assert.throws(() => parseTwoFileSection(twoFileFixture("Several", ["Totem"])), /is no number word/);
+  assert.throws(
+    () => parseTwoFileSection("Three of my keyboards give two files:\n\n- The Totem gives two files.\n"),
+    /the bullet names no keyboard in bold/,
+  );
+  assert.throws(
+    () => parseTwoFileSection("Three of my keyboards give two files:\n\nThe Sofle takes one build.\n"),
+    /has no bullet below it/,
+  );
+
+  // A build that renames its firmware per side gives two files. A build that
+  // keeps one name gives one, whatever the count of builds is.
+  assert.equal(hasSidedName(["geigeigeist_totem_vial_left.uf2"]), true, "a sided name");
+  assert.equal(hasSidedName(["crkbd_rev1_vial.hex"]), false, "the wired Corne keeps one plain name");
+  assert.equal(hasSidedName([]), false, "no file, no side");
+
+  // The Bootloader cell of a converter keyboard names both the bootloader of
+  // the converter and the converter itself.
+  assert.deepEqual(expectedBootloaderTokens("rp2040", undefined), ["rp2040"], "a board with no converter");
+  assert.deepEqual(
+    expectedBootloaderTokens("rp2040", "rp2040_ce"),
+    ["CONVERT_TO=rp2040_ce", "rp2040"],
+    "a board with a converter",
+  );
+
+  // A table that matches the tree holds no difference.
+  assert.deepEqual(
+    compareTable(parseKeyboardTable(tableFixture([TOTEM_ROW])), [truthFixture()]),
+    [],
+    "a row that matches the tree",
+  );
+
+  // MUTATION: one fixture for each cell that can drift. Every one of these is a
+  // claim that this script exists to catch. A guard that cannot fail is green
+  // forever and worth nothing.
+  const drifts: readonly (readonly [string, string, RegExp])[] = [
+    [
+      "the keyboard path",
+      "| `totem` | `geigeigeist/tote` | `vial` | **Two** | `rp2040` | `.uf2` |",
+      /Keyboard path cell of totem says geigeigeist\/tote, and the tree says geigeigeist\/totem/,
+    ],
+    [
+      "the keymap",
+      "| `totem` | `geigeigeist/totem` | `default` | **Two** | `rp2040` | `.uf2` |",
+      /Keymap cell of totem says default, and the tree says vial/,
+    ],
+    [
+      "the count of builds",
+      "| `totem` | `geigeigeist/totem` | `vial` | One | `rp2040` | `.uf2` |",
+      /Builds cell of totem says One, and the tree says Two/,
+    ],
+    [
+      "the bootloader",
+      "| `totem` | `geigeigeist/totem` | `vial` | **Two** | `caterina` | `.uf2` |",
+      /Bootloader cell of totem says caterina, and the tree says rp2040/,
+    ],
+    [
+      "the firmware extension",
+      "| `totem` | `geigeigeist/totem` | `vial` | **Two** | `rp2040` | `.hex` |",
+      /Firmware cell of totem says \.hex, and the tree says \.uf2/,
+    ],
+    [
+      "a bootloader outside backticks",
+      "| `totem` | `geigeigeist/totem` | `vial` | **Two** | rp2040 | `.uf2` |",
+      /Bootloader cell of totem says nothing, and the tree says rp2040/,
+    ],
+  ];
+  for (const [what, row, message] of drifts) {
+    const found = compareTable(parseKeyboardTable(tableFixture([row])), [truthFixture()]);
+    assert.equal(found.length, 1, `caught ${what}`);
+    assert.equal(found[0].line, 5, `named the line of ${what}`);
+    assert.match(found[0].message, message, `named ${what}`);
+  }
+
+  // The converter keyboard needs both words in its Bootloader cell.
+  const sofle = truthFixture({
+    name: "sofle",
+    keyboardPath: "sofle/rev1",
+    keymap: "bertotrackpad",
+    converter: "rp2040_ce",
+    buildsTwo: false,
+    firmware: ["sofle_rev1_bertotrackpad_rp2040_ce.uf2"],
+  });
+  assert.deepEqual(
+    compareTable(
+      parseKeyboardTable(
+        tableFixture([
+          "| `sofle` | `sofle/rev1` | `bertotrackpad` | One | `rp2040` through `CONVERT_TO=rp2040_ce` | `.uf2` |",
+        ]),
+      ),
+      [sofle],
+    ),
+    [],
+    "the converter cell names the bootloader and the converter",
+  );
+  assert.equal(
+    compareTable(
+      parseKeyboardTable(
+        tableFixture(["| `sofle` | `sofle/rev1` | `bertotrackpad` | One | `rp2040` | `.uf2` |"]),
+      ),
+      [sofle],
+    ).length,
+    1,
+    "a converter cell that names no converter differs",
+  );
+
+  // MUTATION: a table and a build script that name different keyboards must
+  // stop the run. Neither side can check the other one.
+  assert.throws(
+    () => compareTable(parseKeyboardTable(tableFixture([TOTEM_ROW])), [truthFixture(), truthFixture({ name: "crkbd" })]),
+    /maps crkbd, and the keyboard table of README\.md holds no row for it/,
+  );
+  assert.throws(
+    () => compareTable(parseKeyboardTable(tableFixture([TOTEM_ROW])), [truthFixture({ name: "crkbd" })]),
+    /the table names totem, and build-my-keyboard\.sh maps no such keyboard/,
+  );
+  assert.throws(
+    () => compareTable(parseKeyboardTable(tableFixture([TOTEM_ROW, TOTEM_ROW])), [truthFixture()]),
+    /holds 2 rows for totem/,
+  );
+
+  // The upstream files stand in the tree, and the README names them to warn the
+  // reader away from them. So the name check lets them through.
+  const inTree = [...UPSTREAM_FIRMWARE, "crkbd_rev1_vial.hex"];
+  assert.deepEqual(
+    acceptedFirmwareNames(["crkbd_rev1_vial.hex"], inTree).sort(),
+    ["crkbd_rev1_vial.hex", ...UPSTREAM_FIRMWARE].sort(),
+    "the builds and the upstream files together",
+  );
+
+  // MUTATION: an upstream file that went away must stop the run. Its warning
+  // went away with it, and this list is then out of date.
+  assert.throws(
+    () => acceptedFirmwareNames([], [UPSTREAM_FIRMWARE[0]]),
+    new RegExp(`the tree holds no ${UPSTREAM_FIRMWARE[1]}`),
+  );
+
+  // Every firmware name of the README must be a name that a build writes.
+  const accepted = acceptedFirmwareNames(
+    ["geigeigeist_totem_vial_left.uf2", "geigeigeist_totem_vial_right.uf2", "crkbd_rev1_vial.hex"],
+    inTree,
+  );
+  assert.deepEqual(
+    compareFirmwareNames(
+      [
+        { line: 129, name: "geigeigeist_totem_vial_left.uf2" },
+        { line: 131, name: UPSTREAM_FIRMWARE[0] },
+      ],
+      accepted,
+    ),
+    [],
+    "a name that a build writes, and a name that the caution carries",
+  );
+
+  // MUTATION: the headline claim. The wired Corne needs two builds, and both
+  // halves take one file. A README that names a sided AVR file sends the reader
+  // after a file that no build writes.
+  const missing = compareFirmwareNames([{ line: 129, name: "crkbd_rev1_vial_left.hex" }], accepted);
+  assert.equal(missing.length, 1, "caught the file that no build writes");
+  assert.equal(missing[0].line, 129, "named the line of the claim");
+  assert.match(missing[0].message, /crkbd_rev1_vial_left\.hex, and no build writes a file of that name/);
+
+  // A two-file section that matches the tree holds no difference.
+  assert.deepEqual(
+    compareTwoFileSection(parseTwoFileSection(twoFileFixture("Two", ["wireless Corne", "Totem"])), [
+      ZMK_CORNE,
+      "totem",
+    ]),
+    [],
+    "a section that matches the tree",
+  );
+
+  // MUTATION: the second headline claim. Three bullets stand under the count
+  // today, and the wired Corne gives one file. So the count and the bullet both
+  // differ, and each one names its own line.
+  const wrong = compareTwoFileSection(
+    parseTwoFileSection(twoFileFixture("Three", ["wireless Corne", "Totem", "wired Corne"])),
+    [ZMK_CORNE, "totem"],
+  );
+  assert.equal(wrong.length, 2, "caught the bullet and the count");
+  assert.equal(wrong[0].line, 7, "named the line of the bullet");
+  assert.match(wrong[0].message, /the bullet names the wired Corne, and that keyboard gives one file/);
+  assert.equal(wrong[1].line, 3, "named the line of the count");
+  assert.match(wrong[1].message, /the count says Three, and 2 keyboards give two files — the word is Two/);
+
+  // A keyboard that gives two files and has no bullet is a claim that differs.
+  const dropped = compareTwoFileSection(parseTwoFileSection(twoFileFixture("One", ["Totem"])), [
+    ZMK_CORNE,
+    "totem",
+  ]);
+  assert.equal(dropped.length, 2, "caught the keyboard with no bullet, and the count");
+  assert.match(dropped[0].message, /the wireless Corne gives two files, and no bullet below this line names it/);
+  assert.equal(dropped[0].line, 3, "a keyboard with no bullet takes the line of the count");
+
+  // MUTATION: a bullet that this script cannot resolve must stop the run.
+  assert.throws(
+    () => compareTwoFileSection(parseTwoFileSection(twoFileFixture("One", ["Planck"])), ["totem"]),
+    /the bullet names the Planck, and BULLET_NAMES maps no such keyboard/,
+  );
+
+  // The mode is the first `--` argument that takes no value of its own, so an
+  // option and its value can stand before it. One fixture for each place the
+  // mode arrives in.
+  const modes: readonly (readonly [string, string, readonly string[]])[] = [
+    ["an empty command line means a check", CHECK_MODE, []],
+    ["the mode stands alone", CHECK_MODE, [CHECK_MODE]],
+    ["the self-test is a mode too", SELF_TEST_MODE, [SELF_TEST_MODE]],
+    ["an option and its value stand before the mode", SELF_TEST_MODE, [ROOT_OPTION, "/r", SELF_TEST_MODE]],
+    ["the mode stands before an option", CHECK_MODE, [CHECK_MODE, BRANCH_OPTION, "vial"]],
+    ["an option alone still means a check", CHECK_MODE, [ROOT_OPTION, "/r"]],
+    ["an unknown mode comes back for main to name", "--wat", ["--wat"]],
+  ];
+  for (const [what, mode, args] of modes) {
+    assert.equal(parseArguments(args).mode, mode, what);
+  }
+
+  // The values come back as the command line writes them. Nothing here touches
+  // the file system, so a test may name any path.
+  assert.deepEqual(
+    { ...parseArguments([CHECK_MODE, ROOT_OPTION, "/r", BRANCH_OPTION, "vial"]) },
+    { mode: CHECK_MODE, root: "/r", branch: "vial" },
+    "both option values, and the mode before them",
+  );
+  assert.deepEqual(
+    { ...parseArguments([]) },
+    { mode: CHECK_MODE, root: undefined, branch: undefined },
+    "an option nobody wrote has no value",
+  );
+
+  // MUTATION: an option that takes a value must stop the run when none follows
+  // it. `--check --root` would otherwise check the default root, which is a
+  // check that nobody asked for. One fixture for each form a missing value
+  // takes.
+  const missingValues: readonly (readonly [string, string, readonly string[]])[] = [
+    ["nothing follows the option", ROOT_OPTION, [CHECK_MODE, ROOT_OPTION]],
+    ["the option stands alone", ROOT_OPTION, [ROOT_OPTION]],
+    ["another option follows", ROOT_OPTION, [ROOT_OPTION, CHECK_MODE]],
+    ["an empty value follows", ROOT_OPTION, [ROOT_OPTION, ""]],
+    ["the other option holds nothing", BRANCH_OPTION, [CHECK_MODE, BRANCH_OPTION]],
+    ["the mode follows the other option", BRANCH_OPTION, [BRANCH_OPTION, SELF_TEST_MODE]],
+  ];
+  for (const [what, option, args] of missingValues) {
+    assert.throws(
+      () => parseArguments(args),
+      new RegExp(`${option} takes a value`),
+      `${option} stops the run when ${what}`,
+    );
+  }
+
+  // A failure must reach the user as the line the script wrote, and no failure
+  // may take an exit code that means something else. One fixture for each form
+  // a thrown value arrives in, because a throw carries any value at all.
+  assert.equal(failureReport(new Error("boom"), false), "boom", "an Error gives its own words");
+  assert.match(
+    failureReport(new Error("boom"), true),
+    /boom[\s\S]*\n\s+at /,
+    `${STACK_VARIABLE} gives the stack under the words, for a bug that needs it`,
+  );
+  assert.match(
+    failureReport("boom", false),
+    /not an Error[\s\S]*boom/,
+    "a thrown string is named for what it is, and is still readable",
+  );
+  assert.match(
+    failureReport({ code: "ENOENT", path: "/vial-qmk" }, false),
+    /ENOENT[\s\S]*vial-qmk/,
+    "a thrown object keeps its fields, instead of reading [object Object]",
+  );
+  assert.match(failureReport(undefined, false), /not an Error[\s\S]*undefined/, "a thrown undefined");
+  assert.match(
+    failureReport(new Error(""), false),
+    /\S/,
+    "an Error with no message still names the place it came from, not a blank line",
+  );
+
+  // The guard that keeps `main` from running on an import must never keep it
+  // from running when the script is the program. A guard that says no by
+  // mistake prints nothing and exits 0, which is this script reporting "clean"
+  // for the wrong reason. So it must say yes to every path the script really
+  // arrives under, and it must say yes again whenever it cannot tell.
+  const links = fakeLinks();
+  const entryPoints: readonly (readonly [string, string | undefined])[] = [
+    ["the script runs from its own directory", SCRIPT_REAL],
+    ["the script runs through a second mount of the same disk", SCRIPT_ALIAS],
+    ["the script runs through a symlink that carries no extension", SCRIPT_LINK],
+    ["nothing was started from a file, so nobody can tell", undefined],
+    ["the path that started the program names no file, so nobody can tell", "/gone.ts"],
+  ];
+  for (const [what, entry] of entryPoints) {
+    assert.equal(runsAsEntryPoint(entry, SCRIPT_REAL, links), true, `${what}, so run`);
+  }
+
+  // MUTATION: the guard must still be able to say no, or it guards nothing.
+  assert.equal(
+    runsAsEntryPoint(IMPORTER, SCRIPT_REAL, links),
+    false,
+    "another file was the program and this one was imported, so do not run",
+  );
+
+  // MUTATION: the tables that stand here by hand must hold the shape that the
+  // rest of the script assumes. Nothing else reads them, and each one fails in
+  // silence: a bullet name that maps onto no keyboard names a keyboard that
+  // nobody builds, and a bootloader with no format stops every run.
+  for (const [bold, keyboard] of Object.entries(BULLET_NAMES)) {
+    assert.equal(typeof keyboard, "string", `the bullet name ${bold} maps onto a keyboard`);
+    assert.ok(keyboard.length > 0, `the bullet name ${bold} maps onto a keyboard with a name`);
+  }
+  for (const [bootloader, format] of Object.entries(BOOTLOADER_FORMATS)) {
+    assert.ok(
+      (FIRMWARE_EXTENSIONS as readonly string[]).includes(format),
+      `the ${bootloader} bootloader maps onto a firmware extension that this script knows`,
+    );
+  }
+  assert.equal(new Set(Object.values(BULLET_NAMES)).size, Object.keys(BULLET_NAMES).length, "one bold name per keyboard");
+
+  console.log("self-test: all assertions passed");
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+/**
+ * Read the tree and the README, and compare every claim.
+ *
+ * @param root The directory that holds `vial-qmk/` and `zmk-config-corne/`.
+ * @param readmePath The `README.md` to check.
+ * @param branch The `vial-qmk` branch that the claims describe.
+ * @returns `EXIT_MATCH` when every claim matches, and `EXIT_DIFFER` when one
+ *   differs.
+ * @throws If the check cannot be made: a missing repository, a branch that does
+ *   not resolve, a bootloader with no format, a table of another shape. The
+ *   caller turns any of these into `EXIT_BROKEN`, which is never `EXIT_DIFFER`:
+ *   a broken script must not read as a wrong README.
+ */
+function check(root: string, readmePath: string, branch: string): number {
+  void readTree(root, branch);
+  void readmePath;
+  void README_NAME;
+  void DEFAULT_BRANCH;
+  return EXIT_BROKEN;
+}
+
+/**
+ * Read the command line, do what it asks, and set the exit code.
+ *
+ * Every failure of the script itself lands in one `catch` here, which is what
+ * makes `EXIT_DIFFER` mean a wrong README and nothing else. Without it, a throw
+ * leaves through Node, which prints the stack over the message the script wrote
+ * and exits 1 — the code that already means a claim differs.
+ */
+function main(): void {
+  const wantStack = process.env[STACK_VARIABLE] !== undefined;
+  let given: Arguments;
+  try {
+    given = parseArguments(process.argv.slice(2));
+  } catch (error) {
+    console.error(failureReport(error, wantStack));
+    console.error(USAGE);
+    process.exitCode = EXIT_BROKEN;
+    return;
+  }
+
+  try {
+    const here = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const root = given.root !== undefined ? resolve(given.root) : here;
+    const branch = given.branch ?? DEFAULT_BRANCH;
+
+    switch (given.mode) {
+      case SELF_TEST_MODE:
+        selfTest();
+        process.exitCode = EXIT_MATCH;
+        return;
+      case CHECK_MODE:
+        process.exitCode = check(root, join(here, README_NAME), branch);
+        return;
+      default:
+        console.error(`unknown mode ${given.mode}`);
+        console.error(USAGE);
+        process.exitCode = EXIT_BROKEN;
+    }
+  } catch (error) {
+    console.error(failureReport(error, wantStack));
+    process.exitCode = EXIT_BROKEN;
+  }
+}
+
+// This module exports the pieces of the check, so a file may one day import
+// `compareTable` or `firmwareFormat` to test them from the outside. An import
+// must not set an exit code or read a repository, so the check runs only when
+// this file is the program. `runsAsEntryPoint` answers yes whenever it cannot
+// tell, so the worst it can do is check when nobody asked — never stay quiet
+// and exit 0 when somebody did.
+if (runsAsEntryPoint(process.argv[1], fileURLToPath(import.meta.url))) main();
