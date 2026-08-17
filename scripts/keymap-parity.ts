@@ -20,11 +20,17 @@
  *   scripts/keymap-parity.ts --print      Print every position that differs.
  *   scripts/keymap-parity.ts --self-test  Run the tests for this script.
  *
- * Two options change where the script looks:
+ * Two options change where the script looks. Each one takes the value that
+ * follows it:
  *
  *   --root DIR      The directory that holds `vial/` and `zmk-config-corne/`.
  *                   It defaults to the parent directory of this script.
  *   --keymap FILE   One `corne.keymap` file, instead of the one under `--root`.
+ *
+ * An option with no value stops the run with a usage error and exit code 2. A
+ * value is missing when nothing follows the option, when the next argument is
+ * another option, and when the value is empty. `--check --root` would otherwise
+ * check the default root, which is a check that nobody asked for.
  *
  * The child repositories are gitignored, so a worktree of this repository holds
  * no `vial/` directory. A run from a worktree needs `--root ~/code/keyboards`.
@@ -457,11 +463,19 @@ export interface Arguments {
  *
  * @param args The arguments that follow the name of the script.
  * @returns The mode and the option values, as the command line writes them.
+ * @throws If an option that takes a value carries none. `--check --root` would
+ *   otherwise fall back to the default root and compare the keyboards under it,
+ *   which is a check that nobody asked for.
  */
 export function parseArguments(args: readonly string[]): Arguments {
   const valueOf = (name: string): string | undefined => {
     const index = args.indexOf(name);
-    return index >= 0 ? args[index + 1] : undefined;
+    if (index < 0) return undefined;
+    const value = args[index + 1];
+    if (value === undefined || value.length === 0 || value.startsWith(OPTION_PREFIX)) {
+      throw new Error(`${name} takes a value, and none follows it — write ${name} <value>`);
+    }
+    return value;
   };
   return {
     mode: args.find((a) => a.startsWith(OPTION_PREFIX) && !VALUE_OPTIONS.includes(a)) ?? CHECK_MODE,
@@ -872,9 +886,20 @@ function run(root: string, keymapPath: string, print: boolean): number {
 }
 
 function main(): void {
-  const given = parseArguments(process.argv.slice(2));
-  const root = given.root ? resolve(given.root) : resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const keymapPath = given.keymap ? resolve(given.keymap) : join(root, KEYMAP_PATH);
+  let given: Arguments;
+  try {
+    given = parseArguments(process.argv.slice(2));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    console.error(USAGE);
+    process.exitCode = 2;
+    return;
+  }
+  const root =
+    given.root !== undefined
+      ? resolve(given.root)
+      : resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const keymapPath = given.keymap !== undefined ? resolve(given.keymap) : join(root, KEYMAP_PATH);
 
   switch (given.mode) {
     case SELF_TEST_MODE:
