@@ -48,6 +48,9 @@ const VIL_SUFFIX = ".vil";
  */
 const SOFLE_UID = "12888985424971681029";
 
+/** The ISO date that every Sofle export name must start with: `YYYY-MM-DD`. */
+const ISO_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}/;
+
 /** The Sofle matrix: 5 rows of 6 columns for each half, left half first. */
 const SOFLE_ROWS = 5;
 const SOFLE_COLUMNS = 6;
@@ -267,28 +270,39 @@ export function uidOf(text: string): string {
 /**
  * Find the newest Vial export that belongs to the Sofle.
  *
- * Every export name starts with its ISO date, so a lexical sort is a date sort.
- * The uid keeps an export of another keyboard out of the comparison.
+ * Every Sofle export name must start with its ISO date, which is what makes a
+ * lexical sort a date sort. An export that carries no date stops the run: it
+ * would sort after every dated name and take the newest place by accident, and
+ * the comparison would read a stale keymap and report clean for the wrong
+ * reason. The uid keeps an export of another keyboard out of the comparison,
+ * and out of the naming rule with it.
  *
  * @param dir The directory that holds the `.vil` files.
  * @param read Reads a file. The tests pass their own.
  * @param list Names the files of a directory. The tests pass their own.
  * @returns The path of the newest Sofle export.
- * @throws If the directory holds no export of the Sofle.
+ * @throws If the directory holds no export of the Sofle, or if an export of the
+ *   Sofle does not start with its ISO date.
  */
 export function sofleExport(
   dir: string,
   read: (path: string) => string,
   list: (path: string) => string[] = (path) => readdirSync(path),
 ): string {
-  const files = list(dir)
-    .filter((name) => name.endsWith(VIL_SUFFIX))
-    .sort();
+  const files = list(dir).filter((name) => name.endsWith(VIL_SUFFIX));
   if (files.length === 0) throw new Error(`no ${VIL_SUFFIX} file in ${dir}`);
   const mine = files.filter((name) => uidOf(read(join(dir, name))) === SOFLE_UID);
   if (mine.length === 0) {
     throw new Error(`no export in ${dir} carries the Sofle uid ${SOFLE_UID}`);
   }
+  const undated = mine.filter((name) => !ISO_DATE_PREFIX.test(name));
+  if (undated.length > 0) {
+    throw new Error(
+      `the Sofle export ${undated.join(", ")} in ${dir} does not start with its ISO date — ` +
+        "an undated name sorts last and takes the newest place, so rename it YYYY-MM-DD-*",
+    );
+  }
+  mine.sort();
   return join(dir, mine[mine.length - 1]);
 }
 
