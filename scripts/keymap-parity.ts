@@ -420,6 +420,56 @@ export function compare(
   return { compared: SHARED_PER_LAYER, mismatches, extras };
 }
 
+/** Every argument that names a mode or an option starts with these two marks. */
+const OPTION_PREFIX = "--";
+
+const CHECK_MODE = "--check";
+const PRINT_MODE = "--print";
+const SELF_TEST_MODE = "--self-test";
+const ROOT_OPTION = "--root";
+const KEYMAP_OPTION = "--keymap";
+
+/** The options that take a value, so the mode is never one of them. */
+const VALUE_OPTIONS = [ROOT_OPTION, KEYMAP_OPTION];
+
+/** The one line that names the whole command line, for every usage error. */
+const USAGE = `use ${CHECK_MODE}, ${PRINT_MODE}, or ${SELF_TEST_MODE}, with ${ROOT_OPTION} DIR or ${KEYMAP_OPTION} FILE`;
+
+/** One command line, as written, before a path is resolved against anything. */
+export interface Arguments {
+  /** The mode the command line asks for, such as `--check`. */
+  readonly mode: string;
+  /** The `--root` value, or undefined when the command line gives none. */
+  readonly root: string | undefined;
+  /** The `--keymap` value, or undefined when the command line gives none. */
+  readonly keymap: string | undefined;
+}
+
+/**
+ * Read one command line.
+ *
+ * The mode is the first argument that starts with `--` and does not take a
+ * value, so an option and its value can stand before the mode. A command line
+ * that names no mode means `--check`.
+ *
+ * This function resolves no path, reads no file, and ends no process, so a test
+ * can hand it any command line.
+ *
+ * @param args The arguments that follow the name of the script.
+ * @returns The mode and the option values, as the command line writes them.
+ */
+export function parseArguments(args: readonly string[]): Arguments {
+  const valueOf = (name: string): string | undefined => {
+    const index = args.indexOf(name);
+    return index >= 0 ? args[index + 1] : undefined;
+  };
+  return {
+    mode: args.find((a) => a.startsWith(OPTION_PREFIX) && !VALUE_OPTIONS.includes(a)) ?? CHECK_MODE,
+    root: valueOf(ROOT_OPTION),
+    keymap: valueOf(KEYMAP_OPTION),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -718,6 +768,36 @@ function selfTest(): void {
   assert.throws(() => compare("DEF", [], blankLayer()), /expected 42 bindings/);
   assert.throws(() => compare("DEF", blankLayer(), []), /expected 42 bindings/);
 
+  // The mode is the first `--` argument that takes no value of its own, so an
+  // option and its value can stand before it. One fixture for each place the
+  // mode arrives in.
+  const modes: readonly (readonly [string, string, readonly string[]])[] = [
+    ["an empty command line means a check", CHECK_MODE, []],
+    ["the mode stands alone", PRINT_MODE, [PRINT_MODE]],
+    ["the self-test is a mode too", SELF_TEST_MODE, [SELF_TEST_MODE]],
+    ["an option and its value stand before the mode", PRINT_MODE, [KEYMAP_OPTION, "/k", PRINT_MODE]],
+    ["the mode stands before an option", CHECK_MODE, [CHECK_MODE, ROOT_OPTION, "/r"]],
+    ["an option alone still means a check", CHECK_MODE, [ROOT_OPTION, "/r"]],
+    ["a value that names no option is no mode", CHECK_MODE, [ROOT_OPTION, "/r", "extra"]],
+    ["an unknown mode comes back for main to name", "--wat", ["--wat"]],
+  ];
+  for (const [what, mode, args] of modes) {
+    assert.equal(parseArguments(args).mode, mode, what);
+  }
+
+  // The values come back as the command line writes them. Nothing here touches
+  // the file system, so a test may name any path.
+  assert.deepEqual(
+    { ...parseArguments([CHECK_MODE, ROOT_OPTION, "/r", KEYMAP_OPTION, "/k"]) },
+    { mode: CHECK_MODE, root: "/r", keymap: "/k" },
+    "both option values, and the mode between them",
+  );
+  assert.deepEqual(
+    { ...parseArguments([]) },
+    { mode: CHECK_MODE, root: undefined, keymap: undefined },
+    "an option nobody wrote has no value",
+  );
+
   console.log("self-test: all assertions passed");
 }
 
@@ -771,34 +851,24 @@ function run(root: string, keymapPath: string, print: boolean): number {
   return 1;
 }
 
-/** The options that take a value, so the mode is never one of them. */
-const VALUE_OPTIONS = ["--root", "--keymap"];
-
 function main(): void {
-  const args = process.argv.slice(2);
-  const mode = args.find((a) => a.startsWith("--") && !VALUE_OPTIONS.includes(a)) ?? "--check";
-  const valueOf = (name: string): string | undefined => {
-    const index = args.indexOf(name);
-    return index >= 0 ? args[index + 1] : undefined;
-  };
-  const givenRoot = valueOf("--root");
-  const root = givenRoot ? resolve(givenRoot) : resolve(dirname(fileURLToPath(import.meta.url)), "..");
-  const givenKeymap = valueOf("--keymap");
-  const keymapPath = givenKeymap ? resolve(givenKeymap) : join(root, KEYMAP_PATH);
+  const given = parseArguments(process.argv.slice(2));
+  const root = given.root ? resolve(given.root) : resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const keymapPath = given.keymap ? resolve(given.keymap) : join(root, KEYMAP_PATH);
 
-  switch (mode) {
-    case "--self-test":
+  switch (given.mode) {
+    case SELF_TEST_MODE:
       selfTest();
       return;
-    case "--check":
+    case CHECK_MODE:
       process.exitCode = run(root, keymapPath, false);
       return;
-    case "--print":
+    case PRINT_MODE:
       process.exitCode = run(root, keymapPath, true);
       return;
     default:
-      console.error(`unknown mode ${mode}`);
-      console.error("use --check, --print, or --self-test");
+      console.error(`unknown mode ${given.mode}`);
+      console.error(USAGE);
       process.exitCode = 2;
   }
 }
