@@ -94,7 +94,7 @@ in each directory above it, and it takes the first keymap it finds. Thus
 `config.h` files that QMK reads. It asks for a side when it finds `EE_HANDS`,
 and it refuses a side when it finds none. Thus the script never guesses which
 firmware to build. It cannot tell which half is in the bootloader, so the
-caution below still applies.
+handedness caution below still applies.
 
 ### Procedure: build and flash a keyboard that takes two builds
 
@@ -137,7 +137,14 @@ The script renames each firmware to hold the side, for example
 Without that step both builds write one name, and the second build overwrites
 the first.
 
+CAUTION: DO NOT FLASH `totem_vial_left.uf2` OR `totem_vial_right.uf2`.
+COMMIT `bc15637ae9` BROUGHT THEM FROM KEYBOARDHOARDERS UPSTREAM ON 2025-11-05.
+THEY HOLD THE KEYMAP OF SOMEBODY ELSE, NOT MINE.
+
 ### Procedure: build a keyboard that takes one build
+
+The repository root also holds the two Totem `.uf2` files that the caution above
+names, and you must not flash them.
 
 1. Change to the `vial-qmk` directory.
 2. Run `./build-my-keyboard.sh <name>`, for example `./build-my-keyboard.sh sofle`.
@@ -149,10 +156,6 @@ The script builds a one-build keyboard, and it does not flash it. Only a side
 makes it flash, because only the split targets write the handedness. For the
 Sofle, copy the `.uf2` to the `RPI-RP2` drive. For the Lotus58 and the Lily58,
 run `make <path>:<keymap>:flash` from the `vial-qmk` directory.
-
-CAUTION: DO NOT FLASH `totem_vial_left.uf2` OR `totem_vial_right.uf2`.
-COMMIT `bc15637ae9` BROUGHT THEM FROM KEYBOARDHOARDERS UPSTREAM ON 2025-11-05.
-THEY HOLD THE KEYMAP OF SOMEBODY ELSE, NOT MINE.
 
 For a keyboard that is not in the list, run `./build-keyboard.sh <path> [keymap]`.
 The keymap defaults to `vial`. That script takes no side.
