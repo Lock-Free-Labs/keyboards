@@ -49,7 +49,7 @@
  * no `vial/` directory. A run from a worktree needs `--root ~/code/keyboards`.
  * Give `--keymap` the path in a worktree to check a keymap before it merges.
  */
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
@@ -545,6 +545,23 @@ export function failureReport(error: unknown, wantStack: boolean): string {
   return error.message || error.stack || inspect(error);
 }
 
+/**
+ * Say whether this module is the program that was run, and not one that was
+ * imported.
+ *
+ * @param entry The path the program was started with, `process.argv[1]`.
+ * @param modulePath The path of this module.
+ * @param real Resolves a path to the file it names. The tests pass their own.
+ * @returns True to run the comparison.
+ */
+export function runsAsEntryPoint(
+  entry: string | undefined,
+  modulePath: string,
+  real: (path: string) => string = realpathSync,
+): boolean {
+  return entry === modulePath;
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
@@ -579,6 +596,39 @@ function keymapFixture(
     .map((n) => `        ${n} {\n            display-name = "${n}";\n\n            bindings = <\n${body}\n            >;\n        };`)
     .join("\n\n");
   return `/ {\n    keymap {\n        ${KEYMAP_NODE};\n\n${layers}\n    };\n};\n`;
+}
+
+/**
+ * The paths this script really arrives under, measured on 2026-08-17 by
+ * printing `process.argv[1]` and `fileURLToPath(import.meta.url)` from a copy
+ * of this script under `npx tsx`. `SCRIPT_REAL` is what both sides read as
+ * when the script is run from its own directory. The other three are what
+ * `process.argv[1]` reads as when the script is reached another way.
+ */
+const SCRIPT_REAL = "/Volumes/SamsungSSDs/code/keyboards/scripts/keymap-parity.ts";
+const SCRIPT_ALIAS = "/Users/timmattison/code/keyboards/scripts/keymap-parity.ts";
+const SCRIPT_LINK = "/Users/timmattison/.local/bin/keymap-parity";
+const IMPORTER = "/Users/timmattison/code/keyboards/scripts/keymap-parity.test.ts";
+
+/**
+ * A file system that stands only in the test: path to the file it names.
+ *
+ * `SCRIPT_ALIAS` is a second mount of one disk, and `SCRIPT_LINK` is a symlink
+ * with no extension. Both were measured, and both resolve onto `SCRIPT_REAL`.
+ * A path this map does not hold throws the way `realpathSync` throws.
+ */
+function fakeLinks(): (path: string) => string {
+  const links: Record<string, string> = {
+    [SCRIPT_REAL]: SCRIPT_REAL,
+    [SCRIPT_ALIAS]: SCRIPT_REAL,
+    [SCRIPT_LINK]: SCRIPT_REAL,
+    [IMPORTER]: IMPORTER,
+  };
+  return (path) => {
+    const found = links[path];
+    if (found === undefined) throw new Error(`ENOENT: no such file or directory, lstat '${path}'`);
+    return found;
+  };
 }
 
 /** The text of a `.vil` export that carries the given uid. */
@@ -917,6 +967,31 @@ function selfTest(): void {
     failureReport(new Error(""), false),
     /\S/,
     "an Error with no message still names the place it came from, not a blank line",
+  );
+
+  // The guard that keeps `main` from running on an import must never keep it
+  // from running when the script is the program. A guard that says no by
+  // mistake prints nothing and exits 0, which is this script reporting "clean"
+  // for the wrong reason — the one thing it exists to prevent. So it must say
+  // yes to every path the script really arrives under, and must say yes again
+  // whenever it cannot tell. One fixture for each of those paths.
+  const links = fakeLinks();
+  const entryPoints: readonly (readonly [string, string | undefined])[] = [
+    ["the script runs from its own directory", SCRIPT_REAL],
+    ["the script runs through a second mount of the same disk", SCRIPT_ALIAS],
+    ["the script runs through a symlink that carries no extension", SCRIPT_LINK],
+    ["nothing was started from a file, so nobody can tell", undefined],
+    ["the path that started the program names no file, so nobody can tell", "/gone.ts"],
+  ];
+  for (const [what, entry] of entryPoints) {
+    assert.equal(runsAsEntryPoint(entry, SCRIPT_REAL, links), true, `${what}, so run`);
+  }
+
+  // MUTATION: the guard must still be able to say no, or it guards nothing.
+  assert.equal(
+    runsAsEntryPoint(IMPORTER, SCRIPT_REAL, links),
+    false,
+    "another file was the program and this one was imported, so do not run",
   );
 
   console.log("self-test: all assertions passed");
