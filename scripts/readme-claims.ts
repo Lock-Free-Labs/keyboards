@@ -306,6 +306,17 @@ export interface Difference {
   readonly line: number;
   /** What differs, in one sentence. */
   readonly message: string;
+  /**
+   * The keyboard that the claim belongs to, such as `crkbd`.
+   *
+   * The field stays undefined when the claim belongs to no one keyboard, and
+   * when this script cannot find the keyboard of the claim.
+   *
+   * The summary line of each keyboard reads this field. Each producer below
+   * writes its own sentence, so a read of the message text answers for one
+   * producer alone.
+   */
+  readonly keyboard?: string;
 }
 
 /** One row of the keyboard table, as the README writes it. */
@@ -852,15 +863,43 @@ export function acceptedFirmwareNames(produced: readonly string[], present: read
 }
 
 /**
+ * Find the keyboard that a firmware file name belongs to.
+ *
+ * QMK names each firmware file after the keyboard path, with each slash as an
+ * underscore, then the keymap. `FAKE_MAKE` writes the same name, and
+ * `build-my-keyboard.sh` adds the side to it. So the keyboard path of a truth,
+ * in that form, is the first part of every firmware file name of that keyboard.
+ * A name that starts with it belongs to that keyboard, and a name that the
+ * README got wrong still belongs to the keyboard of its path.
+ *
+ * The longest keyboard path wins, because one keyboard path can start another
+ * one. Two keyboards of one keyboard path give no answer at all, because a
+ * guess between them marks the wrong keyboard.
+ *
+ * @param name The firmware file name, such as `crkbd_rev1_vial_left.hex`.
+ * @param truths What the build really does, for every keyboard of the build
+ *   script.
+ * @returns The keyboard name, or undefined when no keyboard path fits. The
+ *   upstream files fit no keyboard path, because no build of this tree writes
+ *   them.
+ */
+export function keyboardOfFirmwareName(name: string, truths: readonly Truth[]): string | undefined {
+  return undefined;
+}
+
+/**
  * Compare every firmware file name of the README against the tree.
  *
  * @param named Each name that the README writes, with its line.
  * @param accepted Every name that a build writes, and the upstream files.
+ * @param truths What the build really does, for every keyboard of the build
+ *   script. Each difference takes the keyboard of its file name from these.
  * @returns Each name that no build writes, with the line that carries it.
  */
 export function compareFirmwareNames(
   named: readonly NamedFirmware[],
   accepted: readonly string[],
+  truths: readonly Truth[],
 ): Difference[] {
   const differences: Difference[] = [];
   for (const claim of named) {
@@ -868,6 +907,7 @@ export function compareFirmwareNames(
     differences.push({
       line: claim.line,
       message: `the README names ${claim.name}, and no build writes a file of that name`,
+      keyboard: keyboardOfFirmwareName(claim.name, truths),
     });
   }
   return differences;
@@ -934,6 +974,22 @@ export function compareTwoFileSection(
     });
   }
   return differences;
+}
+
+/**
+ * Answer whether one keyboard carries a difference.
+ *
+ * The summary line of each keyboard reads this. It reads the keyboard field of
+ * each difference, because that field says which keyboard the claim belongs to.
+ * The message text says the same thing in the sentence of one producer alone,
+ * so a read of the text marks the keyboard for that producer and for no other.
+ *
+ * @param differences Every difference that the run found.
+ * @param keyboard The keyboard name, such as `crkbd`.
+ * @returns True when one difference or more belongs to that keyboard.
+ */
+export function keyboardHasDifference(differences: readonly Difference[], keyboard: string): boolean {
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -1680,6 +1736,7 @@ function selfTest(): void {
   const extraRow = compareTable(parseKeyboardTable(tableFixture([CRKBD_ROW, TOTEM_ROW])), [crkbd], trimmed);
   assert.equal(extraRow.length, 1, "caught the row of a keyboard outside the keyboard table");
   assert.equal(extraRow[0].line, 6, "named the line of the row");
+  assert.equal(extraRow[0].keyboard, "totem", "the row of a keyboard outside the table belongs to that keyboard");
   assert.match(
     extraRow[0].message,
     /the table holds a row for totem, and the README leaves totem out: The tests leave the totem out\./,
@@ -1724,6 +1781,7 @@ function selfTest(): void {
     const found = compareTable(parseKeyboardTable(tableFixture([row])), [truthFixture()], scopeFixture(["totem"]));
     assert.equal(found.length, 1, `caught ${what}`);
     assert.equal(found[0].line, 5, `named the line of ${what}`);
+    assert.equal(found[0].keyboard, "totem", `the cell of ${what} belongs to its keyboard`);
     assert.match(found[0].message, message, `named ${what}`);
   }
 
@@ -1770,6 +1828,7 @@ function selfTest(): void {
   );
   assert.equal(absentRow.length, 1, "caught the documented keyboard with no row");
   assert.equal(absentRow[0].line, 5, "the absent row takes the line of the first row of the table");
+  assert.equal(absentRow[0].keyboard, "crkbd", "the absent row belongs to the keyboard that lost it");
   assert.match(absentRow[0].message, /the README documents crkbd, and the keyboard table holds no row for it/);
 
   // MUTATION: a row for a keyboard that the build script maps no more must stop
@@ -1809,6 +1868,7 @@ function selfTest(): void {
     ["geigeigeist_totem_vial_left.uf2", "geigeigeist_totem_vial_right.uf2", "crkbd_rev1_vial.hex"],
     inTree,
   );
+  const bothTruths = [truthFixture(), crkbd];
   assert.deepEqual(
     compareFirmwareNames(
       [
@@ -1816,6 +1876,7 @@ function selfTest(): void {
         { line: 131, name: UPSTREAM_FIRMWARE[0] },
       ],
       accepted,
+      bothTruths,
     ),
     [],
     "a name that a build writes, and a name that the caution carries",
@@ -1824,10 +1885,40 @@ function selfTest(): void {
   // MUTATION: the headline claim. The wired Corne needs two builds, and both
   // halves take one file. A README that names a sided AVR file sends the reader
   // after a file that no build writes.
-  const missing = compareFirmwareNames([{ line: 129, name: "crkbd_rev1_vial_left.hex" }], accepted);
+  const missing = compareFirmwareNames([{ line: 129, name: "crkbd_rev1_vial_left.hex" }], accepted, bothTruths);
   assert.equal(missing.length, 1, "caught the file that no build writes");
   assert.equal(missing[0].line, 129, "named the line of the claim");
+  assert.equal(missing[0].keyboard, "crkbd", "the file name belongs to the keyboard of its keyboard path");
   assert.match(missing[0].message, /crkbd_rev1_vial_left\.hex, and no build writes a file of that name/);
+
+  // The keyboard path of each truth is the first part of every firmware file
+  // name of that keyboard. So a name that no build writes still belongs to a
+  // keyboard, and the summary line of that keyboard then reads DIFFERS. One
+  // fixture for each form a name arrives in.
+  const owners: readonly (readonly [string, string | undefined])[] = [
+    ["crkbd_rev1_vial_bogus_left.uf2", "crkbd"],
+    ["geigeigeist_totem_vial_right.uf2", "totem"],
+    [UPSTREAM_FIRMWARE[0], undefined],
+    ["planck_rev6_vial.hex", undefined],
+    ["crkbd_rev1.uf2", undefined],
+  ];
+  for (const [name, owner] of owners) {
+    assert.equal(keyboardOfFirmwareName(name, bothTruths), owner, `the keyboard of ${name}`);
+  }
+
+  // MUTATION: one keyboard path can start another one, and two keyboards can
+  // share one keyboard path. The longest path wins, and a tie marks nobody.
+  const nested = truthFixture({ name: "crkbd-nested", keyboardPath: "crkbd/rev1/nice" });
+  assert.equal(
+    keyboardOfFirmwareName("crkbd_rev1_nice_vial.uf2", [crkbd, nested]),
+    "crkbd-nested",
+    "the longest keyboard path wins",
+  );
+  assert.equal(
+    keyboardOfFirmwareName("crkbd_rev1_vial.hex", [crkbd, truthFixture({ name: "crkbd-twin", keyboardPath: "crkbd/rev1" })]),
+    undefined,
+    "two keyboards of one keyboard path mark nobody",
+  );
 
   // The count of two-file keyboards follows the tree, not the keyboard table.
   // The Totem gives two files, and it counts while the table leaves it out. One
@@ -1878,7 +1969,9 @@ function selfTest(): void {
   );
   assert.equal(outside.length, 2, "caught the wired Corne with no bullet, and the count");
   assert.match(outside[0].message, /the wired Corne gives two files, and no bullet below this line names it/);
+  assert.equal(outside[0].keyboard, "crkbd", "the keyboard with no bullet keeps its own difference");
   assert.match(outside[1].message, /the count says Two, and 3 keyboards give two files — the word is Three/);
+  assert.equal(outside[1].keyboard, undefined, "the count belongs to the section, and to no one keyboard");
 
   // MUTATION: the second headline claim. Three bullets stand under the count
   // today, and the wired Corne gives one file. So the count and the bullet both
@@ -1889,6 +1982,7 @@ function selfTest(): void {
   );
   assert.equal(wrong.length, 2, "caught the bullet and the count");
   assert.equal(wrong[0].line, 7, "named the line of the bullet");
+  assert.equal(wrong[0].keyboard, "crkbd", "the bullet belongs to the keyboard that it names");
   assert.match(wrong[0].message, /the bullet names the wired Corne, and that keyboard gives one file/);
   assert.equal(wrong[1].line, 3, "named the line of the count");
   assert.match(wrong[1].message, /the count says Three, and 2 keyboards give two files — the word is Two/);
@@ -1901,12 +1995,34 @@ function selfTest(): void {
   assert.equal(dropped.length, 2, "caught the keyboard with no bullet, and the count");
   assert.match(dropped[0].message, /the wireless Corne gives two files, and no bullet below this line names it/);
   assert.equal(dropped[0].line, 3, "a keyboard with no bullet takes the line of the count");
+  assert.equal(dropped[0].keyboard, ZMK_CORNE, "the wireless Corne owns its difference, with no row in the table");
 
   // MUTATION: a bullet that this script cannot resolve must stop the run.
   assert.throws(
     () => compareTwoFileSection(parseTwoFileSection(twoFileFixture("One", ["Planck"])), ["totem"]),
     /the bullet names the Planck, and BULLET_NAMES maps no such keyboard/,
   );
+
+  // The summary line of each keyboard reads the keyboard field of a difference.
+  // A difference of no keyboard, such as the count, marks nobody.
+  const carried: readonly Difference[] = [
+    {
+      line: 126,
+      message: "the README names crkbd_rev1_vial_bogus_left.uf2, and no build writes a file of that name",
+      keyboard: "crkbd",
+    },
+    { line: 3, message: "the count says Two, and 3 keyboards give two files — the word is Three" },
+  ];
+  assert.equal(keyboardHasDifference(carried, "crkbd"), true, "the keyboard that the claim belongs to");
+  assert.equal(keyboardHasDifference(carried, "totem"), false, "a keyboard that no claim belongs to");
+
+  // MUTATION: the message of a difference can name a keyboard that the claim
+  // does not belong to. The field answers, and the text answers nothing.
+  const textOnly: readonly Difference[] = [
+    { line: 5, message: "the Firmware cell of totem says .hex, and the tree says .uf2", keyboard: "crkbd" },
+  ];
+  assert.equal(keyboardHasDifference(textOnly, "crkbd"), true, "the field marks the keyboard of the claim");
+  assert.equal(keyboardHasDifference(textOnly, "totem"), false, "the message text marks no keyboard");
 
   // The mode is the first `--` argument that takes no value of its own, so an
   // option and its value can stand before it. One fixture for each place the
@@ -2073,7 +2189,7 @@ function check(root: string, readmePath: string, branch: string, scope: Scope): 
 
   const differences = [
     ...compareTable(parseKeyboardTable(readme), tree.truths, scope),
-    ...compareFirmwareNames(firmwareNames(readme), acceptedFirmwareNames(tree.produced, tree.present)),
+    ...compareFirmwareNames(firmwareNames(readme), acceptedFirmwareNames(tree.produced, tree.present), tree.truths),
     ...compareTwoFileSection(parseTwoFileSection(readme), tree.twoFileKeyboards),
   ].sort((a, b) => a.line - b.line);
 
