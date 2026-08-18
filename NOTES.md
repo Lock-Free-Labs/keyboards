@@ -132,8 +132,8 @@ I bound only 3 Bluetooth profiles. ZMK gives 5 by default.
 ## The wired Sofle sets this keymap
 
 `~/code/keyboards/vial/2026-08-14-wired.vil` is the Vial export of my wired
-Sofle. On 2026-08-14 I made this keymap match that file at every key position
-the two keyboards share.
+Sofle. The name carries the date of the export. On 2026-08-17 I made this
+keymap match that file at every key position the two keyboards share.
 
 The Sofle holds 58 keys and 2 encoders. The Corne holds 42 keys. So 126
 positions are shared, which is 42 positions on each of 3 layers. Sofle layer 0
@@ -319,6 +319,61 @@ fail in the same way, so the tool proves itself first.
 
 The `build` job does not wait for the `ste` job either. Prose is not firmware.
 
+## The tool that keeps the commit hashes true
+
+The table at the end of this file cites a commit for each decision. One row of
+the traps section tells me to follow a commit to get four deleted behaviors
+back. That row is a recovery instruction, and an instruction that names nothing
+helps nobody.
+
+A squash merge gives the merged work a new hash. A citation that I write on a
+branch then names a commit that `master` never holds. That happened twice in
+one day. Both times the file kept its confident tone, and both times the hash
+reached nothing.
+
+`scripts/hash-check.ts` reads every tracked Markdown file, finds each hash in a
+backtick span, and asks git three questions about it:
+
+| Question | A bad answer means |
+| --- | --- |
+| Does an object of that name exist? | `unknown`. I mistyped it, or a rebase dropped it. |
+| Does one object of that name exist? | `ambiguous`. The prefix is too short. |
+| Is the object a commit? | `not a commit`. I cited a tree or a blob. |
+| Does HEAD reach the commit? | `unreachable`. A squash or a rebase replaced it. |
+
+Git gives every answer. The pattern finds the candidates only, because a hash
+in prose is a lexical thing, and the verdict is a fact about the repository.
+
+| Command | Result |
+| --- | --- |
+| `./scripts/hash-check.ts --check` | Exit 1 if a citation reaches nothing |
+| `./scripts/hash-check.ts --list` | Print every citation and its verdict, exit 0 |
+| `./scripts/hash-check.ts --self-test` | Run the tests for the tool itself |
+
+The exit code separates a rotten citation from a broken tool. Exit 1 is prose to
+fix. Exit 2 is the tool, a shallow checkout, or a file that the tool cannot read.
+
+I proved that `--check` can fail. It found the rotten citation in this file
+before I fixed it, without a fixture and without a hint. The tests also walk all
+four bad answers and confirm that each one keeps its own name, because a guard
+that fails with the wrong reason sends a reader to the wrong fix.
+
+CAUTION: THE TOOL READS TRACKED MARKDOWN ONLY, AND IT ASKS GIT ABOUT THIS
+REPOSITORY. A HASH IN `~/code/keyboards` THAT NAMES A COMMIT HERE GETS NO CHECK.
+
+### GitHub Actions runs this check too, and it needs the whole history
+
+The `hashes` job in `.github/workflows/build.yml` runs `--self-test` and then
+`--check` on every push.
+
+That job sets `fetch-depth: 0` on `actions/checkout`. The default clones one
+commit, and git then answers "no object of that name" for every hash in the
+table. The tool refuses a shallow checkout for that reason. A guard that cannot
+see the history reports a clean repository for the wrong reason, and this one
+stops instead.
+
+The `build` job does not wait for the `hashes` job. A rotten hash is prose.
+
 ## The history of the decisions
 
 The commit messages are the record. The important ones:
@@ -335,7 +390,7 @@ The commit messages are the record. The important ones:
 | `3f1edcd` | Raise the Bluetooth power, because of a disconnect problem |
 | `58dec5b` | Turn off the 2M PHY, to get better range |
 | `05b389d` | Remove the upstream files I do not use |
-| `375375f` | Match the wired Sofle keymap at every shared key position |
+| `7a5cf04` | Match the wired Sofle keymap at every shared key position |
 
 ## Related repositories
 

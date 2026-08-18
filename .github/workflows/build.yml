@@ -41,7 +41,34 @@ jobs:
       - name: Check the prose for unapproved modals
         run: npx --yes tsx scripts/ste-check.ts --check
 
-  # This job waits for neither keymap-art nor ste. The art is a comment and the
-  # prose is prose, so a red check must never stop me from getting firmware.
+  hashes:
+    name: Commit hashes in prose
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # fetch-depth: 0 is required, not a preference. The default clones one
+      # commit, and every ancestry question then answers "no object of that
+      # name". The tool refuses a shallow checkout rather than report 11 good
+      # citations as rotten, so the default turns this job red on every run.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Run the tool's own tests first. A broken tool and a real violation fail
+      # in the same way, so prove the tool works before trusting its verdict.
+      - name: Test the tool
+        run: npx --yes tsx scripts/hash-check.ts --self-test
+
+      - name: Check that HEAD reaches every cited commit
+        run: npx --yes tsx scripts/hash-check.ts --check
+
+  # This job waits for none of keymap-art, ste, or hashes. The art is a comment
+  # and the prose is prose, so a red check must never stop me from getting
+  # firmware.
   build:
     uses: zmkfirmware/zmk/.github/workflows/build-user-config.yml@main
