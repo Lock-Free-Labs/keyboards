@@ -74,17 +74,13 @@ The wired **Corne** is `crkbd`, not `corne`. The script refuses the name
 `corne`. Nobody confirmed the board of the wired Corne yet. See
 [`TODO.md`](TODO.md).
 
-### Why the Totem and the wired Corne take two builds
+### Why the wired Corne takes two builds
 
-Both define `EE_HANDS`, so both keep their handedness in the EEPROM of each
+The Corne defines `EE_HANDS`, so it keeps its handedness in the EEPROM of each
 half. The flash writes that value, so each half needs a firmware of its own.
 
-The two definitions sit in different places, and that difference matters:
-
-| Keyboard | Where `EE_HANDS` lives |
-| --- | --- |
-| Totem | `keyboards/geigeigeist/totem/config.h` |
-| Wired Corne | `keyboards/crkbd/keymaps/vial/config.h` |
+The definition sits in the keymap, in `keyboards/crkbd/keymaps/vial/config.h`.
+It does not sit beside the keyboard, and that place matters.
 
 `crkbd/rev1` holds no `keymaps` directory. QMK looks beside the keyboard, then
 in each directory above it, and it takes the first keymap it finds. Thus
@@ -96,20 +92,18 @@ and it refuses a side when it finds none. Thus the script never guesses which
 firmware to build. It cannot tell which half is in the bootloader, so the
 handedness caution below still applies.
 
-### Procedure: build and flash a keyboard that takes two builds
+### Procedure: build and flash the wired Corne
 
 CAUTION: FLASH THE LEFT BUILD TO THE LEFT HALF ONLY.
 THE WRONG HANDEDNESS MIRRORS ONE HALF OF THE KEYBOARD.
 
 1. Change to the `vial-qmk` directory.
-2. Run `./build-my-keyboard.sh <name> left`, for example `totem left` or
-   `crkbd left`.
+2. Run `./build-my-keyboard.sh crkbd left`.
 3. Disconnect the halves from each other.
 4. Put the **left** half into the bootloader. The table below gives the way.
    It also tells you when to connect the half.
 5. Wait. The build flashes the left half itself, then it stops.
-6. Run `./build-my-keyboard.sh <name> right`, for example `totem right` or
-   `crkbd right`.
+6. Run `./build-my-keyboard.sh crkbd right`.
 7. Disconnect the left half from the computer.
 8. Put the **right** half into the bootloader. The table below gives the way.
    It also tells you when to connect the half.
@@ -119,21 +113,18 @@ THE WRONG HANDEDNESS MIRRORS ONE HALF OF THE KEYBOARD.
 
 | Keyboard | Reach the bootloader | What the flash does |
 | --- | --- | --- |
-| Totem | Connect the half, then double-tap reset in a 500 ms window | Copies the `.uf2` to the `RPI-RP2` drive |
 | Wired Corne | Hold the `BOOT` button, then connect the half | Copies the `.uf2` to the `RPI-RP2` drive |
 
 `QK_BOOT` also reaches the bootloader, but only on the half that you connect
-to the computer. That half runs the keymap. On the Totem the key sits on the
-`ADJUST` layer, at the top-left key of the **left** half. On the wired Corne
-it sits on layer 3, at the bottom-right key of the **right** half. So each
-keyboard gives `QK_BOOT` on one half only, and the other half needs the
-method in the table above.
+to the computer. That half runs the keymap. On the wired Corne the key sits on
+layer 3, at the bottom-right key of the **right** half. So the left half always
+needs the `BOOT` button.
 
-The Totem defines `RP2040_BOOTLOADER_DOUBLE_TAP_RESET`. The wired Corne does
-not, so a double-tap of reset does nothing on the Corne.
+The wired Corne does not define `RP2040_BOOTLOADER_DOUBLE_TAP_RESET`. Thus a
+double-tap of reset does nothing on the Corne.
 
-The script picks the make target from the bootloader. Both keyboards reach
-`rp2040`, so both take `uf2-split-<side>`. That target passes
+The script picks the make target from the bootloader. The Corne reaches
+`rp2040`, so it takes `uf2-split-<side>`. That target passes
 `-DINIT_EE_HANDS_<SIDE>`, and that flag writes the handedness.
 
 The script renames each firmware to hold the side, for example
@@ -141,45 +132,16 @@ The script renames each firmware to hold the side, for example
 name, and the second build overwrites the first.
 
 CAUTION: DO NOT FLASH `totem_vial_left.uf2` OR `totem_vial_right.uf2`.
-COMMIT `bc15637ae9` BROUGHT THEM FROM KEYBOARDHOARDERS UPSTREAM ON 2025-11-05.
-THEY HOLD THE KEYMAP OF SOMEBODY ELSE, NOT MINE.
+THE TWO FILES STAND IN THE `vial-qmk` ROOT, WHERE THE CORNE BUILD WRITES ITS OWN
+FIRMWARE. COMMIT `bc15637ae9` BROUGHT THEM FROM KEYBOARDHOARDERS UPSTREAM ON
+2025-11-05. THEY HOLD THE KEYMAP OF SOMEBODY ELSE, NOT MINE.
 
-### Procedure: build a keyboard that takes one build
+For a keyboard that `build-my-keyboard.sh` does not map, run
+`./build-keyboard.sh <path> [keymap]`. The keymap defaults to `vial`. That
+script takes no side.
 
-The repository root also holds the two Totem `.uf2` files that the caution above
-names, and you must not flash them.
-
-1. Change to the `vial-qmk` directory.
-2. Run `./build-my-keyboard.sh <name>`, for example `./build-my-keyboard.sh sofle`.
-3. Find the firmware in the repository root. The table above gives the extension.
-4. Put one half into the bootloader.
-5. Flash that half. The paragraphs below give the way for each keyboard.
-6. Do the same steps for the other half.
-
-The script builds a one-build keyboard, and it does not flash it. Only a side
-makes it flash, because only the split targets write the handedness.
-
-If the keyboard is the Sofle, copy the `.uf2` to the `RPI-RP2` drive. That
-method needs no toolchain.
-
-The Lotus58 and the Lily58 are AVR boards. They flash through a `make` target,
-and no script gives that target. Thus this flash is the one exception to the
-rule below. Change to the `vial-qmk` directory. Add the compiler to `PATH` with
-`export PATH="/opt/homebrew/opt/avr-gcc@8/bin:$PATH"`. Homebrew does not link
-`avr-gcc@8`, thus a bare `make` command finds no compiler. Then run
-`make <path>:<keymap>:flash`.
-
-That `make` target also needs a programmer. The Lotus58 needs `avrdude`,
-because its bootloader is `caterina`. The Lily58 needs `dfu-programmer`,
-because its bootloader is `atmel-dfu`. Install the correct programmer with
-Homebrew before the flash.
-
-For a keyboard that is not in the list, run `./build-keyboard.sh <path> [keymap]`.
-The keymap defaults to `vial`. That script takes no side.
-
-Both scripts add the Homebrew ARM and AVR toolchains to `PATH`. A bare `make`
-command fails without them. Use a script for each build. The AVR flash above is
-the only bare `make` command here, and it carries its own `PATH` line.
+Both scripts add the Homebrew ARM and AVR toolchains to `PATH`.
+A bare `make` command fails without them. Always use a script.
 
 `./test-build-my-keyboard.sh` tests `build-my-keyboard.sh`. It builds no
 firmware, because it puts a fake `make` on `PATH` and reads the target. It also
