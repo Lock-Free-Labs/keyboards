@@ -802,6 +802,7 @@ export function compareTable(rows: readonly TableRow[], truths: readonly Truth[]
     differences.push({
       line: found[0].line,
       message: `the table holds a row for ${name}, and the README leaves ${name} out: ${reason}`,
+      keyboard: name,
     });
   }
   // A row that nobody wrote carries no line, so it takes the line of the first
@@ -814,6 +815,7 @@ export function compareTable(rows: readonly TableRow[], truths: readonly Truth[]
       differences.push({
         line: tableLine,
         message: `the README documents ${truth.name}, and the keyboard table holds no row for it`,
+        keyboard: truth.name,
       });
       continue;
     }
@@ -834,6 +836,7 @@ export function compareTable(rows: readonly TableRow[], truths: readonly Truth[]
       differences.push({
         line: row.line,
         message: `the ${TABLE_COLUMNS[column]} cell of ${truth.name} says ${claim || "nothing"}, and the tree says ${tree}`,
+        keyboard: truth.name,
       });
     }
   }
@@ -884,7 +887,19 @@ export function acceptedFirmwareNames(produced: readonly string[], present: read
  *   them.
  */
 export function keyboardOfFirmwareName(name: string, truths: readonly Truth[]): string | undefined {
-  return undefined;
+  let found: string | undefined;
+  let longest = 0;
+  for (const truth of truths) {
+    const start = `${truth.keyboardPath.split("/").join("_")}_`;
+    if (!name.startsWith(start)) continue;
+    if (start.length > longest) {
+      longest = start.length;
+      found = truth.name;
+      continue;
+    }
+    if (start.length === longest) found = undefined;
+  }
+  return found;
 }
 
 /**
@@ -932,7 +947,9 @@ function bulletNameOf(keyboard: string): string {
  * @param section The count sentence, and the bullets below it.
  * @param twoFileKeyboards Every keyboard that gives a file for each half, and
  *   the wireless Corne.
- * @returns The count and the bullets that differ, each with its line.
+ * @returns The count and the bullets that differ, each with its line. A bullet
+ *   belongs to the keyboard that it names, and the count belongs to the
+ *   section, so the count carries no keyboard.
  * @throws If a bullet names a keyboard that this script cannot resolve. A
  *   bullet that nobody read is a bullet that nobody checked.
  */
@@ -955,6 +972,7 @@ export function compareTwoFileSection(
       differences.push({
         line: bullet.line,
         message: `the bullet names the ${bullet.name}, and that keyboard gives one file`,
+        keyboard,
       });
     }
   }
@@ -963,6 +981,7 @@ export function compareTwoFileSection(
     differences.push({
       line: section.line,
       message: `the ${bulletNameOf(keyboard)} gives two files, and no bullet below this line names it`,
+      keyboard,
     });
   }
   if (section.count !== twoFileKeyboards.length) {
@@ -989,7 +1008,7 @@ export function compareTwoFileSection(
  * @returns True when one difference or more belongs to that keyboard.
  */
 export function keyboardHasDifference(differences: readonly Difference[], keyboard: string): boolean {
-  return false;
+  return differences.some((difference) => difference.keyboard === keyboard);
 }
 
 // ---------------------------------------------------------------------------
@@ -2198,13 +2217,13 @@ function check(root: string, readmePath: string, branch: string, scope: Scope): 
   const nameWidth = Math.max(0, ...tree.truths.map((truth) => truth.name.length));
   const bootWidth = Math.max(0, ...tree.truths.map((truth) => truth.bootloader.length));
   for (const truth of tree.truths) {
-    const row = differences.some((difference) => difference.message.includes(` of ${truth.name} `));
+    const differs = keyboardHasDifference(differences, truth.name);
     console.log(
       `  ${truth.name.padEnd(nameWidth)}  builds=${truth.buildsTwo ? 2 : 1}` +
         `  boot=${truth.bootloader.padEnd(bootWidth)}` +
         `  fw=.${truth.format}` +
         `  sided-name=${hasSidedName(truth.firmware) ? "yes" : "no "}` +
-        `  ${row ? "DIFFERS" : "OK"}`,
+        `  ${differs ? "DIFFERS" : "OK"}`,
     );
   }
   const outOfScope = Object.keys(scope.outOfScope);
