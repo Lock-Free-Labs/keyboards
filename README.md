@@ -398,12 +398,15 @@ conditional layer: `NAV` and `SYM` together turn on `ADJ`. `NOTES.md` in
 
 The keyboard table and the firmware names are claims about `vial-qmk`. The
 two-file count is a claim about `vial-qmk`, `zmk-config-corne`, and
-`zmk-config-sofle`. This script compares every one of them against the tree.
-It reads the `vial` branch through a detached worktree of its own, so it
-changes nothing in `vial-qmk`. It compiles no firmware. It puts a fake `make`
-on `PATH` and reads the target that `build-my-keyboard.sh` chose. It reads the
-`build.yaml` of each wireless keyboard for the shields that GitHub Actions
-builds.
+`zmk-config-sofle`. The paths of the wireless Corne section are claims about
+`zmk-config-corne`. This script compares every one of them against the tree.
+
+It reads the `vial` branch of `vial-qmk` through a detached worktree of its own,
+so it changes nothing in `vial-qmk`. It compiles no firmware. It puts a fake
+`make` on `PATH` and reads the target that `build-my-keyboard.sh` chose. It
+reads the `build.yaml` of each wireless keyboard for the shields that GitHub
+Actions builds. It reads `zmk-config-corne` from the working tree, on the
+branch that stands there.
 
 `./check-readme.sh` runs this script against `~/code/keyboards`.
 
@@ -425,6 +428,15 @@ code 2, and the message names `--root`. Each bullet of the two-file section
 names its keyboard in bold. A Corne bullet or a Sofle bullet must say "wired"
 or "wireless", because I own two of each. A bare "Corne" or "Sofle" stops the
 run.
+
+The script keeps no list of the paths. It reads the bullet list of the wireless
+Corne section, and it takes each backticked word that holds a slash and holds no
+`<`. Each of those words must name a file that stands in `zmk-config-corne`. The
+slash keeps `nice_nano_v2`, `nice_view`, and `CorneWireless` out, because a
+board, a shield, and a Bluetooth name hold no slash. The `<` keeps
+`firmware/<date>-<short hash>/` out, because that word is a template and no file
+carries it. A section with no bullet list, and a bullet list with no path, both
+stop the run. So a new path of that section never goes unchecked.
 
 An argument that the script does not read stops the run with exit code 2, as
 in `keymap-parity.ts`. A misspelled `--branchh main` thus stops the run and

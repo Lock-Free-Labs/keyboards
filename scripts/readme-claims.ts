@@ -1,11 +1,19 @@
 #!/usr/bin/env -S npx tsx
 /**
- * Say whether the README's claims about the keyboard builds match the tree.
+ * Say whether the claims of the README match the tree.
  *
  * `README.md` names the wired keyboards that it documents, the bootloader of
  * each one, and the firmware file that each build leaves.
  * `vial-qmk/build-my-keyboard.sh` holds the truth. Nothing else holds the two
  * together, so a change to the build script leaves the README wrong in silence.
+ *
+ * The README also names files of `zmk-config-corne`, in the bullet list of the
+ * wireless Corne section. That repository holds the truth for those. A
+ * backticked word of the list is a path when it holds a slash and holds no `<`,
+ * and each path must stand in the working tree of `zmk-config-corne`. A pointer
+ * into a child repository goes stale the same way a keyboard claim does, and
+ * the list comes from the README, so a new path arrives at this check with no
+ * help from anybody.
  *
  * The build script builds more keyboards than the keyboard table holds, and two
  * lists in this script say which keyboard takes which part.
@@ -43,11 +51,16 @@
  * `development_board` into a processor and a bootloader. This script repeats no
  * part of that table.
  *
- * The run happens in a temporary detached worktree of the branch. `vial-qmk`
- * often holds work in flight on another branch, and the claims describe the
- * `vial` branch. So this script reads the branch through a worktree of its own,
- * and it never touches the working tree or the index of `vial-qmk`. The
- * worktree goes away again, whether the run passes, fails, or stops.
+ * The `vial-qmk` part of the run happens in a temporary detached worktree of the
+ * branch. `vial-qmk` often holds work in flight on another branch, and the
+ * claims describe the `vial` branch. So this script reads the branch through a
+ * worktree of its own, and it never touches the working tree or the index of
+ * `vial-qmk`. The worktree goes away again, whether the run passes, fails, or
+ * stops.
+ *
+ * The `zmk-config-corne` part reads the working tree, and it reads no branch.
+ * `build.yaml` came from there before the paths did, and the two stay together.
+ * A reader who follows a path of the README opens the working tree as well.
  *
  * Usage:
  *   scripts/readme-claims.ts --check      Compare, and say only what differs.
@@ -75,8 +88,8 @@
  *       Bad usage, a missing repository, a `build.yaml` that is absent or that
  *       cannot be read, a branch that does not resolve, a keyboard of the build
  *       script in neither list of the scope, a bootloader with no known
- *       firmware format, a table of another shape. The reason stands on stderr
- *       as one line.
+ *       firmware format, a table of another shape, a wireless Corne section of
+ *       another shape. The reason stands on stderr as one line.
  *
  * A caller must be able to tell 1 from 2: a wrong README is a README to fix,
  * and a script that could not answer is a script to fix. So no failure of the
@@ -86,7 +99,8 @@
  * The script fails closed. It reports "clean" for nothing that it could not
  * read. A keyboard in neither list of the scope, a row for a keyboard that
  * nobody builds, a bootloader that maps to no firmware format, a `build.yaml`
- * that is absent, cannot be read, or names no shield, a table of another shape:
+ * that is absent, cannot be read, or names no shield, a table of another shape,
+ * a wireless Corne section with no bullet list, a bullet list with no path:
  * each one stops the run with exit code 2 and names what it could not resolve.
  * The message of a `build.yaml` failure names `--root`, because the wrong root
  * is the usual cause.
@@ -244,6 +258,12 @@ const PATH_SEPARATOR = "/";
 
 /** The mark that makes a backticked word a template, and no path at all. */
 const TEMPLATE_MARK = "<";
+
+/** What every bullet of a Markdown list starts with. */
+const BULLET_MARK = "- ";
+
+/** What every Markdown heading starts with. */
+const HEADING_MARK = "#";
 
 /** The number words that the count sentence can hold, from one upward. */
 const NUMBER_WORDS = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"] as const;
@@ -810,7 +830,7 @@ export function parseTwoFileSection(readme: string): TwoFileSection {
   while (index < lines.length && lines[index].trim().length === 0) index += 1;
   for (; index < lines.length; index += 1) {
     const line = lines[index].trim();
-    if (!line.startsWith("- ")) break;
+    if (!line.startsWith(BULLET_MARK)) break;
     const bold = /\*\*([^*]+)\*\*/.exec(line);
     if (!bold) {
       throw new Error(`${README_NAME} line ${index + 1}: the bullet names no keyboard in bold`);
@@ -821,6 +841,21 @@ export function parseTwoFileSection(readme: string): TwoFileSection {
     throw new Error(`${README_NAME} line ${anchor + 1}: the two-file count sentence has no bullet below it`);
   }
   return { line: anchor + 1, word, count: numberWord(word), bullets };
+}
+
+/**
+ * Say whether one backticked word of a bullet list names a file.
+ *
+ * The word is a path when it holds a slash and holds no `<`. The slash keeps
+ * the board, the shield, and the Bluetooth name out, because a name holds no
+ * slash. The `<` keeps a template out, because the angle marks stand where each
+ * run writes a value of its own, and no file carries the word itself.
+ *
+ * @param token One word between backticks, without the backticks.
+ * @returns True when the word names a file below a child repository.
+ */
+function namesPath(token: string): boolean {
+  return token.includes(PATH_SEPARATOR) && !token.includes(TEMPLATE_MARK);
 }
 
 /**
@@ -848,7 +883,58 @@ export function parseTwoFileSection(readme: string): TwoFileSection {
  *   those checks nothing at all, and it reports clean for that reason.
  */
 export function parseWirelessCornePaths(readme: string): NamedPath[] {
-  return [];
+  const lines = readme.split("\n");
+  const headings: number[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (WIRELESS_HEADING.test(line.trim())) headings.push(index);
+  }
+  if (headings.length === 0) {
+    throw new Error(`${README_NAME} holds no wireless Corne section — did the heading change shape?`);
+  }
+  if (headings.length > 1) {
+    throw new Error(`${README_NAME} holds ${headings.length} wireless Corne sections, and the script reads one`);
+  }
+  const heading = headings[0];
+  // The section ends at the next heading of any depth. The bullet list stands
+  // inside it, so a list of the section below is no list of this one.
+  let end = lines.length;
+  for (let index = heading + 1; index < lines.length; index += 1) {
+    if (lines[index].startsWith(HEADING_MARK)) {
+      end = index;
+      break;
+    }
+  }
+  const found: NamedPath[] = [];
+  let list = false;
+  for (let index = heading + 1; index < end; index += 1) {
+    const line = lines[index];
+    // A blank line ends no list. A loose list holds one between two bullets.
+    if (line.trim().length === 0) continue;
+    const bullet = line.trimStart().startsWith(BULLET_MARK);
+    // An indented line continues the bullet above it, and it carries claims of
+    // its own.
+    const continues = list && /^\s/.test(line);
+    if (!bullet && !continues) {
+      // The prose above the list names the remote of the repository, which
+      // holds a slash and is no file. The prose below it ends the list.
+      if (list) break;
+      continue;
+    }
+    list = true;
+    for (const token of backtickedTokens(line)) {
+      if (namesPath(token)) found.push({ line: index + 1, path: token });
+    }
+  }
+  if (!list) {
+    throw new Error(`${README_NAME} line ${heading + 1}: the wireless Corne section has no bullet list below it`);
+  }
+  if (found.length === 0) {
+    throw new Error(
+      `${README_NAME} line ${heading + 1}: the wireless Corne bullet list names no file of ${ZMK_CORNE_DIR} — ` +
+        "did it change shape?",
+    );
+  }
+  return found;
 }
 
 // ---------------------------------------------------------------------------
@@ -1156,7 +1242,16 @@ export function compareWirelessCornePaths(
   claims: readonly NamedPath[],
   holds: (path: string) => boolean,
 ): Difference[] {
-  return [];
+  const differences: Difference[] = [];
+  for (const claim of claims) {
+    if (holds(claim.path)) continue;
+    differences.push({
+      line: claim.line,
+      message: `the README names ${claim.path} in ${ZMK_CORNE_DIR}, and the tree holds no such file`,
+      keyboard: ZMK_CORNE,
+    });
+  }
+  return differences;
 }
 
 /**
@@ -2772,18 +2867,22 @@ function selfTest(): void {
  *   differs.
  * @throws If the check cannot be made: a missing repository, a branch that does
  *   not resolve, a keyboard in neither list of the scope, a bootloader with no
- *   format, a table of another shape. The caller turns any of these into
- *   `EXIT_BROKEN`, which is never `EXIT_DIFFER`: a broken script must not read
- *   as a wrong README.
+ *   format, a table of another shape, a wireless Corne section of another shape.
+ *   The caller turns any of these into `EXIT_BROKEN`, which is never
+ *   `EXIT_DIFFER`: a broken script must not read as a wrong README.
  */
 function check(root: string, readmePath: string, branch: string, scope: Scope): number {
   const tree = readTree(root, branch, scope);
   const readme = readFileSync(readmePath, "utf8");
 
+  // The wireless Corne stands in the working tree of `zmk-config-corne`, on the
+  // branch that stands there. `readTree` reads `build.yaml` of that same tree.
+  const paths = parseWirelessCornePaths(readme);
   const differences = [
     ...compareTable(parseKeyboardTable(readme), tree.truths, scope),
     ...compareFirmwareNames(firmwareNames(readme), acceptedFirmwareNames(tree.produced, tree.present), tree.truths),
     ...compareTwoFileSection(parseTwoFileSection(readme), tree.twoFileKeyboards),
+    ...compareWirelessCornePaths(paths, (path) => existsSync(join(root, ZMK_CORNE_DIR, path))),
   ].sort((a, b) => a.line - b.line);
 
   console.log(`README claims vs. ${VIAL_QMK_DIR} (branch ${tree.branch})`);
@@ -2810,7 +2909,8 @@ function check(root: string, readmePath: string, branch: string, scope: Scope): 
   console.log("");
   console.log(
     `checked ${tree.truths.length} keyboard(s) of ${BUILD_SCRIPT}, ${firmwareNames(readme).length} firmware name(s), ` +
-      `and ${tree.twoFileKeyboards.length} keyboard(s) that give two files`,
+      `${tree.twoFileKeyboards.length} keyboard(s) that give two files, ` +
+      `and ${paths.length} path(s) of ${ZMK_CORNE_DIR}`,
   );
 
   if (differences.length === 0) {
