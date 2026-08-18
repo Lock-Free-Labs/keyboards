@@ -4,8 +4,12 @@ This directory holds every keyboard firmware repository that I use.
 Start here. The full path is `~/code/keyboards`.
 
 This map is a private repository of its own, `git@github.com:timmattison/keyboards.git`.
-It tracks this file and `scripts/`. Each child directory below keeps its own
-history and its own remote, and `.gitignore` excludes every one of them.
+It tracks this file, [`TODO.md`](TODO.md), and `scripts/`. Each child directory
+below keeps its own history and its own remote, and `.gitignore` excludes every
+one of them.
+
+[`TODO.md`](TODO.md) holds the open tasks. One task is open today: nobody
+confirmed which RP2040 board the wired Corne carries.
 
 A script lives here only when it is about two children at the same time. No
 child repository can hold such a script, because no child can see its sibling.
@@ -52,7 +56,7 @@ The branch is `vial`, not `master`.
 | Name | Keyboard path | Keymap | Note |
 | --- | --- | --- | --- |
 | `totem` | `geigeigeist/totem` | `vial` | |
-| `crkbd` | `crkbd/rev1` | `vial` | The **wired** Corne. Needs `CONVERT_TO=rp2040_ce` |
+| `crkbd` | `crkbd/rev1` | `vial` | The **wired** Corne. Needs `CONVERT_TO=rp2040_ce`, and nobody confirmed that board yet — see [`TODO.md`](TODO.md) |
 | `sofle` | `sofle/rev1` | `bertotrackpad` | Needs `CONVERT_TO=rp2040_ce` |
 | `lotus58` | `tweetydabird/lotus58` | `vial` | |
 | `lily58` | `lily58/r2g` | `vial` | An older `kbh` keymap also exists |
