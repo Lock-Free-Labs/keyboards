@@ -1659,6 +1659,15 @@ function selfTest(): void {
     "a table that holds the documented keyboard alone",
   );
 
+  // The truths hold every keyboard of the build script, and the table holds the
+  // documented keyboards alone. So a truth for a keyboard outside the table asks
+  // for no row.
+  assert.deepEqual(
+    compareTable(parseKeyboardTable(tableFixture([CRKBD_ROW])), [crkbd, truthFixture()], trimmed),
+    [],
+    "a keyboard with no table row asks for none",
+  );
+
   // MUTATION: a row for a keyboard that the README leaves out is a claim that
   // differs. The reason stands in the message, so the reader learns why the row
   // goes away.
@@ -1814,19 +1823,14 @@ function selfTest(): void {
   assert.equal(missing[0].line, 129, "named the line of the claim");
   assert.match(missing[0].message, /crkbd_rev1_vial_left\.hex, and no build writes a file of that name/);
 
-  // The count of two-file keyboards follows the documented keyboards. The Totem
-  // gives two files, and it stays out of the count while the README leaves it
-  // out. One fixture for each side that the count comes from.
+  // The count of two-file keyboards follows the tree, not the keyboard table.
+  // The Totem gives two files, and it counts while the table leaves it out. One
+  // fixture for each side that the count comes from.
   const bothShields = ["corne_left", "corne_right"];
   assert.deepEqual(
     keyboardsWithTwoFiles(bothShields, [truthFixture(), crkbd], trimmed),
-    [ZMK_CORNE, "crkbd"],
-    "the wireless Corne and the documented wired Corne",
-  );
-  assert.deepEqual(
-    keyboardsWithTwoFiles(bothShields, [truthFixture(), crkbd], scopeFixture(["totem", "crkbd"])),
     [ZMK_CORNE, "totem", "crkbd"],
-    "a README that documents both wired keyboards counts both",
+    "a keyboard with no table row still gives two files",
   );
   assert.deepEqual(
     keyboardsWithTwoFiles(["corne_left"], [crkbd], scopeFixture(["crkbd"])),
@@ -1850,21 +1854,28 @@ function selfTest(): void {
     "a section that matches the tree",
   );
 
-  // MUTATION: a bullet for a keyboard that the README leaves out names the
-  // reason, not a file count. The Totem gives two files, and the README carries
-  // it no more.
+  // A bullet may name a keyboard that the keyboard table leaves out. The Totem
+  // gives two files, and this section counts every keyboard that does.
+  assert.deepEqual(
+    compareTwoFileSection(
+      parseTwoFileSection(twoFileFixture("Three", ["wireless Corne", "Totem", "wired Corne"])),
+      [ZMK_CORNE, "totem", "crkbd"],
+      trimmed,
+    ),
+    [],
+    "a bullet for a keyboard with no table row",
+  );
+
+  // MUTATION: a keyboard that gives two files and carries no bullet is a claim
+  // that differs, whether the table holds a row for it or not.
   const outside = compareTwoFileSection(
     parseTwoFileSection(twoFileFixture("Two", ["wireless Corne", "Totem"])),
-    [ZMK_CORNE, "crkbd"],
+    [ZMK_CORNE, "totem", "crkbd"],
     trimmed,
   );
-  assert.equal(outside.length, 2, "caught the bullet outside the README, and the wired Corne with no bullet");
-  assert.equal(outside[0].line, 6, "named the line of the bullet");
-  assert.match(
-    outside[0].message,
-    /the bullet names the Totem, and the README leaves totem out: The tests leave the totem out\./,
-  );
-  assert.match(outside[1].message, /the wired Corne gives two files, and no bullet below this line names it/);
+  assert.equal(outside.length, 2, "caught the wired Corne with no bullet, and the count");
+  assert.match(outside[0].message, /the wired Corne gives two files, and no bullet below this line names it/);
+  assert.match(outside[1].message, /the count says Two, and 3 keyboards give two files — the word is Three/);
 
   // MUTATION: the second headline claim. Three bullets stand under the count
   // today, and the wired Corne gives one file. So the count and the bullet both
