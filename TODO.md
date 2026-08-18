@@ -44,7 +44,7 @@ board, whichever RP2040 board it is.
 
 ## Fit the Lotus58 and the Lily58 into an ATmega32U4
 
-Opened 2026-08-18. Parked.
+Opened 2026-08-17. Parked.
 
 `avrdude` and `dfu-programmer` are installed now, so that half of this task is
 done. The flash still fails, and the programmer is no longer the reason. The
