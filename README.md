@@ -46,6 +46,8 @@ ZMK, not QMK. Remote is `git@github.com:timmattison/zmk-config-corne.git`.
 - The Bluetooth name is `CorneWireless`.
 - ZMK Studio is on, and only the **left** half talks to it over USB.
 - GitHub Actions builds the firmware. I do not build it on this machine.
+- `scripts/get-firmware.ts` in that repository gets the newest green firmware
+  into `firmware/<date>-<short hash>/`, with a manifest that names the commit.
 - The keymap is `config/corne.keymap`. The options are `config/corne.conf`.
 
 [`NOTES.md`](zmk-config-corne/NOTES.md) in that repository gives the layers, the
