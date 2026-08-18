@@ -1,0 +1,4 @@
+# The firmware that scripts/get-firmware.ts downloads. GitHub Actions builds
+# these files, and the MANIFEST.md of each directory records the commit that
+# each one came from. Git tracks none of it.
+firmware/

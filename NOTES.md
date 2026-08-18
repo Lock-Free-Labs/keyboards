@@ -201,11 +201,18 @@ To keep a change, edit `config/corne.keymap` and commit it.
 ## Procedure: flash the firmware
 
 1. Push the change to GitHub. The Actions workflow builds the `.uf2` files.
-2. Download the artifacts from the workflow run.
-3. Press the `bootloader` key on the `ADJ` layer, or double-tap the reset button.
-4. Wait for the `NICENANO` drive to appear.
-5. Copy the correct `.uf2` file to that drive.
-6. Do the same steps for the other half.
+2. Run `./scripts/get-firmware.ts`. It writes the three files into
+   `firmware/<date>-<short hash>/`, and it points `firmware/latest` at them.
+3. Read the last line that the tool prints. It states whether this firmware
+   holds the commit that the checkout stands on.
+4. Press the `bootloader` key on the `ADJ` layer, or double-tap the reset button.
+5. Wait for the `NICENANO` drive to appear.
+6. Copy `firmware/latest/corne_left.uf2` to that drive.
+7. Do steps 4 and 5 for the right half.
+8. Copy `firmware/latest/corne_right.uf2` to that drive.
+
+CAUTION: FLASH `corne_left.uf2` TO THE LEFT HALF ONLY.
+THE WRONG HALF MIRRORS ONE SIDE OF THE KEYBOARD.
 
 CAUTION: FLASH `settings_reset` TO BOTH HALVES BEFORE YOU DEBUG A PAIRING FAULT.
 `settings_reset` ERASES EVERY SAVED BLUETOOTH PROFILE.
@@ -373,6 +380,69 @@ see the history reports a clean repository for the wrong reason, and this one
 stops instead.
 
 The `build` job does not wait for the `hashes` job. A rotten hash is prose.
+
+## The tool that gets the firmware
+
+`scripts/get-firmware.ts` downloads the newest green firmware of the default
+branch into a directory that names the build.
+
+| Command | Result |
+| --- | --- |
+| `./scripts/get-firmware.ts` | Get the firmware into `firmware/<date>-<short hash>/` |
+| `./scripts/get-firmware.ts --self-test` | Run the tests for the tool itself |
+
+The directory name carries the day of the build and 7 characters of the commit
+hash, so two builds never take one name. `firmware/latest` points at the newest
+download. `MANIFEST.md` in each directory holds the whole hash, the commit
+subject, the run, the SHA-256 of each file, and the ZMK name that each short
+name came from. Thus no `.uf2` file here is a firmware of unknown age.
+
+Git tracks none of it. `.gitignore` keeps `firmware/` out.
+
+`firmware/latest` is a link, and the tool replaces a link alone. A directory of
+that name stops the run, because a firmware directory that a person built by
+hand is a thing to keep.
+
+The tool renames the three files, because ZMK writes a board name and two
+spaces into each one, and the three differ by one word in the middle:
+
+| The tool writes | ZMK wrote |
+| --- | --- |
+| `corne_left.uf2` | `corne_left nice_view_adapter nice_view-nice_nano@2.0.0__zmk-zmk.uf2` |
+| `corne_right.uf2` | `corne_right nice_view_adapter nice_view-nice_nano@2.0.0__zmk-zmk.uf2` |
+| `settings_reset.uf2` | `settings_reset-nice_nano@2.0.0__zmk-zmk.uf2` |
+
+CAUTION: A FILE THAT THE TOOL CANNOT PLACE STOPS THE RUN.
+A RENAME THAT GUESSES IS HOW THE WRONG HALF GETS FLASHED.
+
+**The conclusion of the run is not the test.** The tool reads the `build /`
+jobs of each run, and it reads them alone. A red `keymap-art`, `ste`, or
+`hashes` job turns the whole run red, and the firmware of that run is good all
+the same. This is the rule that keeps the `build` job free of the three checks.
+
+**The tool names every newer run that gave it nothing.** A push whose build
+still runs is the common case, and the tool takes the firmware below it. Two
+lines catch that: a warning for each newer run, and the last line.
+
+Each warning names its own reason, and a build in flight never reads as a red
+one. A newer run whose build still runs reads `build still runs`, and a newer
+run whose build failed reads `build not green`. One reason for both sends a
+person to open the log of a red build that does not exist.
+
+The last line reads the local `HEAD` and the working tree:
+
+| The line says | It means |
+| --- | --- |
+| `HEAD is this commit, and the working tree is clean` | The firmware holds what you read |
+| `HEAD is this commit, but the working tree holds changes...` | An edit of yours is not in this firmware |
+| `HEAD is <hash>, which is not this firmware` | The firmware carries another commit |
+| `..., and the working tree holds changes as well` | Both faults together |
+
+### GitHub Actions runs the tests of this tool
+
+The `firmware` job in `.github/workflows/build.yml` runs `--self-test`. That job
+runs no download. A download needs the API, a token, and a disk, and none of the
+three belongs in a check of a push.
 
 ## The history of the decisions
 

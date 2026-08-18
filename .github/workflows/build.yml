@@ -67,8 +67,27 @@ jobs:
       - name: Check that HEAD reaches every cited commit
         run: npx --yes tsx scripts/hash-check.ts --check
 
-  # This job waits for none of keymap-art, ste, or hashes. The art is a comment
-  # and the prose is prose, so a red check must never stop me from getting
-  # firmware.
+  firmware:
+    name: The firmware download
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # This job runs the tests of the tool, and it runs no download. A
+      # download needs the API, a token, and a disk. A broken tool is what this
+      # job catches, and a broken tool and a bad download fail in the same way.
+      - name: Test the tool
+        run: npx --yes tsx scripts/get-firmware.ts --self-test
+
+  # This job waits for none of keymap-art, ste, hashes, or firmware. The art is
+  # a comment and the prose is prose, so a red check must never stop me from
+  # getting firmware. scripts/get-firmware.ts obeys the same rule when it picks
+  # a run to download: it reads the build jobs, and it reads them alone.
   build:
     uses: zmkfirmware/zmk/.github/workflows/build-user-config.yml@main
