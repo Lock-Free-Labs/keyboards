@@ -7,13 +7,18 @@
  * `vial-qmk/build-my-keyboard.sh` holds the truth. Nothing else holds the two
  * together, so a change to the build script leaves the README wrong in silence.
  *
- * The build script builds more keyboards than the README documents, and two
+ * The build script builds more keyboards than the keyboard table holds, and two
  * lists in this script say which keyboard takes which part.
  * `DOCUMENTED_KEYBOARDS` names the keyboards with a row in the keyboard table.
- * `OUT_OF_SCOPE_KEYBOARDS` names the keyboards that the README leaves out, and
+ * `OUT_OF_SCOPE_KEYBOARDS` names the keyboards that the table leaves out, and
  * it gives the reason for each one. Together the two lists must hold every
  * keyboard of the build script. A keyboard in neither list stops the run, so a
  * new keyboard never goes undocumented in silence.
+ *
+ * The two lists govern the keyboard table alone. This script reads every
+ * keyboard of the build script, because other claims of the README reach wider
+ * than the table. The two-file count is one of them: it counts every keyboard
+ * that gives a left file and a right file, with a row or without one.
  *
  * One difference matters more than the rest. "Two builds" and "two files" are
  * different properties. A ChibiOS board compiles the side into the firmware, so
@@ -138,36 +143,45 @@ const BOOTLOADER_FORMATS: Record<string, string> = {
 const UPSTREAM_FIRMWARE = ["totem_vial_left.uf2", "totem_vial_right.uf2"] as const;
 
 /**
- * What `README.md` documents, and what it leaves out.
+ * What the keyboard table of `README.md` holds, and what it leaves out.
  *
- * `build-my-keyboard.sh` builds more keyboards than the README documents. The
- * two lists below say which keyboard takes which part, and every keyboard of
- * the build script stands in one list and in one list only.
+ * `build-my-keyboard.sh` builds more keyboards than the table holds. The two
+ * lists below say which keyboard takes which part, and every keyboard of the
+ * build script stands in one list and in one list only.
+ *
+ * The scope answers for the keyboard table alone. The other claims of the
+ * README, such as the two-file count, read every keyboard of the build script.
  */
 export interface Scope {
-  /** The keyboards that the README documents. Each one needs a table row. */
+  /** The keyboards that the table documents. Each one needs a row. */
   readonly documented: readonly string[];
-  /** The keyboards that the README leaves out, each one with its reason. */
+  /** The keyboards that the table leaves out, each one with its reason. */
   readonly outOfScope: Readonly<Record<string, string>>;
 }
 
 /**
- * The keyboards that `README.md` documents.
+ * The keyboards that the keyboard table of `README.md` documents.
  *
- * The map documents the wired Corne alone. The keyboard table holds one row for
- * each name here, and every cell of that row must match the tree.
+ * The table holds the wired Corne alone. It holds one row for each name here,
+ * and every cell of that row must match the tree. A name outside this list can
+ * still stand in another claim of the README.
  */
 const DOCUMENTED_KEYBOARDS: readonly string[] = ["crkbd"];
 
 /**
- * The keyboards that `build-my-keyboard.sh` builds and `README.md` leaves out.
+ * The keyboards that `build-my-keyboard.sh` builds and the keyboard table of
+ * `README.md` leaves out.
  *
- * A keyboard here is out of the README on purpose, and the reason says why.
- * That is the difference between a keyboard nobody documents and a keyboard
- * nobody remembered. The build script still builds every one of them, and it
- * stays the place the reader looks.
+ * A keyboard here takes no row on purpose, and the reason says why. That is the
+ * difference between a keyboard nobody documents and a keyboard nobody
+ * remembered. The build script still builds every one of them, and it stays the
+ * place the reader looks.
  *
- * A name leaves this list for one of two reasons: the README documents that
+ * This list governs the keyboard table, and it governs nothing else. A keyboard
+ * here still stands in the other claims of the README: the two-file section
+ * counts it and names it when its build leaves a file for each half.
+ *
+ * A name leaves this list for one of two reasons: the table documents that
  * keyboard now, or the build script builds it no more. Both cases stop the run.
  */
 const OUT_OF_SCOPE_KEYBOARDS: Readonly<Record<string, string>> = {
@@ -354,16 +368,16 @@ export function mappedKeyboardNames(source: string): string[] {
  * Stop the run when the scope and `build-my-keyboard.sh` name different
  * keyboards.
  *
- * The scope is a promise about every keyboard of the build script: the README
- * documents it, or somebody wrote down why the README leaves it out. A keyboard
- * in neither list breaks that promise, and it then goes undocumented in
+ * The scope is a promise about every keyboard of the build script: the keyboard
+ * table documents it, or somebody wrote down why the table leaves it out. A
+ * keyboard in neither list breaks that promise, and it then goes undocumented in
  * silence. The README says nothing about it, and this script says nothing
  * either, so the two agree for the worst reason. That silence is the failure
  * this check exists for.
  *
  * @param mapped Every keyboard name that `build-my-keyboard.sh` maps.
- * @param scope The keyboards that the README documents, and the ones it leaves
- *   out.
+ * @param scope The keyboards that the keyboard table documents, and the ones it
+ *   leaves out.
  * @throws If a mapped keyboard stands in neither list, or a listed keyboard is
  *   no keyboard of the build script, or one keyboard stands in both lists.
  */
@@ -380,7 +394,7 @@ export function assertScopeCoversBuildScript(mapped: readonly string[], scope: S
     throw new Error(
       `${BUILD_SCRIPT} maps ${name}, and neither DOCUMENTED_KEYBOARDS nor OUT_OF_SCOPE_KEYBOARDS holds it — ` +
         `give ${name} a row in ${README_NAME} and a place in DOCUMENTED_KEYBOARDS, ` +
-        "or write down in OUT_OF_SCOPE_KEYBOARDS why the README leaves it out",
+        "or write down in OUT_OF_SCOPE_KEYBOARDS why the keyboard table leaves it out",
     );
   }
   const lists: readonly (readonly [string, readonly string[]])[] = [
@@ -716,27 +730,20 @@ export function hasSidedName(firmware: readonly string[]): boolean {
  * Give every keyboard that leaves a file for each half.
  *
  * The wireless Corne comes from the ZMK build matrix, and each wired keyboard
- * comes from its own build. Only a documented keyboard reaches this list,
- * because the count sentence of the README counts the keyboards that the README
- * documents. A keyboard outside the README carries no bullet and no count.
+ * comes from its own build. Every keyboard of `build-my-keyboard.sh` reaches
+ * this list, because the count sentence of the README counts the keyboards that
+ * give two files. A keyboard with no row in the keyboard table gives two files
+ * all the same, and the reader who remembers two files needs its name.
  *
  * @param shields Every shield of `zmk-config-corne/build.yaml`.
  * @param truths What the build really does, for each keyboard that ran.
- * @param scope The keyboards that the README documents, and the ones it leaves
- *   out.
- * @returns The wireless Corne first, then each documented keyboard whose build
- *   renames the firmware per side.
+ * @returns The wireless Corne first, then each keyboard whose build renames the
+ *   firmware per side.
  */
-export function keyboardsWithTwoFiles(
-  shields: readonly string[],
-  truths: readonly Truth[],
-  scope: Scope,
-): string[] {
+export function keyboardsWithTwoFiles(shields: readonly string[], truths: readonly Truth[]): string[] {
   return [
     ...(zmkGivesTwoFiles(shields) ? [ZMK_CORNE] : []),
-    ...truths
-      .filter((truth) => scope.documented.includes(truth.name) && hasSidedName(truth.firmware))
-      .map((truth) => truth.name),
+    ...truths.filter((truth) => hasSidedName(truth.firmware)).map((truth) => truth.name),
   ];
 }
 
@@ -744,14 +751,17 @@ export function keyboardsWithTwoFiles(
  * Compare the keyboard table against the tree.
  *
  * The table must hold the documented keyboards, and those alone. A row for a
- * keyboard that the README leaves out differs, and the reason of that keyboard
+ * keyboard that the table leaves out differs, and the reason of that keyboard
  * stands in the message. A documented keyboard with no row differs as well,
  * because the README then documents a keyboard that the reader finds nowhere.
+ * The truths hold every keyboard of the build script, so this check reads the
+ * documented ones alone.
  *
  * @param rows Every row of the table, each one with its line number.
- * @param truths What the build really does, for every documented keyboard.
- * @param scope The keyboards that the README documents, and the ones it leaves
- *   out.
+ * @param truths What the build really does, for every keyboard of the build
+ *   script.
+ * @param scope The keyboards that the keyboard table documents, and the ones it
+ *   leaves out.
  * @returns Each cell that differs, and each row that the scope answers for,
  *   with the line that carries it.
  * @throws If a row names a keyboard that the build script maps no more, or if a
@@ -787,6 +797,7 @@ export function compareTable(rows: readonly TableRow[], truths: readonly Truth[]
   // row of the table. That line puts the reader at the table to fix.
   const tableLine = rows[0]?.line ?? 1;
   for (const truth of truths) {
+    if (!scope.documented.includes(truth.name)) continue;
     const found = byName.get(truth.name);
     if (found === undefined) {
       differences.push({
@@ -873,11 +884,14 @@ function bulletNameOf(keyboard: string): string {
 /**
  * Compare the two-file section against the tree.
  *
+ * The keyboard table holds the documented keyboards alone, and this section
+ * reaches wider. It answers one question of the reader: which keyboard gave a
+ * left file and a right file? So it names every keyboard that gives two files,
+ * with a row in the table or without one.
+ *
  * @param section The count sentence, and the bullets below it.
- * @param twoFileKeyboards Every documented keyboard that gives a file for each
- *   half, and the wireless Corne.
- * @param scope The keyboards that the README documents, and the ones it leaves
- *   out.
+ * @param twoFileKeyboards Every keyboard that gives a file for each half, and
+ *   the wireless Corne.
  * @returns The count and the bullets that differ, each with its line.
  * @throws If a bullet names a keyboard that this script cannot resolve. A
  *   bullet that nobody read is a bullet that nobody checked.
@@ -885,7 +899,6 @@ function bulletNameOf(keyboard: string): string {
 export function compareTwoFileSection(
   section: TwoFileSection,
   twoFileKeyboards: readonly string[],
-  scope: Scope,
 ): Difference[] {
   const differences: Difference[] = [];
   const named: string[] = [];
@@ -898,16 +911,6 @@ export function compareTwoFileSection(
       );
     }
     named.push(keyboard);
-    // A keyboard outside the README gives two files all the same. The bullet
-    // goes for the other reason, so the message carries that reason.
-    const reason = scope.outOfScope[keyboard];
-    if (reason !== undefined) {
-      differences.push({
-        line: bullet.line,
-        message: `the bullet names the ${bullet.name}, and the README leaves ${keyboard} out: ${reason}`,
-      });
-      continue;
-    }
     if (!twoFileKeyboards.includes(keyboard)) {
       differences.push({
         line: bullet.line,
@@ -1131,15 +1134,17 @@ export interface Tree {
  * The worktree goes away again in every case, and `git worktree prune` then
  * clears the record of it.
  *
- * The run reads the documented keyboards alone, because the README claims
- * nothing about the rest. It still reads every name that the build script maps,
- * and it stops when a name stands outside both lists of the scope.
+ * The run reads every keyboard that the build script maps, because the README
+ * claims something about each one. The keyboard table answers for the
+ * documented keyboards, and the two-file section counts every keyboard that
+ * leaves a file for each half. The run stops when a name stands outside both
+ * lists of the scope.
  *
  * @param root The directory that holds `vial-qmk/` and `zmk-config-corne/`.
  * @param branch The `vial-qmk` branch that the claims describe.
- * @param scope The keyboards that the README documents, and the ones it leaves
- *   out.
- * @returns What each documented build does, and which keyboards give two files.
+ * @param scope The keyboards that the keyboard table documents, and the ones it
+ *   leaves out.
+ * @returns What each build does, and which keyboards give two files.
  * @throws If a repository is absent, or the branch does not resolve, or a
  *   keyboard of the build script stands in neither list of the scope, or a
  *   bootloader maps to no format, or a build gives an answer nobody can read.
@@ -1214,7 +1219,7 @@ export function readTree(root: string, branch: string, scope: Scope): Tree {
     assertScopeCoversBuildScript(mapped, scope);
     const truths: Truth[] = [];
 
-    for (const name of scope.documented) {
+    for (const name of mapped) {
       const plain = build([name], "");
       let call: MakeCall;
       let buildsTwo: boolean;
@@ -1291,7 +1296,7 @@ export function readTree(root: string, branch: string, scope: Scope): Tree {
       truths,
       produced: truths.flatMap((truth) => truth.firmware),
       present,
-      twoFileKeyboards: keyboardsWithTwoFiles(shields, truths, scope),
+      twoFileKeyboards: keyboardsWithTwoFiles(shields, truths),
     };
   } finally {
     cleanUp();
@@ -1423,7 +1428,8 @@ function selfTest(): void {
   );
 
   // The scope of the README is a promise about every keyboard of the build
-  // script: the README documents it, or somebody wrote down why it stays out.
+  // script: the keyboard table documents it, or somebody wrote down why it
+  // stays out.
   const unionScope = scopeFixture(["crkbd"], ["totem"]);
   assert.doesNotThrow(
     () => assertScopeCoversBuildScript(["totem", "crkbd"], unionScope),
@@ -1668,11 +1674,11 @@ function selfTest(): void {
     "a keyboard with no table row asks for none",
   );
 
-  // MUTATION: a row for a keyboard that the README leaves out is a claim that
-  // differs. The reason stands in the message, so the reader learns why the row
-  // goes away.
+  // MUTATION: a row for a keyboard that the keyboard table leaves out is a
+  // claim that differs. The reason stands in the message, so the reader learns
+  // why the row goes away.
   const extraRow = compareTable(parseKeyboardTable(tableFixture([CRKBD_ROW, TOTEM_ROW])), [crkbd], trimmed);
-  assert.equal(extraRow.length, 1, "caught the row of a keyboard outside the README");
+  assert.equal(extraRow.length, 1, "caught the row of a keyboard outside the keyboard table");
   assert.equal(extraRow[0].line, 6, "named the line of the row");
   assert.match(
     extraRow[0].message,
@@ -1828,19 +1834,19 @@ function selfTest(): void {
   // fixture for each side that the count comes from.
   const bothShields = ["corne_left", "corne_right"];
   assert.deepEqual(
-    keyboardsWithTwoFiles(bothShields, [truthFixture(), crkbd], trimmed),
+    keyboardsWithTwoFiles(bothShields, [truthFixture(), crkbd]),
     [ZMK_CORNE, "totem", "crkbd"],
     "a keyboard with no table row still gives two files",
   );
   assert.deepEqual(
-    keyboardsWithTwoFiles(["corne_left"], [crkbd], scopeFixture(["crkbd"])),
+    keyboardsWithTwoFiles(["corne_left"], [crkbd]),
     ["crkbd"],
     "a build matrix with one shield gives the wireless Corne no place",
   );
   assert.deepEqual(
-    keyboardsWithTwoFiles(bothShields, [sofle], scopeFixture(["sofle"])),
+    keyboardsWithTwoFiles(bothShields, [sofle]),
     [ZMK_CORNE],
-    "a documented keyboard that keeps one name gives one file",
+    "a build that keeps one name gives one file",
   );
 
   // A two-file section that matches the tree holds no difference.
@@ -1848,7 +1854,6 @@ function selfTest(): void {
     compareTwoFileSection(
       parseTwoFileSection(twoFileFixture("Two", ["wireless Corne", "Totem"])),
       [ZMK_CORNE, "totem"],
-      scopeFixture(["totem", "crkbd"]),
     ),
     [],
     "a section that matches the tree",
@@ -1860,7 +1865,6 @@ function selfTest(): void {
     compareTwoFileSection(
       parseTwoFileSection(twoFileFixture("Three", ["wireless Corne", "Totem", "wired Corne"])),
       [ZMK_CORNE, "totem", "crkbd"],
-      trimmed,
     ),
     [],
     "a bullet for a keyboard with no table row",
@@ -1871,7 +1875,6 @@ function selfTest(): void {
   const outside = compareTwoFileSection(
     parseTwoFileSection(twoFileFixture("Two", ["wireless Corne", "Totem"])),
     [ZMK_CORNE, "totem", "crkbd"],
-    trimmed,
   );
   assert.equal(outside.length, 2, "caught the wired Corne with no bullet, and the count");
   assert.match(outside[0].message, /the wired Corne gives two files, and no bullet below this line names it/);
@@ -1883,7 +1886,6 @@ function selfTest(): void {
   const wrong = compareTwoFileSection(
     parseTwoFileSection(twoFileFixture("Three", ["wireless Corne", "Totem", "wired Corne"])),
     [ZMK_CORNE, "totem"],
-    scopeFixture(["totem", "crkbd"]),
   );
   assert.equal(wrong.length, 2, "caught the bullet and the count");
   assert.equal(wrong[0].line, 7, "named the line of the bullet");
@@ -1895,7 +1897,6 @@ function selfTest(): void {
   const dropped = compareTwoFileSection(
     parseTwoFileSection(twoFileFixture("One", ["Totem"])),
     [ZMK_CORNE, "totem"],
-    scopeFixture(["totem", "crkbd"]),
   );
   assert.equal(dropped.length, 2, "caught the keyboard with no bullet, and the count");
   assert.match(dropped[0].message, /the wireless Corne gives two files, and no bullet below this line names it/);
@@ -1903,7 +1904,7 @@ function selfTest(): void {
 
   // MUTATION: a bullet that this script cannot resolve must stop the run.
   assert.throws(
-    () => compareTwoFileSection(parseTwoFileSection(twoFileFixture("One", ["Planck"])), ["totem"], scopeFixture(["totem"])),
+    () => compareTwoFileSection(parseTwoFileSection(twoFileFixture("One", ["Planck"])), ["totem"]),
     /the bullet names the Planck, and BULLET_NAMES maps no such keyboard/,
   );
 
@@ -2026,7 +2027,7 @@ function selfTest(): void {
   // empty list of documented keyboards checks no row at all, a repeated name
   // hides one keyboard behind another, and a reason of no words leaves the
   // reader with "not here" and no "why".
-  assert.ok(DOCUMENTED_KEYBOARDS.length > 0, "the README documents at least one keyboard");
+  assert.ok(DOCUMENTED_KEYBOARDS.length > 0, "the keyboard table documents at least one keyboard");
   assert.equal(
     new Set(DOCUMENTED_KEYBOARDS).size,
     DOCUMENTED_KEYBOARDS.length,
@@ -2035,7 +2036,7 @@ function selfTest(): void {
   for (const [name, reason] of Object.entries(OUT_OF_SCOPE_KEYBOARDS)) {
     assert.ok(
       reason.trim().split(/\s+/).length >= 5,
-      `the reason of ${name} tells the reader why the README leaves it out`,
+      `the reason of ${name} tells the reader why the keyboard table leaves it out`,
     );
   }
   assert.doesNotThrow(
@@ -2056,8 +2057,8 @@ function selfTest(): void {
  * @param root The directory that holds `vial-qmk/` and `zmk-config-corne/`.
  * @param readmePath The `README.md` to check.
  * @param branch The `vial-qmk` branch that the claims describe.
- * @param scope The keyboards that the README documents, and the ones it leaves
- *   out.
+ * @param scope The keyboards that the keyboard table documents, and the ones it
+ *   leaves out.
  * @returns `EXIT_MATCH` when every claim matches, and `EXIT_DIFFER` when one
  *   differs.
  * @throws If the check cannot be made: a missing repository, a branch that does
@@ -2073,7 +2074,7 @@ function check(root: string, readmePath: string, branch: string, scope: Scope): 
   const differences = [
     ...compareTable(parseKeyboardTable(readme), tree.truths, scope),
     ...compareFirmwareNames(firmwareNames(readme), acceptedFirmwareNames(tree.produced, tree.present)),
-    ...compareTwoFileSection(parseTwoFileSection(readme), tree.twoFileKeyboards, scope),
+    ...compareTwoFileSection(parseTwoFileSection(readme), tree.twoFileKeyboards),
   ].sort((a, b) => a.line - b.line);
 
   console.log(`README claims vs. ${VIAL_QMK_DIR} (branch ${tree.branch})`);
@@ -2093,11 +2094,13 @@ function check(root: string, readmePath: string, branch: string, scope: Scope): 
   const outOfScope = Object.keys(scope.outOfScope);
   if (outOfScope.length > 0) {
     console.log("");
-    console.log(`  the README leaves ${outOfScope.length} keyboard(s) of ${BUILD_SCRIPT} out: ${outOfScope.join(", ")}`);
+    console.log(
+      `  the keyboard table leaves ${outOfScope.length} keyboard(s) of ${BUILD_SCRIPT} out: ${outOfScope.join(", ")}`,
+    );
   }
   console.log("");
   console.log(
-    `checked ${tree.truths.length} documented keyboard(s), ${firmwareNames(readme).length} firmware name(s), ` +
+    `checked ${tree.truths.length} keyboard(s) of ${BUILD_SCRIPT}, ${firmwareNames(readme).length} firmware name(s), ` +
       `and ${tree.twoFileKeyboards.length} keyboard(s) that give two files`,
   );
 

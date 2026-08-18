@@ -31,10 +31,11 @@ A CHANGE IN THE WRONG REPOSITORY DOES NOTHING TO THE KEYBOARD IN MY HANDS.
 
 ### I remember a left file and a right file. Which keyboard was that?
 
-Two of my keyboards give two files:
+Three of my keyboards give two files:
 
 - The **wireless Corne** gives `corne_left` and `corne_right`, from GitHub Actions.
 - The **wired Corne** gives a left build and a right build. It defines `EE_HANDS`.
+- The **Totem** gives a left build and a right build. It defines `EE_HANDS` as well.
 
 ## The wireless Corne — `zmk-config-corne/`
 
