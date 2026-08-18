@@ -21,7 +21,7 @@ that kind today.
 | I want to change this | Go to | Read this first |
 | --- | --- | --- |
 | The **wireless** Corne | `zmk-config-corne/` | [`zmk-config-corne/NOTES.md`](zmk-config-corne/NOTES.md) |
-| The firmware of a **wired** keyboard: Totem, Corne, Sofle, Lotus58, Lily58 | `vial-qmk/` | `vial-qmk/build-my-keyboard.sh` |
+| The firmware of a **wired** keyboard | `vial-qmk/` | `vial-qmk/build-my-keyboard.sh` |
 | The **keymap** of the wired Sofle, through the Vial GUI | `vial/` | [`vial/README.md`](vial/README.md) |
 | Nothing | `qmk_firmware/` | It is a plain upstream mirror. |
 
@@ -31,13 +31,12 @@ A CHANGE IN THE WRONG REPOSITORY DOES NOTHING TO THE KEYBOARD IN MY HANDS.
 
 ### I remember a left file and a right file. Which keyboard was that?
 
-Three of my keyboards give two files:
+Two of my keyboards give two files:
 
 - The **wireless Corne** gives `corne_left` and `corne_right`, from GitHub Actions.
-- The **Totem** gives a left build and a right build. It defines `EE_HANDS`.
-- The **wired Corne** does the same, and for the same reason.
+- The **wired Corne** gives a left build and a right build. It defines `EE_HANDS`.
 
-The Sofle, the Lotus58, and the Lily58 each take one build for both halves.
+The Sofle takes one build for both halves.
 
 ## The wireless Corne — `zmk-config-corne/`
 
@@ -61,15 +60,15 @@ It is not mine. Read `NOTES.md` instead.
 Vial and QMK. Remote is `git@github.com:timmattison/vial-qmk.git`.
 The branch is `vial`, not `master`.
 
-`build-my-keyboard.sh` is the list of what I actually build:
+`build-my-keyboard.sh` is the list of what I actually build. This README
+documents one keyboard of that list, the wired Corne:
 
 | Name | Keyboard path | Keymap | Builds | Bootloader | Firmware |
 | --- | --- | --- | --- | --- | --- |
-| `totem` | `geigeigeist/totem` | `vial` | **Two** | `rp2040` | `.uf2` |
 | `crkbd` | `crkbd/rev1` | `vial` | **Two** | `rp2040` through `CONVERT_TO=rp2040_ce` | `.uf2` |
-| `sofle` | `sofle/rev1` | `bertotrackpad` | One | `rp2040` through `CONVERT_TO=rp2040_ce` | `.uf2` |
-| `lotus58` | `tweetydabird/lotus58` | `vial` | One | `caterina` | `.hex` |
-| `lily58` | `lily58/r2g` | `vial` | One | `atmel-dfu` | `.hex` |
+
+The script builds more keyboards than this table holds. Read the script for the
+names of the others. No procedure here flashes them.
 
 The wired **Corne** is `crkbd`, not `corne`. The script refuses the name
 `corne`. Nobody confirmed the board of the wired Corne yet. See
@@ -138,9 +137,8 @@ The script picks the make target from the bootloader. Both keyboards reach
 `-DINIT_EE_HANDS_<SIDE>`, and that flag writes the handedness.
 
 The script renames each firmware to hold the side, for example
-`geigeigeist_totem_vial_left.uf2` and `crkbd_rev1_vial_rp2040_ce_left.uf2`.
-Without that step both builds write one name, and the second build overwrites
-the first.
+`crkbd_rev1_vial_rp2040_ce_left.uf2`. Without that step both builds write one
+name, and the second build overwrites the first.
 
 CAUTION: DO NOT FLASH `totem_vial_left.uf2` OR `totem_vial_right.uf2`.
 COMMIT `bc15637ae9` BROUGHT THEM FROM KEYBOARDHOARDERS UPSTREAM ON 2025-11-05.
