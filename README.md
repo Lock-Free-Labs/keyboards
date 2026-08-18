@@ -66,13 +66,14 @@ The branch is `vial`, not `master`.
 | Name | Keyboard path | Keymap | Builds | Bootloader | Firmware |
 | --- | --- | --- | --- | --- | --- |
 | `totem` | `geigeigeist/totem` | `vial` | **Two** | `rp2040` | `.uf2` |
-| `crkbd` | `crkbd/rev1` | `vial` | **Two** | `rp2040` through `CONVERT_TO=rp2040_ce`, and nobody confirmed that board yet — see [`TODO.md`](TODO.md) | `.uf2` |
+| `crkbd` | `crkbd/rev1` | `vial` | **Two** | `rp2040` through `CONVERT_TO=rp2040_ce` | `.uf2` |
 | `sofle` | `sofle/rev1` | `bertotrackpad` | One | `rp2040` through `CONVERT_TO=rp2040_ce` | `.uf2` |
 | `lotus58` | `tweetydabird/lotus58` | `vial` | One | `caterina` | `.hex` |
 | `lily58` | `lily58/r2g` | `vial` | One | `atmel-dfu` | `.hex` |
 
 The wired **Corne** is `crkbd`, not `corne`. The script refuses the name
-`corne`.
+`corne`. Nobody confirmed the board of the wired Corne yet. See
+[`TODO.md`](TODO.md).
 
 ### Why the Totem and the wired Corne take two builds
 
