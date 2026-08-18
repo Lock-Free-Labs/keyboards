@@ -154,8 +154,9 @@ names, and you must not flash them.
 1. Change to the `vial-qmk` directory.
 2. Run `./build-my-keyboard.sh <name>`, for example `./build-my-keyboard.sh sofle`.
 3. Find the firmware in the repository root. The table above gives the extension.
-4. Put one half into the bootloader, then flash it.
-5. Do the same steps for the other half.
+4. Put one half into the bootloader.
+5. Flash that half. The paragraphs below give the way for each keyboard.
+6. Do the same steps for the other half.
 
 The script builds a one-build keyboard, and it does not flash it. Only a side
 makes it flash, because only the split targets write the handedness.
