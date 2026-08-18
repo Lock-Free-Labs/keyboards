@@ -128,6 +128,53 @@ const BOOTLOADER_FORMATS: Record<string, string> = {
  */
 const UPSTREAM_FIRMWARE = ["totem_vial_left.uf2", "totem_vial_right.uf2"] as const;
 
+/**
+ * What `README.md` documents, and what it leaves out.
+ *
+ * `build-my-keyboard.sh` builds more keyboards than the README documents. The
+ * two lists below say which keyboard takes which part, and every keyboard of
+ * the build script stands in one list and in one list only.
+ */
+export interface Scope {
+  /** The keyboards that the README documents. Each one needs a table row. */
+  readonly documented: readonly string[];
+  /** The keyboards that the README leaves out, each one with its reason. */
+  readonly outOfScope: Readonly<Record<string, string>>;
+}
+
+/**
+ * The keyboards that `README.md` documents.
+ *
+ * The map documents the wired Corne alone. The keyboard table holds one row for
+ * each name here, and every cell of that row must match the tree.
+ */
+const DOCUMENTED_KEYBOARDS: readonly string[] = ["crkbd"];
+
+/**
+ * The keyboards that `build-my-keyboard.sh` builds and `README.md` leaves out.
+ *
+ * A keyboard here is out of the README on purpose, and the reason says why.
+ * That is the difference between a keyboard nobody documents and a keyboard
+ * nobody remembered. The build script still builds every one of them, and it
+ * stays the place the reader looks.
+ *
+ * A name leaves this list for one of two reasons: the README documents that
+ * keyboard now, or the build script builds it no more. Both cases stop the run.
+ */
+const OUT_OF_SCOPE_KEYBOARDS: Readonly<Record<string, string>> = {
+  totem:
+    "The Totem takes a left build and a right build. build-my-keyboard.sh holds that build, and no procedure here flashes it.",
+  sofle:
+    "The Sofle keymap stays in this README, in the parity section. The firmware build of the Sofle stays in build-my-keyboard.sh.",
+  lotus58:
+    "The Lotus58 is an AVR board. Its flash needs avr-gcc, avrdude, and a bare make command that no script gives.",
+  lily58:
+    "The Lily58 is an AVR board. Its flash needs avr-gcc, dfu-programmer, and a bare make command that no script gives.",
+};
+
+/** The scope of the README, as the two lists above give it. */
+const README_SCOPE: Scope = { documented: DOCUMENTED_KEYBOARDS, outOfScope: OUT_OF_SCOPE_KEYBOARDS };
+
 /** The columns of the keyboard table, in the order the README writes them. */
 const TABLE_COLUMNS = ["Name", "Keyboard path", "Keymap", "Builds", "Bootloader", "Firmware"] as const;
 
@@ -292,6 +339,27 @@ export function mappedKeyboardNames(source: string): string[] {
     throw new Error(`get_keyboard_path in ${BUILD_SCRIPT} maps no keyboard — did it change shape?`);
   }
   return names;
+}
+
+/**
+ * Stop the run when the scope and `build-my-keyboard.sh` name different
+ * keyboards.
+ *
+ * The scope is a promise about every keyboard of the build script: the README
+ * documents it, or somebody wrote down why the README leaves it out. A keyboard
+ * in neither list breaks that promise, and it then goes undocumented in
+ * silence. The README says nothing about it, and this script says nothing
+ * either, so the two agree for the worst reason. That silence is the failure
+ * this check exists for.
+ *
+ * @param mapped Every keyboard name that `build-my-keyboard.sh` maps.
+ * @param scope The keyboards that the README documents, and the ones it leaves
+ *   out.
+ * @throws If a mapped keyboard stands in neither list, or a listed keyboard is
+ *   no keyboard of the build script, or one keyboard stands in both lists.
+ */
+export function assertScopeCoversBuildScript(mapped: readonly string[], scope: Scope): void {
+  // The behavior of this check is not here yet.
 }
 
 /** What one `make` command line asks the build for. */
@@ -610,6 +678,32 @@ export function hasSidedName(firmware: readonly string[]): boolean {
 }
 
 /**
+ * Give every keyboard that leaves a file for each half.
+ *
+ * The wireless Corne comes from the ZMK build matrix, and each wired keyboard
+ * comes from its own build. Only a documented keyboard reaches this list,
+ * because the count sentence of the README counts the keyboards that the README
+ * documents. A keyboard outside the README carries no bullet and no count.
+ *
+ * @param shields Every shield of `zmk-config-corne/build.yaml`.
+ * @param truths What the build really does, for each keyboard that ran.
+ * @param scope The keyboards that the README documents, and the ones it leaves
+ *   out.
+ * @returns The wireless Corne first, then each documented keyboard whose build
+ *   renames the firmware per side.
+ */
+export function keyboardsWithTwoFiles(
+  shields: readonly string[],
+  truths: readonly Truth[],
+  scope: Scope,
+): string[] {
+  return [
+    ...(zmkGivesTwoFiles(shields) ? [ZMK_CORNE] : []),
+    ...truths.filter((truth) => hasSidedName(truth.firmware)).map((truth) => truth.name),
+  ];
+}
+
+/**
  * Compare the keyboard table against the tree.
  *
  * @param rows Every row of the table, each one with its line number.
@@ -619,7 +713,7 @@ export function hasSidedName(firmware: readonly string[]): boolean {
  *   more than one row. Such a table gives an answer for a keyboard that nobody
  *   builds, or no answer at all for one that somebody does.
  */
-export function compareTable(rows: readonly TableRow[], truths: readonly Truth[]): Difference[] {
+export function compareTable(rows: readonly TableRow[], truths: readonly Truth[], scope: Scope): Difference[] {
   const byName = new Map<string, TableRow[]>();
   for (const row of rows) {
     const name = plainCell(row.cells[NAME_COLUMN]);
@@ -730,6 +824,7 @@ function bulletNameOf(keyboard: string): string {
 export function compareTwoFileSection(
   section: TwoFileSection,
   twoFileKeyboards: readonly string[],
+  scope: Scope,
 ): Difference[] {
   const differences: Difference[] = [];
   const named: string[] = [];
@@ -1163,6 +1258,22 @@ function tableFixture(rows: readonly string[]): string {
 /** The row that the Totem takes when every cell of it matches the tree. */
 const TOTEM_ROW = "| `totem` | `geigeigeist/totem` | `vial` | **Two** | `rp2040` | `.uf2` |";
 
+/** The row that the wired Corne takes when every cell of it matches the tree. */
+const CRKBD_ROW = "| `crkbd` | `crkbd/rev1` | `vial` | **Two** | `rp2040` through `CONVERT_TO=rp2040_ce` | `.uf2` |";
+
+/**
+ * A scope for one test: the keyboards it documents, and the ones it leaves out.
+ *
+ * The reason of each out-of-scope keyboard stands in the message of a
+ * difference, so a test reads the reason back.
+ */
+function scopeFixture(documented: readonly string[], outOfScope: readonly string[] = []): Scope {
+  return {
+    documented,
+    outOfScope: Object.fromEntries(outOfScope.map((name) => [name, `The tests leave the ${name} out.`])),
+  };
+}
+
 /** A two-file section with the given count word and bullets. */
 function twoFileFixture(word: string, bullets: readonly string[]): string {
   return [
@@ -1234,6 +1345,43 @@ function selfTest(): void {
   assert.throws(
     () => mappedKeyboardNames('get_keyboard_path() {\n    case "$1" in\n    esac\n}\n'),
     /maps no keyboard/,
+  );
+
+  // The scope of the README is a promise about every keyboard of the build
+  // script: the README documents it, or somebody wrote down why it stays out.
+  const unionScope = scopeFixture(["crkbd"], ["totem"]);
+  assert.doesNotThrow(
+    () => assertScopeCoversBuildScript(["totem", "crkbd"], unionScope),
+    "the two lists together hold every keyboard of the build script",
+  );
+
+  // MUTATION: a keyboard in neither list must stop the run. This is the failure
+  // that lets a new keyboard of the build script go undocumented in silence.
+  assert.throws(
+    () => assertScopeCoversBuildScript(["totem", "crkbd", "planck"], unionScope),
+    /maps planck, and neither DOCUMENTED_KEYBOARDS nor OUT_OF_SCOPE_KEYBOARDS holds it/,
+  );
+
+  // MUTATION: a list that names a keyboard the build script dropped must stop
+  // the run as well. Such a name gives an answer for a keyboard nobody builds.
+  assert.throws(
+    () => assertScopeCoversBuildScript(["totem"], unionScope),
+    /DOCUMENTED_KEYBOARDS holds crkbd, and build-my-keyboard\.sh maps no such keyboard/,
+  );
+  assert.throws(
+    () => assertScopeCoversBuildScript(["crkbd"], unionScope),
+    /OUT_OF_SCOPE_KEYBOARDS holds totem, and build-my-keyboard\.sh maps no such keyboard/,
+  );
+
+  // MUTATION: one keyboard in both lists is a contradiction. The answer for it
+  // then depends on an order that nobody wrote down.
+  assert.throws(
+    () =>
+      assertScopeCoversBuildScript(["crkbd"], {
+        documented: ["crkbd"],
+        outOfScope: { crkbd: "The tests put the wired Corne in both lists." },
+      }),
+    /crkbd stands in DOCUMENTED_KEYBOARDS and in OUT_OF_SCOPE_KEYBOARDS/,
   );
 
   // One fixture for each form a make command line arrives in.
@@ -1417,9 +1565,34 @@ function selfTest(): void {
 
   // A table that matches the tree holds no difference.
   assert.deepEqual(
-    compareTable(parseKeyboardTable(tableFixture([TOTEM_ROW])), [truthFixture()]),
+    compareTable(parseKeyboardTable(tableFixture([TOTEM_ROW])), [truthFixture()], scopeFixture(["totem"])),
     [],
     "a row that matches the tree",
+  );
+
+  // The table must hold one row for each documented keyboard, and no other row.
+  const crkbd = truthFixture({
+    name: "crkbd",
+    keyboardPath: "crkbd/rev1",
+    converter: "rp2040_ce",
+    firmware: ["crkbd_rev1_vial_rp2040_ce_left.uf2", "crkbd_rev1_vial_rp2040_ce_right.uf2"],
+  });
+  const trimmed = scopeFixture(["crkbd"], ["totem"]);
+  assert.deepEqual(
+    compareTable(parseKeyboardTable(tableFixture([CRKBD_ROW])), [crkbd], trimmed),
+    [],
+    "a table that holds the documented keyboard alone",
+  );
+
+  // MUTATION: a row for a keyboard that the README leaves out is a claim that
+  // differs. The reason stands in the message, so the reader learns why the row
+  // goes away.
+  const extraRow = compareTable(parseKeyboardTable(tableFixture([CRKBD_ROW, TOTEM_ROW])), [crkbd], trimmed);
+  assert.equal(extraRow.length, 1, "caught the row of a keyboard outside the README");
+  assert.equal(extraRow[0].line, 6, "named the line of the row");
+  assert.match(
+    extraRow[0].message,
+    /the table holds a row for totem, and the README leaves totem out: The tests leave the totem out\./,
   );
 
   // MUTATION: one fixture for each cell that can drift. Every one of these is a
@@ -1458,7 +1631,7 @@ function selfTest(): void {
     ],
   ];
   for (const [what, row, message] of drifts) {
-    const found = compareTable(parseKeyboardTable(tableFixture([row])), [truthFixture()]);
+    const found = compareTable(parseKeyboardTable(tableFixture([row])), [truthFixture()], scopeFixture(["totem"]));
     assert.equal(found.length, 1, `caught ${what}`);
     assert.equal(found[0].line, 5, `named the line of ${what}`);
     assert.match(found[0].message, message, `named ${what}`);
@@ -1481,6 +1654,7 @@ function selfTest(): void {
         ]),
       ),
       [sofle],
+      scopeFixture(["sofle"]),
     ),
     [],
     "the converter cell names the bootloader and the converter",
@@ -1491,23 +1665,36 @@ function selfTest(): void {
         tableFixture(["| `sofle` | `sofle/rev1` | `bertotrackpad` | One | `rp2040` | `.uf2` |"]),
       ),
       [sofle],
+      scopeFixture(["sofle"]),
     ).length,
     1,
     "a converter cell that names no converter differs",
   );
 
-  // MUTATION: a table and a build script that name different keyboards must
-  // stop the run. Neither side can check the other one.
-  assert.throws(
-    () => compareTable(parseKeyboardTable(tableFixture([TOTEM_ROW])), [truthFixture(), truthFixture({ name: "crkbd" })]),
-    /maps crkbd, and the keyboard table of README\.md holds no row for it/,
+  // MUTATION: a documented keyboard with no row is a claim that differs. The
+  // README then documents a keyboard that the reader finds nowhere.
+  const absentRow = compareTable(
+    parseKeyboardTable(tableFixture([TOTEM_ROW])),
+    [truthFixture(), crkbd],
+    scopeFixture(["totem", "crkbd"]),
   );
+  assert.equal(absentRow.length, 1, "caught the documented keyboard with no row");
+  assert.equal(absentRow[0].line, 5, "the absent row takes the line of the first row of the table");
+  assert.match(absentRow[0].message, /the README documents crkbd, and the keyboard table holds no row for it/);
+
+  // MUTATION: a row for a keyboard that the build script maps no more must stop
+  // the run. Neither side can check the other one.
   assert.throws(
-    () => compareTable(parseKeyboardTable(tableFixture([TOTEM_ROW])), [truthFixture({ name: "crkbd" })]),
+    () =>
+      compareTable(
+        parseKeyboardTable(tableFixture([TOTEM_ROW])),
+        [truthFixture({ name: "crkbd" })],
+        scopeFixture(["crkbd"]),
+      ),
     /the table names totem, and build-my-keyboard\.sh maps no such keyboard/,
   );
   assert.throws(
-    () => compareTable(parseKeyboardTable(tableFixture([TOTEM_ROW, TOTEM_ROW])), [truthFixture()]),
+    () => compareTable(parseKeyboardTable(tableFixture([TOTEM_ROW, TOTEM_ROW])), [truthFixture()], scopeFixture(["totem"])),
     /holds 2 rows for totem/,
   );
 
@@ -1552,15 +1739,57 @@ function selfTest(): void {
   assert.equal(missing[0].line, 129, "named the line of the claim");
   assert.match(missing[0].message, /crkbd_rev1_vial_left\.hex, and no build writes a file of that name/);
 
+  // The count of two-file keyboards follows the documented keyboards. The Totem
+  // gives two files, and it stays out of the count while the README leaves it
+  // out. One fixture for each side that the count comes from.
+  const bothShields = ["corne_left", "corne_right"];
+  assert.deepEqual(
+    keyboardsWithTwoFiles(bothShields, [truthFixture(), crkbd], trimmed),
+    [ZMK_CORNE, "crkbd"],
+    "the wireless Corne and the documented wired Corne",
+  );
+  assert.deepEqual(
+    keyboardsWithTwoFiles(bothShields, [truthFixture(), crkbd], scopeFixture(["totem", "crkbd"])),
+    [ZMK_CORNE, "totem", "crkbd"],
+    "a README that documents both wired keyboards counts both",
+  );
+  assert.deepEqual(
+    keyboardsWithTwoFiles(["corne_left"], [crkbd], scopeFixture(["crkbd"])),
+    ["crkbd"],
+    "a build matrix with one shield gives the wireless Corne no place",
+  );
+  assert.deepEqual(
+    keyboardsWithTwoFiles(bothShields, [sofle], scopeFixture(["sofle"])),
+    [ZMK_CORNE],
+    "a documented keyboard that keeps one name gives one file",
+  );
+
   // A two-file section that matches the tree holds no difference.
   assert.deepEqual(
-    compareTwoFileSection(parseTwoFileSection(twoFileFixture("Two", ["wireless Corne", "Totem"])), [
-      ZMK_CORNE,
-      "totem",
-    ]),
+    compareTwoFileSection(
+      parseTwoFileSection(twoFileFixture("Two", ["wireless Corne", "Totem"])),
+      [ZMK_CORNE, "totem"],
+      scopeFixture(["totem", "crkbd"]),
+    ),
     [],
     "a section that matches the tree",
   );
+
+  // MUTATION: a bullet for a keyboard that the README leaves out names the
+  // reason, not a file count. The Totem gives two files, and the README carries
+  // it no more.
+  const outside = compareTwoFileSection(
+    parseTwoFileSection(twoFileFixture("Two", ["wireless Corne", "Totem"])),
+    [ZMK_CORNE, "crkbd"],
+    trimmed,
+  );
+  assert.equal(outside.length, 2, "caught the bullet outside the README, and the wired Corne with no bullet");
+  assert.equal(outside[0].line, 6, "named the line of the bullet");
+  assert.match(
+    outside[0].message,
+    /the bullet names the Totem, and the README leaves totem out: The tests leave the totem out\./,
+  );
+  assert.match(outside[1].message, /the wired Corne gives two files, and no bullet below this line names it/);
 
   // MUTATION: the second headline claim. Three bullets stand under the count
   // today, and the wired Corne gives one file. So the count and the bullet both
@@ -1568,6 +1797,7 @@ function selfTest(): void {
   const wrong = compareTwoFileSection(
     parseTwoFileSection(twoFileFixture("Three", ["wireless Corne", "Totem", "wired Corne"])),
     [ZMK_CORNE, "totem"],
+    scopeFixture(["totem", "crkbd"]),
   );
   assert.equal(wrong.length, 2, "caught the bullet and the count");
   assert.equal(wrong[0].line, 7, "named the line of the bullet");
@@ -1576,17 +1806,18 @@ function selfTest(): void {
   assert.match(wrong[1].message, /the count says Three, and 2 keyboards give two files — the word is Two/);
 
   // A keyboard that gives two files and has no bullet is a claim that differs.
-  const dropped = compareTwoFileSection(parseTwoFileSection(twoFileFixture("One", ["Totem"])), [
-    ZMK_CORNE,
-    "totem",
-  ]);
+  const dropped = compareTwoFileSection(
+    parseTwoFileSection(twoFileFixture("One", ["Totem"])),
+    [ZMK_CORNE, "totem"],
+    scopeFixture(["totem", "crkbd"]),
+  );
   assert.equal(dropped.length, 2, "caught the keyboard with no bullet, and the count");
   assert.match(dropped[0].message, /the wireless Corne gives two files, and no bullet below this line names it/);
   assert.equal(dropped[0].line, 3, "a keyboard with no bullet takes the line of the count");
 
   // MUTATION: a bullet that this script cannot resolve must stop the run.
   assert.throws(
-    () => compareTwoFileSection(parseTwoFileSection(twoFileFixture("One", ["Planck"])), ["totem"]),
+    () => compareTwoFileSection(parseTwoFileSection(twoFileFixture("One", ["Planck"])), ["totem"], scopeFixture(["totem"])),
     /the bullet names the Planck, and BULLET_NAMES maps no such keyboard/,
   );
 
@@ -1705,6 +1936,27 @@ function selfTest(): void {
   }
   assert.equal(new Set(Object.values(BULLET_NAMES)).size, Object.keys(BULLET_NAMES).length, "one bold name per keyboard");
 
+  // MUTATION: the two lists of the scope must hold their shape as well. An
+  // empty list of documented keyboards checks no row at all, a repeated name
+  // hides one keyboard behind another, and a reason of no words leaves the
+  // reader with "not here" and no "why".
+  assert.ok(DOCUMENTED_KEYBOARDS.length > 0, "the README documents at least one keyboard");
+  assert.equal(
+    new Set(DOCUMENTED_KEYBOARDS).size,
+    DOCUMENTED_KEYBOARDS.length,
+    "DOCUMENTED_KEYBOARDS names each keyboard once",
+  );
+  for (const [name, reason] of Object.entries(OUT_OF_SCOPE_KEYBOARDS)) {
+    assert.ok(
+      reason.trim().split(/\s+/).length >= 5,
+      `the reason of ${name} tells the reader why the README leaves it out`,
+    );
+  }
+  assert.doesNotThrow(
+    () => assertScopeCoversBuildScript([...DOCUMENTED_KEYBOARDS, ...Object.keys(OUT_OF_SCOPE_KEYBOARDS)], README_SCOPE),
+    "the two lists of this script hold no repeat and no contradiction",
+  );
+
   console.log("self-test: all assertions passed");
 }
 
@@ -1730,9 +1982,9 @@ function check(root: string, readmePath: string, branch: string): number {
   const readme = readFileSync(readmePath, "utf8");
 
   const differences = [
-    ...compareTable(parseKeyboardTable(readme), tree.truths),
+    ...compareTable(parseKeyboardTable(readme), tree.truths, README_SCOPE),
     ...compareFirmwareNames(firmwareNames(readme), acceptedFirmwareNames(tree.produced, tree.present)),
-    ...compareTwoFileSection(parseTwoFileSection(readme), tree.twoFileKeyboards),
+    ...compareTwoFileSection(parseTwoFileSection(readme), tree.twoFileKeyboards, README_SCOPE),
   ].sort((a, b) => a.line - b.line);
 
   console.log(`README claims vs. ${VIAL_QMK_DIR} (branch ${tree.branch})`);
