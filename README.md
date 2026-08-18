@@ -36,8 +36,6 @@ Two of my keyboards give two files:
 - The **wireless Corne** gives `corne_left` and `corne_right`, from GitHub Actions.
 - The **wired Corne** gives a left build and a right build. It defines `EE_HANDS`.
 
-The Sofle takes one build for both halves.
-
 ## The wireless Corne — `zmk-config-corne/`
 
 ZMK, not QMK. Remote is `git@github.com:timmattison/zmk-config-corne.git`.
@@ -100,20 +98,16 @@ THE WRONG HANDEDNESS MIRRORS ONE HALF OF THE KEYBOARD.
 1. Change to the `vial-qmk` directory.
 2. Run `./build-my-keyboard.sh crkbd left`.
 3. Disconnect the halves from each other.
-4. Put the **left** half into the bootloader. The table below gives the way.
-   It also tells you when to connect the half.
-5. Wait. The build flashes the left half itself, then it stops.
+4. Put the **left** half into the bootloader. Hold the `BOOT` button, then
+   connect the half to the computer.
+5. Wait. The build copies the `.uf2` to the `RPI-RP2` drive, then it stops.
 6. Run `./build-my-keyboard.sh crkbd right`.
 7. Disconnect the left half from the computer.
-8. Put the **right** half into the bootloader. The table below gives the way.
-   It also tells you when to connect the half.
-9. Wait. The build flashes the right half itself, then it stops.
+8. Put the **right** half into the bootloader. Hold the `BOOT` button, then
+   connect the half to the computer.
+9. Wait. The build copies the `.uf2` to the `RPI-RP2` drive, then it stops.
 10. Reconnect the halves.
 11. Plug one half into the computer.
-
-| Keyboard | Reach the bootloader | What the flash does |
-| --- | --- | --- |
-| Wired Corne | Hold the `BOOT` button, then connect the half | Copies the `.uf2` to the `RPI-RP2` drive |
 
 `QK_BOOT` also reaches the bootloader, but only on the half that you connect
 to the computer. That half runs the keymap. On the wired Corne the key sits on
