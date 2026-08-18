@@ -4,16 +4,17 @@ This directory holds every keyboard firmware repository that I use.
 Start here. The full path is `~/code/keyboards`.
 
 This map is a private repository of its own, `git@github.com:timmattison/keyboards.git`.
-It tracks this file, [`TODO.md`](TODO.md), and `scripts/`. Each child directory
-below keeps its own history and its own remote, and `.gitignore` excludes every
-one of them.
+It tracks this file, [`TODO.md`](TODO.md), `scripts/`, and the two root scripts
+`check-parity.sh` and `check-readme.sh`. Each child directory below keeps its
+own history and its own remote, and `.gitignore` excludes every one of them.
 
 [`TODO.md`](TODO.md) holds the open tasks. Read it before every build and
 every flash.
 
 A script lives here only when it is about two children at the same time. No
 child repository can hold such a script, because no child can see its sibling.
-[`scripts/keymap-parity.ts`](scripts/keymap-parity.ts) is the one script of
+[`scripts/keymap-parity.ts`](scripts/keymap-parity.ts) and
+[`scripts/readme-claims.ts`](scripts/readme-claims.ts) are the two scripts of
 that kind today.
 
 ## Which repository do I want?
@@ -263,6 +264,29 @@ sorts after every dated one, so it would take the newest place by accident.
 The 21 positions where the Sofle is transparent and the Corne holds a key are
 correct, and the script prints them as kept. Two of them carry the only route to
 a layer. `NOTES.md` in `zmk-config-corne` names them.
+
+## The claims of this README — `scripts/readme-claims.ts`
+
+The keyboard table, the firmware names, and the two-file count are claims about
+`vial-qmk`. This script compares every one of them against the tree. It reads
+the `vial` branch through a detached worktree of its own, so it changes nothing
+in `vial-qmk`. It compiles no firmware. It puts a fake `make` on `PATH` and
+reads the target that `build-my-keyboard.sh` chose.
+
+`./check-readme.sh` runs this script against `~/code/keyboards`.
+
+The exit code is the answer, and each code means one thing:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Every claim matches the tree. |
+| 1 | A claim differs. Each one stands on stderr. |
+| 2 | The script could not answer. |
+
+The script holds two lists: the keyboards with a row in the keyboard table, and
+the keyboards that the table leaves out. A keyboard that `build-my-keyboard.sh`
+maps and neither list holds stops the run. So a new keyboard never goes
+undocumented in silence.
 
 ## The upstream mirror — `qmk_firmware/`
 
