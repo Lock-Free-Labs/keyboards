@@ -8,8 +8,8 @@ It tracks this file, [`TODO.md`](TODO.md), and `scripts/`. Each child directory
 below keeps its own history and its own remote, and `.gitignore` excludes every
 one of them.
 
-[`TODO.md`](TODO.md) holds the open tasks. One task is open today: nobody
-confirmed which RP2040 board the wired Corne carries.
+[`TODO.md`](TODO.md) holds the open tasks. Read it before every build and
+every flash.
 
 A script lives here only when it is about two children at the same time. No
 child repository can hold such a script, because no child can see its sibling.
@@ -173,8 +173,8 @@ rule below. Change to the `vial-qmk` directory. Add the compiler to `PATH` with
 
 That `make` target also needs a programmer. The Lotus58 needs `avrdude`,
 because its bootloader is `caterina`. The Lily58 needs `dfu-programmer`,
-because its bootloader is `atmel-dfu`. This machine has neither programmer now.
-Before the flash, install the correct programmer with Homebrew.
+because its bootloader is `atmel-dfu`. Install the correct programmer with
+Homebrew before the flash.
 
 For a keyboard that is not in the list, run `./build-keyboard.sh <path> [keymap]`.
 The keymap defaults to `vial`. That script takes no side.
