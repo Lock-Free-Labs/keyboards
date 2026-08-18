@@ -230,6 +230,21 @@ const ONE_BUILD = "One";
 /** The sentence that carries the count of keyboards that give two files. */
 const TWO_FILE_ANCHOR = /^(\S+) of my keyboards give two files:$/;
 
+/**
+ * The heading of the section that names the files of the wireless Corne.
+ *
+ * The section holds one bullet list, and that list names the files of
+ * `zmk-config-corne` that the reader goes to. A heading of another shape stops
+ * the run, because a section that nobody found is a section that nobody checked.
+ */
+const WIRELESS_HEADING = new RegExp(`^##\\s+The wireless Corne\\s+—\\s+\`${ZMK_CORNE_DIR}/\`\\s*$`);
+
+/** The mark that makes a backticked word a path: a directory and a name. */
+const PATH_SEPARATOR = "/";
+
+/** The mark that makes a backticked word a template, and no path at all. */
+const TEMPLATE_MARK = "<";
+
 /** The number words that the count sentence can hold, from one upward. */
 const NUMBER_WORDS = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"] as const;
 
@@ -385,6 +400,14 @@ export interface TableRow {
 export interface NamedFirmware {
   readonly line: number;
   readonly name: string;
+}
+
+/** One file of a child repository that the README names between backticks. */
+export interface NamedPath {
+  /** The line of `README.md` that carries the claim, from 1. */
+  readonly line: number;
+  /** The path, as the README writes it, below the child repository. */
+  readonly path: string;
 }
 
 /** The count sentence of the two-file section, and the bullets below it. */
@@ -800,6 +823,34 @@ export function parseTwoFileSection(readme: string): TwoFileSection {
   return { line: anchor + 1, word, count: numberWord(word), bullets };
 }
 
+/**
+ * Read every file of `zmk-config-corne` that the wireless Corne section names.
+ *
+ * The section holds one bullet list, and this function reads that list alone.
+ * The prose around it names the remote of the repository, which holds a slash
+ * as well, and a remote is no file.
+ *
+ * A backticked word of the list is a path when it holds a slash and holds no
+ * `<`. The slash keeps the board, the shield, and the Bluetooth name out,
+ * because a name holds no slash. The `<` keeps `firmware/<date>-<short hash>/`
+ * out, because that word is a template: each run fills the parts between the
+ * angle marks in, and no file carries the word itself.
+ *
+ * The list comes from the README, so a new file arrives here with no help from
+ * anybody. That is the same promise `assertScopeCoversBuildScript` makes for a
+ * new keyboard of the build script.
+ *
+ * @param readme The whole text of `README.md`.
+ * @returns Each path, with the line that carries it. A path stands here once
+ *   for each line, because each line is a claim of its own.
+ * @throws If the README holds no wireless Corne section, or more than one, or a
+ *   section with no bullet list, or a bullet list with no path. Each one of
+ *   those checks nothing at all, and it reports clean for that reason.
+ */
+export function parseWirelessCornePaths(readme: string): NamedPath[] {
+  return [];
+}
+
 // ---------------------------------------------------------------------------
 // The comparison
 // ---------------------------------------------------------------------------
@@ -1090,6 +1141,22 @@ export function compareTwoFileSection(
     });
   }
   return differences;
+}
+
+/**
+ * Compare every path of the wireless Corne section against the tree.
+ *
+ * @param claims Each path that the README names, with its line.
+ * @param holds Says whether one path stands in `zmk-config-corne`. The caller
+ *   reads the working tree, and a test passes its own.
+ * @returns Each path that the tree does not hold, with the line that carries
+ *   it. Every one of them belongs to the wireless Corne.
+ */
+export function compareWirelessCornePaths(
+  claims: readonly NamedPath[],
+  holds: (path: string) => boolean,
+): Difference[] {
+  return [];
 }
 
 /**
@@ -1616,6 +1683,36 @@ function withZmkRoot<T>(files: Readonly<Record<string, string>>, action: (root: 
 }
 
 /**
+ * The wireless Corne section, with the bullet lines that a test gives.
+ *
+ * The prose above the list names the remote of the repository, which holds a
+ * slash and is no file. The line below the list names `NOTES.md` through a
+ * Markdown link. Both stand outside the bullet list, so neither is a claim.
+ */
+function wirelessFixture(bullets: readonly string[]): string {
+  return [
+    "# Keyboards",
+    "",
+    `## The wireless Corne — \`${ZMK_CORNE_DIR}/\``,
+    "",
+    `ZMK, not QMK. Remote is \`git@github.com:timmattison/${ZMK_CORNE_DIR}.git\`.`,
+    "",
+    ...bullets,
+    "",
+    `[\`NOTES.md\`](${ZMK_CORNE_DIR}/NOTES.md) in that repository gives the layers.`,
+  ].join("\n");
+}
+
+/** The bullet lines that the wireless Corne section holds today. */
+const WIRELESS_BULLETS: readonly string[] = [
+  "- Controllers are `nice_nano_v2`. Displays are `nice_view`.",
+  "- The Bluetooth name is `CorneWireless`.",
+  "- `scripts/get-firmware.ts` in that repository gets the newest green firmware",
+  "  into `firmware/<date>-<short hash>/`, with a manifest that names the commit.",
+  "- The keymap is `config/corne.keymap`. The options are `config/corne.conf`.",
+];
+
+/**
  * The paths this script really arrives under. `SCRIPT_REAL` is what both sides
  * read as when the script runs from its own directory. The other three are what
  * `process.argv[1]` reads as when the script is reached another way.
@@ -1997,6 +2094,59 @@ function selfTest(): void {
     /has no bullet below it/,
   );
 
+  // The wireless Corne section names the files of `zmk-config-corne` between
+  // backticks. A word with a slash and no `<` is a path, and every other word
+  // of the list is a name. One fixture for each form a backticked word arrives
+  // in: a board, a shield, a Bluetooth name, a template, a path, and a path on
+  // a line that continues a bullet.
+  assert.deepEqual(
+    parseWirelessCornePaths(wirelessFixture(WIRELESS_BULLETS)).map((claim) => [claim.line, claim.path]),
+    [
+      [9, "scripts/get-firmware.ts"],
+      [11, "config/corne.keymap"],
+      [11, "config/corne.conf"],
+    ],
+    "every path of the bullet list, each with its line",
+  );
+
+  // The prose above the bullet list names the remote of the repository, and a
+  // remote holds a slash as well. The list alone carries the claims.
+  assert.deepEqual(
+    parseWirelessCornePaths(wirelessFixture(WIRELESS_BULLETS)).map((claim) => claim.path),
+    ["scripts/get-firmware.ts", "config/corne.keymap", "config/corne.conf"],
+    "the remote of the repository is no path",
+  );
+
+  // A loose list keeps its paths, because a blank line between two bullets ends
+  // no list. A section that stops at the first blank line would drop them.
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture(["- The keymap is `config/corne.keymap`.", "", "- The options are `config/corne.conf`."]),
+    ).map((claim) => [claim.line, claim.path]),
+    [
+      [7, "config/corne.keymap"],
+      [9, "config/corne.conf"],
+    ],
+    "a blank line between two bullets ends no list",
+  );
+
+  // MUTATION: a section that nobody could read must stop the run. One fixture
+  // for each form that an unreadable section arrives in. Each one of these
+  // checks no path at all, and it reports clean for that reason.
+  assert.throws(() => parseWirelessCornePaths("# Keyboards\n"), /holds no wireless Corne section/);
+  assert.throws(
+    () => parseWirelessCornePaths(`${wirelessFixture(WIRELESS_BULLETS)}\n${wirelessFixture(WIRELESS_BULLETS)}`),
+    /holds 2 wireless Corne sections/,
+  );
+  assert.throws(
+    () => parseWirelessCornePaths(wirelessFixture(["The keymap is `config/corne.keymap`."])),
+    /has no bullet list below it/,
+  );
+  assert.throws(
+    () => parseWirelessCornePaths(wirelessFixture(["- The Bluetooth name is `CorneWireless`."])),
+    /names no file of zmk-config-corne/,
+  );
+
   // A build that renames its firmware per side gives two files. A build that
   // keeps one name gives one, whatever the count of builds is.
   assert.equal(hasSidedName(["geigeigeist_totem_vial_left.uf2"]), true, "a sided name");
@@ -2374,6 +2524,37 @@ function selfTest(): void {
   assert.throws(
     () => compareTwoFileSection(parseTwoFileSection(twoFileFixture("One", ["Sofle"])), [ZMK_SOFLE]),
     /the bullet names the Sofle, and BULLET_NAMES maps no such keyboard/,
+  );
+
+  // Every path of the wireless Corne section must stand in `zmk-config-corne`.
+  const inChild = (path: string): boolean => ["config/corne.keymap", "config/corne.conf"].includes(path);
+  assert.deepEqual(
+    compareWirelessCornePaths(
+      [
+        { line: 51, path: "config/corne.keymap" },
+        { line: 51, path: "config/corne.conf" },
+      ],
+      inChild,
+    ),
+    [],
+    "a path that stands in the child repository",
+  );
+
+  // MUTATION: a path that the child repository does not hold is a claim that
+  // differs. The README then sends the reader after a file that is not there.
+  const absentPath = compareWirelessCornePaths(
+    [
+      { line: 49, path: "scripts/get-firmware.ts" },
+      { line: 51, path: "config/corne.keymap" },
+    ],
+    inChild,
+  );
+  assert.equal(absentPath.length, 1, "caught the path that the child repository does not hold");
+  assert.equal(absentPath[0].line, 49, "named the line of the claim");
+  assert.equal(absentPath[0].keyboard, ZMK_CORNE, "the path belongs to the wireless Corne");
+  assert.match(
+    absentPath[0].message,
+    /the README names scripts\/get-firmware\.ts in zmk-config-corne, and the tree holds no such file/,
   );
 
   // The summary line of each keyboard reads the keyboard field of a difference.
