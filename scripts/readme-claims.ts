@@ -1707,7 +1707,7 @@ function selfTest(): void {
   // A build that renames its firmware per side gives two files. A build that
   // keeps one name gives one, whatever the count of builds is.
   assert.equal(hasSidedName(["geigeigeist_totem_vial_left.uf2"]), true, "a sided name");
-  assert.equal(hasSidedName(["crkbd_rev1_vial.hex"]), false, "the wired Corne keeps one plain name");
+  assert.equal(hasSidedName(["crkbd_rev1_vial.hex"]), false, "a plain .hex name carries no side");
   assert.equal(hasSidedName([]), false, "no file, no side");
 
   // The Bootloader cell of a converter keyboard names both the bootloader of

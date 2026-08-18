@@ -84,4 +84,5 @@ both of these keyboards stand outside that scope. Take the task up again with
 an RP2040 board, or with a keymap that fits an ATmega32U4.
 
 **No other keyboard waits on this task.** The Totem, the wired Corne, and the
-Sofle are RP2040 boards. Each one takes a `.uf2` file that you copy to a drive.
+Sofle are RP2040 boards. Each one takes a `.uf2` file, and the build copies it
+to the drive.
