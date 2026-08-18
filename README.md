@@ -158,15 +158,29 @@ names, and you must not flash them.
 5. Do the same steps for the other half.
 
 The script builds a one-build keyboard, and it does not flash it. Only a side
-makes it flash, because only the split targets write the handedness. For the
-Sofle, copy the `.uf2` to the `RPI-RP2` drive. For the Lotus58 and the Lily58,
-run `make <path>:<keymap>:flash` from the `vial-qmk` directory.
+makes it flash, because only the split targets write the handedness.
+
+If the keyboard is the Sofle, copy the `.uf2` to the `RPI-RP2` drive. That
+method needs no toolchain.
+
+The Lotus58 and the Lily58 are AVR boards. They flash through a `make` target,
+and no script gives that target. Thus this flash is the one exception to the
+rule below. Change to the `vial-qmk` directory. Add the compiler to `PATH` with
+`export PATH="/opt/homebrew/opt/avr-gcc@8/bin:$PATH"`. Homebrew does not link
+`avr-gcc@8`, thus a bare `make` command finds no compiler. Then run
+`make <path>:<keymap>:flash`.
+
+That `make` target also needs a programmer. The Lotus58 needs `avrdude`,
+because its bootloader is `caterina`. The Lily58 needs `dfu-programmer`,
+because its bootloader is `atmel-dfu`. This machine has neither programmer now.
+Before the flash, install the correct programmer with Homebrew.
 
 For a keyboard that is not in the list, run `./build-keyboard.sh <path> [keymap]`.
 The keymap defaults to `vial`. That script takes no side.
 
-Both scripts add the Homebrew ARM and AVR toolchains to `PATH`.
-A bare `make` command fails without them. Always use a script.
+Both scripts add the Homebrew ARM and AVR toolchains to `PATH`. A bare `make`
+command fails without them. Use a script for each build. The AVR flash above is
+the only bare `make` command here, and it carries its own `PATH` line.
 
 `./test-build-my-keyboard.sh` tests `build-my-keyboard.sh`. It builds no
 firmware, because it puts a fake `make` on `PATH` and reads the target. It also
