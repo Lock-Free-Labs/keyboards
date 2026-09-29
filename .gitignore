@@ -1,9 +1,10 @@
 # The child repositories keep their own git history and their own remotes.
 # This repository tracks the map only, not the territory.
-qmk_firmware/
-vial/
-vial-qmk/
-zmk-config-corne/
+/qmk_firmware
+/vial
+/vial-qmk
+/zmk-config-corne
+/zmk-config-sofle
 
 # Worktree containers that nwt creates next to a repository.
 *-worktrees/
