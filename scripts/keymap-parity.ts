@@ -2349,13 +2349,25 @@ function conditionalLayer(ifLayers: string, thenLayer: string): string {
  * @param parent The head of the node that holds it: its name, with any label.
  */
 function conditionalBlock(properties: string, child = "adj_layer", parent = "conditional_layers"): string {
+  return conditionalBlockOf([[child, properties]], parent);
+}
+
+/**
+ * A root block that holds one `zmk,conditional-layers` node, with the given
+ * conditional layers under it, in the given order.
+ *
+ * @param children The head and the property text of each conditional layer.
+ * @param parent The head of the node that holds them: its name, with any label.
+ */
+function conditionalBlockOf(
+  children: readonly (readonly [head: string, properties: string])[],
+  parent = "conditional_layers",
+): string {
   return [
     "/ {",
     `    ${parent} {`,
     `        ${COMPATIBLE} = "${CONDITIONAL_LAYERS}";`,
-    `        ${child} {`,
-    `            ${properties}`,
-    "        };",
+    ...children.flatMap(([head, properties]) => [`        ${head} {`, `            ${properties}`, "        };"]),
     "    };",
     "};",
     "",
@@ -3884,6 +3896,47 @@ function selfTest(): void {
     ["&to 3 on NAV", navKey("to 3"), "", "", byKey("NAV", "thumb SYM", "to 3")],
     ["&sl 3 on NAV", navKey("sl 3"), "", "", byKey("NAV", "thumb SYM", "sl 3")],
     ["&mo 3 on DEF", { DEF: { ...defKeys, 12: "mo 3" } }, "", "", byKey("DEF", "top TAB", "mo 3")],
+    [
+      "&tog 1 on DEF, a tap that frees the NAV thumb for &mo 3 on NAV",
+      { DEF: { [navThumb]: "tog 1" }, NAV: { [navThumb]: "mo 3" } },
+      "",
+      "",
+      byKey("NAV", "thumb NAV", "mo 3"),
+    ],
+    [
+      "a release that frees the NAV thumb for &mo 3 on SYM",
+      { DEF: navOnly, NAV: { [symThumb]: "tog 2" }, SYM: { [navThumb]: "mo 3" } },
+      "",
+      "",
+      byKey("SYM", "thumb NAV", "mo 3"),
+    ],
+    [
+      "two conditional layers of ADJ, and only the second one has its if-layers on",
+      { DEF: { [symThumb]: "mo 2" } },
+      "",
+      conditionalBlockOf([
+        ["nav_adj", conditionalLayer("1", "3")],
+        ["sym_adj", conditionalLayer("2", "3")],
+      ]),
+      { kind: CONDITIONAL_ROUTE, node: "sym_adj", ifLayers: ["SYM"] },
+    ],
+    [
+      "a conditional layer that turns on an if-layer of the next one",
+      { DEF: navOnly },
+      "",
+      conditionalBlockOf([
+        ["nav_sym", conditionalLayer("1", "2")],
+        ["adj_layer", conditionalLayer("1 2", "3")],
+      ]),
+      byConditional,
+    ],
+    [
+      "&to 0 on DEF, which turns DEF on for a conditional layer whose if-layers hold DEF",
+      { DEF: { ...navOnly, 12: "to 0" } },
+      "",
+      conditionalBlock(conditionalLayer("0 1", "3")),
+      { kind: CONDITIONAL_ROUTE, node: "adj_layer", ifLayers: ["DEF", "NAV"] },
+    ],
   ];
   for (const [what, layers, before, after, route] of routeForms) {
     assert.deepEqual(routeOf(layers, before, after), route, `${what} is a route to ADJ, and the run names it`);
@@ -3937,9 +3990,69 @@ function selfTest(): void {
       "",
     ],
     ["a combo whose bindings hold &mo 3", { DEF: defKeys }, combo, ""],
+    [
+      "a masked thumb: NAV holds &kp X at the SYM thumb, and SYM holds &kp Y at the NAV thumb",
+      { DEF: defKeys, NAV: { [symThumb]: "kp X" }, SYM: { [navThumb]: "kp Y" } },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "3")),
+    ],
+    ["a chain on one position: &mo 3 on NAV at the NAV thumb, which is held", { DEF: navOnly, NAV: { [navThumb]: "mo 3" } }, "", ""],
+    [
+      "&mo 2 on NAV at the NAV thumb: the release turns NAV off before the next press",
+      { DEF: navOnly, NAV: { [navThumb]: "mo 2" } },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "3")),
+    ],
+    [
+      "&to 2 on NAV, which turns NAV off, and SYM holds &none at the NAV thumb",
+      { DEF: navOnly, NAV: { [symThumb]: "to 2" }, SYM: { [navThumb]: "none" } },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "3")),
+    ],
+    [
+      "&mo 3 on DEF, and a conditional layer of ADJ whose if-layers no key reaches turns ADJ off",
+      { DEF: { 12: "mo 3" } },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "3")),
+    ],
+    [
+      "a conditional layer whose if-layers hold DEF, and no key turns DEF on",
+      { DEF: navOnly },
+      "",
+      conditionalBlock(conditionalLayer("0 1", "3")),
+    ],
   ];
   for (const [what, layers, before, after] of noRoutes) {
     assert.equal(routeOf(layers, before, after), undefined, `${what} is no route to ADJ`);
+  }
+
+  // MUTATION: a search that cannot finish must stop the run, because it gives
+  // no answer. ZMK loops without end when the conditional layers never settle.
+  // A search past its limit of states did not look at each state. One fixture
+  // for each form.
+  const everyKey = (binding: string): Readonly<Record<number, string>> =>
+    Object.fromEntries(Array.from({ length: SOFLE_KEYS }, (_, position) => [position, binding]));
+  const unfinishedRoutes: readonly (readonly [string, RouteLayers, string, string, RegExp])[] = [
+    [
+      "two conditional layers that turn each other on and off",
+      { DEF: navOnly },
+      "",
+      conditionalBlockOf([
+        ["nav_sym", conditionalLayer("1", "2")],
+        ["sym_nav", conditionalLayer("2", "1")],
+      ]),
+      /the conditional layers never settle from the layer state \{NAV\}: each pass changes a layer, and the state comes back, so ZMK loops without end/,
+    ],
+    [
+      "&mo 1 at each position of DEF, and no key reaches ADJ",
+      { DEF: everyKey("mo 1") },
+      "",
+      "",
+      /the route search to ADJ passed \d+ states of the layers and the held keys, and it did not finish, so nobody knows whether a route reaches ADJ/,
+    ],
+  ];
+  for (const [what, layers, before, after, message] of unfinishedRoutes) {
+    assert.throws(() => routeOf(layers, before, after), message, `${what} stops the run`);
   }
 
   // MUTATION: a layer that the script cannot resolve, and a conditional layer
