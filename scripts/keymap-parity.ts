@@ -210,6 +210,10 @@ const KEYMAP_NODE = `${COMPATIBLE} = "${KEYMAP_COMPATIBLE}"`;
 /** The property of a layer that holds its key bindings. */
 const BINDINGS = "bindings";
 
+/** The two kinds of sensor behavior that a keymap can define. */
+const SENSOR_ROTATE = "zmk,behavior-sensor-rotate";
+const SENSOR_ROTATE_VAR = "zmk,behavior-sensor-rotate-var";
+
 /** The question that ends each message about a keymap of another shape. */
 const FORMAT_CHANGED = "did the keymap format change?";
 
@@ -233,6 +237,9 @@ const LOW_LEGENDS = ["GRAVE", "Z", "X", "C", "V", "B", "N", "M", "COMMA", "DOT",
  * Vial calls the left one encoder 0.
  */
 const ENCODER_SIDES = ["L", "R"] as const;
+
+/** The name of each encoder direction of the wireless Sofle. */
+const ENCODER_NAMES: readonly string[] = [];
 
 /** One position name for each legend, such as `top TAB`. */
 function positionNames(row: string, legends: readonly string[]): string[] {
@@ -494,6 +501,16 @@ export function sofleSharedBindings(layer: readonly string[]): string[] {
     throw new Error(`expected ${SOFLE_KEYS} Sofle bindings, got ${layer.length}`);
   }
   return SOFLE_SHARED_POSITIONS.map((position) => layer[position]);
+}
+
+/**
+ * Read the two encoders of one layer of the Vial `encoder_layout` block.
+ *
+ * @param layer One layer of the `encoder_layout` block.
+ * @returns 4 ZMK bindings, in the order of `ENCODER_NAMES`.
+ */
+export function vialEncoders(layer: readonly (readonly string[])[]): string[] {
+  return [];
 }
 
 /**
@@ -1253,6 +1270,8 @@ export function parseKeymap(source: string): Record<string, string[]> {
 export interface SofleKeymap {
   /** The 60 bindings of each layer, by layer name, without a leading `&`. */
   readonly layers: Readonly<Record<string, readonly string[]>>;
+  /** The 4 encoder directions of each layer, by layer name. */
+  readonly encoders: Readonly<Record<string, readonly string[]>>;
 }
 
 /**
@@ -1269,7 +1288,7 @@ export interface SofleKeymap {
  *   bindings each, or if the file is not devicetree that the reader can read.
  */
 export function parseSofleKeymap(source: string): SofleKeymap {
-  return { layers: readKeymap(source, SOFLE_LAYERS, SOFLE_KEYS) };
+  return { layers: readKeymap(source, SOFLE_LAYERS, SOFLE_KEYS), encoders: {} };
 }
 
 /** One position where the two keyboards hold different keys. */
@@ -1613,6 +1632,45 @@ function uniqueVilLayer(): string[][] {
   ];
   return Array.from({ length: SOFLE_ROWS * 2 }, (_, row) =>
     codes.slice(row * SOFLE_COLUMNS, (row + 1) * SOFLE_COLUMNS),
+  );
+}
+
+/**
+ * A root block that defines one behavior in a `behaviors` node, for a sensor
+ * binding to name.
+ *
+ * @param label The label of the behavior.
+ * @param compatible The value of its `compatible` property as the file writes
+ *   it, or "" for no such property.
+ * @param bindings The value of its `bindings` property as the file writes it,
+ *   or "" for no such property.
+ */
+function behaviorBlock(label: string, compatible: string, bindings: string): string {
+  return [
+    "/ {",
+    "    behaviors {",
+    `        ${label}: ${label}_behavior {`,
+    ...(compatible.length > 0 ? [`            ${COMPATIBLE} = ${compatible};`] : []),
+    ...(bindings.length > 0 ? [`            ${BINDINGS} = ${bindings};`] : []),
+    "        };",
+    "    };",
+    "};",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Read a wireless Sofle keymap fixture whose one layer holds the given
+ * `sensor-bindings` text, and whose other layers hold none.
+ *
+ * @param sensor The property text, or "" for no `sensor-bindings`.
+ * @param before The text before the keymap block, such as a behavior.
+ * @param after The text after the keymap block, such as an override.
+ * @param layer The layer that holds the text.
+ */
+function sensorKeymap(sensor: string, before = "", after = "", layer = "DEF"): SofleKeymap {
+  return parseSofleKeymap(
+    sofleKeymap((n) => (n === layer ? `${sofleLayer()}\n${sensor}` : sofleLayer()), before, after),
   );
 }
 
@@ -2600,6 +2658,331 @@ function selfTest(): void {
     pushKept.extras.map((e) => [e.position, e.wireless]),
     [["enc L push", "kp C_MUTE"]],
     "the Sofle extra is reported and named",
+  );
+
+  // The four encoder directions carry names of their own, and no position
+  // carries one of them, so a report line names the direction that moved.
+  assert.deepEqual(
+    ENCODER_NAMES,
+    ["enc L cw", "enc L ccw", "enc R cw", "enc R ccw"],
+    "the four encoder directions: the left encoder first, and clockwise first",
+  );
+  assert.equal(
+    new Set([...SOFLE_POSITION_NAMES, ...ENCODER_NAMES]).size,
+    SOFLE_KEYS + 4,
+    "the 60 positions and the 4 encoder directions each carry their own name",
+  );
+
+  // The encoder codes of the wired Sofle, one fixture for each form.
+  assert.equal(translate("KC_VOLU"), "kp C_VOL_UP", "a consumer key");
+  assert.equal(translate("KC_VOLD"), "kp C_VOL_DN", "the other consumer key");
+  assert.equal(translate("KC_WH_U"), "msc SCRL_UP", "a scroll");
+  assert.equal(translate("KC_WH_D"), "msc SCRL_DOWN", "the other scroll");
+
+  // Vial writes each encoder as [counterclockwise, clockwise], the left
+  // encoder first. Layer 0 of the wired Sofle export holds these encoders.
+  const vialDefEncoders = [
+    ["KC_VOLD", "KC_VOLU"],
+    ["KC_WH_D", "KC_WH_U"],
+  ];
+  const vialBlankEncoders = [
+    ["KC_TRNS", "KC_TRNS"],
+    ["KC_TRNS", "KC_TRNS"],
+  ];
+  const defEncoders = ["kp C_VOL_UP", "kp C_VOL_DN", "msc SCRL_UP", "msc SCRL_DOWN"];
+  const blankEncoders = [TRANSPARENT, TRANSPARENT, TRANSPARENT, TRANSPARENT];
+  assert.deepEqual(vialEncoders(vialDefEncoders), defEncoders, "each Vial encoder turns around to clockwise first");
+  assert.deepEqual(vialEncoders(vialBlankEncoders), blankEncoders, "a transparent encoder layer");
+
+  // MUTATION: an encoder layer of the export that is not 2 encoders of 2
+  // directions must stop the run, not compare half of it. One fixture for each
+  // form.
+  const badVialEncoders: readonly (readonly [string, unknown, RegExp])[] = [
+    ["a layer past the end of the block", undefined, /expected 2 encoders, got undefined — the export holds no such encoder layer/],
+    ["a layer the export writes as null", null, /the export holds no such encoder layer/],
+    ["one encoder", [["KC_VOLD", "KC_VOLU"]], /expected 2 encoders, got 1/],
+    ["three encoders", [...vialDefEncoders, ["KC_VOLD", "KC_VOLU"]], /expected 2 encoders, got 3/],
+    ["an encoder of one direction", [["KC_VOLU"], ["KC_WH_D", "KC_WH_U"]], /expected 2 directions for each encoder, got 1/],
+    ["an encoder of three directions", [["KC_VOLD", "KC_VOLU", "KC_MUTE"], ["KC_WH_D", "KC_WH_U"]], /expected 2 directions for each encoder, got 3/],
+    ["an encoder that is no list", ["KC_VOLU", ["KC_WH_D", "KC_WH_U"]], /expected 2 directions for each encoder, got string/],
+    ["a code with no translation", [["KC_MUTE", "KC_VOLU"], ["KC_WH_D", "KC_WH_U"]], /no translation for the QMK keycode KC_MUTE/],
+  ];
+  for (const [what, layer, message] of badVialEncoders) {
+    assert.throws(() => vialEncoders(layer as string[][]), message, `${what} stops the run`);
+  }
+
+  // A layer of the wireless Sofle gives its two encoders, left first, each one
+  // clockwise first. One fixture for each form a sensor binding arrives in.
+  const quoted = (text: string): string => `"${text}"`;
+  const scroll = (bindings = "<&msc SCRL_UP>, <&msc SCRL_DOWN>"): string =>
+    behaviorBlock("scroll", quoted(SENSOR_ROTATE), bindings);
+  const volume = (bindings = "<&kp>, <&kp>"): string => behaviorBlock("vol", quoted(SENSOR_ROTATE_VAR), bindings);
+  const volumeAndScroll = "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &scroll>;";
+  const sensorForms: readonly (readonly [string, string, string, string, readonly string[]])[] = [
+    ["a layer with no sensor-bindings is transparent", "", "", "", blankEncoders],
+    [
+      "inc_dec_kp on both encoders, in one cell array",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &inc_dec_kp PG_UP PG_DN>;",
+      "",
+      "",
+      ["kp C_VOL_UP", "kp C_VOL_DN", "kp PG_UP", "kp PG_DN"],
+    ],
+    [
+      "inc_dec_kp on both encoders, in two cell arrays over many lines",
+      "sensor-bindings =\n    <&inc_dec_kp C_VOL_UP C_VOL_DN>,\n    <&inc_dec_kp PG_UP PG_DN>;",
+      "",
+      "",
+      ["kp C_VOL_UP", "kp C_VOL_DN", "kp PG_UP", "kp PG_DN"],
+    ],
+    ["&trans on both encoders is transparent", "sensor-bindings = <&trans &trans>;", "", "", blankEncoders],
+    ["a sensor-rotate behavior before the keymap", volumeAndScroll, scroll(), "", defEncoders],
+    ["a sensor-rotate behavior after the keymap", volumeAndScroll, "", scroll(), defEncoders],
+    ["a sensor-rotate behavior with its bindings in one cell array", volumeAndScroll, scroll("<&msc SCRL_UP &msc SCRL_DOWN>"), "", defEncoders],
+    ["a sensor-rotate-var behavior of the keymap", "sensor-bindings = <&vol C_VOL_UP C_VOL_DN &scroll>;", volume() + scroll(), "", defEncoders],
+    [
+      "&trans on the left encoder",
+      "sensor-bindings = <&trans &scroll>;",
+      scroll(),
+      "",
+      [TRANSPARENT, TRANSPARENT, "msc SCRL_UP", "msc SCRL_DOWN"],
+    ],
+    ["an override that leaves the bindings alone", volumeAndScroll, scroll(), "&scroll { tap-ms = <10>; };\n", defEncoders],
+  ];
+  for (const [what, sensor, before, after, encoders] of sensorForms) {
+    const read = sensorKeymap(sensor, before, after);
+    assert.deepEqual(read.encoders.DEF, encoders, what);
+    assert.deepEqual(Object.keys(read.encoders), [...SOFLE_LAYERS], `${what}: each layer gives its encoders`);
+    assert.deepEqual(read.encoders.NAV, blankEncoders, `${what}: a layer with no sensor-bindings is transparent`);
+  }
+
+  // The encoders of the issue match the export on DEF.
+  const rightEncoders = compare(
+    "DEF",
+    vialEncoders(vialDefEncoders),
+    sensorKeymap(volumeAndScroll, scroll()).encoders.DEF,
+    ENCODER_NAMES,
+  );
+  assert.deepEqual([rightEncoders.mismatches, rightEncoders.extras], [[], []], "the DEF encoders match the export");
+
+  // MUTATION: an encoder with its two directions swapped must be caught, in
+  // each form a sensor binding arrives in. A layer with no sensor-bindings
+  // reads as transparent, so it parts from DEF, whose encoders the export
+  // fills.
+  const encoderMutations: readonly (readonly [string, string, string, readonly (readonly [string, string, string])[]])[] = [
+    [
+      "the left encoder swapped, in the inc_dec_kp form",
+      "sensor-bindings = <&inc_dec_kp C_VOL_DN C_VOL_UP &scroll>;",
+      scroll(),
+      [
+        ["enc L cw", "kp C_VOL_UP", "kp C_VOL_DN"],
+        ["enc L ccw", "kp C_VOL_DN", "kp C_VOL_UP"],
+      ],
+    ],
+    [
+      "the right encoder swapped, in the sensor-rotate form",
+      volumeAndScroll,
+      scroll("<&msc SCRL_DOWN>, <&msc SCRL_UP>"),
+      [
+        ["enc R cw", "msc SCRL_UP", "msc SCRL_DOWN"],
+        ["enc R ccw", "msc SCRL_DOWN", "msc SCRL_UP"],
+      ],
+    ],
+    [
+      "the left encoder swapped, in the sensor-rotate-var form",
+      "sensor-bindings = <&vol C_VOL_DN C_VOL_UP &scroll>;",
+      volume() + scroll(),
+      [
+        ["enc L cw", "kp C_VOL_UP", "kp C_VOL_DN"],
+        ["enc L ccw", "kp C_VOL_DN", "kp C_VOL_UP"],
+      ],
+    ],
+    [
+      "the two encoders swapped",
+      "sensor-bindings = <&scroll &inc_dec_kp C_VOL_UP C_VOL_DN>;",
+      scroll(),
+      [
+        ["enc L cw", "kp C_VOL_UP", "msc SCRL_UP"],
+        ["enc L ccw", "kp C_VOL_DN", "msc SCRL_DOWN"],
+        ["enc R cw", "msc SCRL_UP", "kp C_VOL_UP"],
+        ["enc R ccw", "msc SCRL_DOWN", "kp C_VOL_DN"],
+      ],
+    ],
+    [
+      "no sensor-bindings on DEF",
+      "",
+      "",
+      defEncoders.map((wired, i) => [ENCODER_NAMES[i], wired, TRANSPARENT] as const),
+    ],
+  ];
+  for (const [what, sensor, before, expected] of encoderMutations) {
+    const result = compare("DEF", vialEncoders(vialDefEncoders), sensorKeymap(sensor, before).encoders.DEF, ENCODER_NAMES);
+    assert.deepEqual(
+      result.mismatches.map((m) => ({ ...m })),
+      expected.map(([position, wired, wireless]) => ({ layer: "DEF", position, wired, wireless })),
+      `caught ${what}, and named each direction`,
+    );
+    assert.equal(result.extras.length, 0, `${what} holds no extra`);
+  }
+
+  // An encoder that the wireless Sofle fills where the export is transparent
+  // is correct, not a mismatch.
+  const encoderKept = compare(
+    "NAV",
+    vialEncoders(vialBlankEncoders),
+    sensorKeymap("sensor-bindings = <&inc_dec_kp PG_UP PG_DN &trans>;", "", "", "NAV").encoders.NAV,
+    ENCODER_NAMES,
+  );
+  assert.deepEqual(encoderKept.mismatches, [], "an encoder extra is not a mismatch");
+  assert.deepEqual(
+    encoderKept.extras.map((e) => [e.position, e.wireless]),
+    [
+      ["enc L cw", "kp PG_UP"],
+      ["enc L ccw", "kp PG_DN"],
+    ],
+    "the encoder extras are reported and named",
+  );
+
+  // MUTATION: a sensor binding that the script cannot resolve must stop the
+  // run and name the layer. It must never read as transparent. One fixture for
+  // each form.
+  const caps = behaviorBlock("caps", quoted("zmk,behavior-caps-word"), "");
+  const badSensors: readonly (readonly [string, string, string, string, RegExp])[] = [
+    [
+      "an unknown sensor label",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &nope>;",
+      "",
+      "",
+      /layer DEF: the sensor binding &nope names no behavior of the keymap and no sensor behavior that ZMK builds in/,
+    ],
+    [
+      "one sensor binding",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN>;",
+      "",
+      "",
+      /layer DEF: devicetree line \d+: sensor-bindings holds 1 binding\(s\), and the Sofle has 2 encoders/,
+    ],
+    ["three sensor bindings", "sensor-bindings = <&trans &trans &trans>;", "", "", /sensor-bindings holds 3 binding\(s\), and the Sofle has 2 encoders/],
+    ["an empty sensor-bindings", "sensor-bindings = <>;", "", "", /layer DEF: devicetree line \d+: sensor-bindings holds a cell array that starts with nothing/],
+    [
+      "inc_dec_kp with one parameter",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP &trans>;",
+      "",
+      "",
+      /the sensor binding &inc_dec_kp C_VOL_UP holds 1 parameter\(s\), and a zmk,behavior-sensor-rotate-var takes 2/,
+    ],
+    [
+      "inc_dec_kp with three parameters",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN C_MUTE &trans>;",
+      "",
+      "",
+      /holds 3 parameter\(s\), and a zmk,behavior-sensor-rotate-var takes 2/,
+    ],
+    [
+      "a sensor-rotate behavior with a parameter",
+      "sensor-bindings = <&trans &scroll SCRL_UP>;",
+      scroll(),
+      "",
+      /the sensor binding &scroll SCRL_UP holds 1 parameter\(s\), and a zmk,behavior-sensor-rotate takes 0/,
+    ],
+    [
+      "&trans with a parameter",
+      "sensor-bindings = <&trans X &trans>;",
+      "",
+      "",
+      /the sensor binding &trans X holds 1 parameter\(s\), and &trans takes 0/,
+    ],
+    [
+      "a behavior of another compatible",
+      "sensor-bindings = <&trans &caps>;",
+      caps,
+      "",
+      /devicetree line \d+: the behavior caps carries compatible = "zmk,behavior-caps-word", and a sensor binding needs "zmk,behavior-sensor-rotate" or "zmk,behavior-sensor-rotate-var"/,
+    ],
+    [
+      "a behavior of two compatibles",
+      "sensor-bindings = <&trans &scroll>;",
+      behaviorBlock("scroll", `${quoted(SENSOR_ROTATE)}, "x"`, "<&msc SCRL_UP>, <&msc SCRL_DOWN>"),
+      "",
+      /the behavior scroll carries compatible = "zmk,behavior-sensor-rotate", "x", and a sensor binding needs/,
+    ],
+    [
+      "a behavior with no compatible",
+      "sensor-bindings = <&trans &scroll>;",
+      behaviorBlock("scroll", "", "<&msc SCRL_UP>, <&msc SCRL_DOWN>"),
+      "",
+      /the behavior scroll carries no compatible, and a sensor binding needs/,
+    ],
+    [
+      "a sensor-rotate behavior of one binding",
+      volumeAndScroll,
+      scroll("<&msc SCRL_UP>"),
+      "",
+      /devicetree line \d+: the behavior scroll: bindings holds 1 binding\(s\), and a sensor behavior holds 2, clockwise first/,
+    ],
+    [
+      "a sensor-rotate behavior of three bindings",
+      volumeAndScroll,
+      scroll("<&msc SCRL_UP>, <&msc SCRL_DOWN>, <&kp A>"),
+      "",
+      /the behavior scroll: bindings holds 3 binding\(s\), and a sensor behavior holds 2/,
+    ],
+    [
+      "a sensor-rotate behavior with no bindings",
+      volumeAndScroll,
+      behaviorBlock("scroll", quoted(SENSOR_ROTATE), ""),
+      "",
+      /the behavior scroll: no bindings property/,
+    ],
+    [
+      "a sensor-rotate-var behavior whose binding holds a parameter",
+      "sensor-bindings = <&vol C_VOL_UP C_VOL_DN &trans>;",
+      volume("<&kp A>, <&kp>"),
+      "",
+      /the behavior vol: the binding &kp A holds a parameter, and a zmk,behavior-sensor-rotate-var takes each parameter from the sensor binding/,
+    ],
+    [
+      "two behaviors with one label",
+      volumeAndScroll,
+      scroll() + scroll(),
+      "",
+      /the label scroll names 2 behaviors, on line \d+ and on line \d+ — .*the run must not pick one/,
+    ],
+    [
+      "a behavior of the keymap with the label of a built-in",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &trans>;",
+      behaviorBlock("inc_dec_kp", quoted(SENSOR_ROTATE_VAR), "<&kp>, <&kp>"),
+      "",
+      /the label inc_dec_kp names 2 behaviors, in ZMK itself and on line \d+/,
+    ],
+    [
+      "an override that changes the bindings of a behavior",
+      volumeAndScroll,
+      scroll(),
+      "&scroll { bindings = <&msc SCRL_DOWN>, <&msc SCRL_UP>; };\n",
+      /devicetree line \d+: an override of &scroll changes its bindings, and the reader merges no blocks/,
+    ],
+    [
+      "an override that changes a built-in",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &trans>;",
+      "",
+      "&inc_dec_kp { bindings = <&kp>, <&mkp>; };\n",
+      /an override of &inc_dec_kp changes its bindings/,
+    ],
+    [
+      "an override that changes the compatible of a behavior",
+      volumeAndScroll,
+      scroll(),
+      `&scroll { compatible = ${quoted(SENSOR_ROTATE_VAR)}; };\n`,
+      /an override of &scroll changes its compatible/,
+    ],
+  ];
+  for (const [what, sensor, before, after, message] of badSensors) {
+    assert.throws(() => sensorKeymap(sensor, before, after), message, `${what} stops the run`);
+  }
+  assert.throws(
+    () => sensorKeymap("sensor-bindings = <&nope &trans>;", "", "", "ADJ"),
+    /layer ADJ: the sensor binding &nope names no behavior/,
+    "an encoder that the script cannot resolve stops the run on ADJ too, which the export does not compare",
   );
 
   // The mode is the first `--` argument that takes no value of its own, so an
