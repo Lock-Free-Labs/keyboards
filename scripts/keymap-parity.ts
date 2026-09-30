@@ -17,6 +17,15 @@
  * side. The Sofle timing lives in the `settings` and `tap_dance` blocks of the
  * export. The Corne timing lives in the `hm` behavior and in `corne.conf`.
  *
+ * The script reads the ZMK keymap with a small devicetree reader, never with a
+ * pattern over the text. A pattern that looks for `bindings = <` also finds it
+ * inside `sensor-bindings = <`, and it reads the wrong property when the order
+ * of the properties changes. The reader removes the comments, collects each
+ * `#define`, and reads each node and each property with its line. It stops on
+ * a conditional directive such as `#ifdef`, because it evaluates none, and on
+ * any text that breaks the grammar, with the line. `readDevicetree` gives the
+ * details, and `zmkBindings` turns a property into bindings.
+ *
  * Usage:
  *   scripts/keymap-parity.ts --check      Compare, and say only what differs.
  *   scripts/keymap-parity.ts --print      Print every position that differs.
@@ -112,7 +121,17 @@ const CORNE_LAYERS = ["DEF", "NAV", "SYM", "ADJ", "EXTRA"] as const;
 const SOFLE_REACHABLE_LAYERS = [2, 3] as const;
 
 const TRANSPARENT = "trans";
-const KEYMAP_NODE = 'compatible = "zmk,keymap"';
+
+/** The property that names what a node is, and the value of a keymap node. */
+const COMPATIBLE = "compatible";
+const KEYMAP_COMPATIBLE = "zmk,keymap";
+const KEYMAP_NODE = `${COMPATIBLE} = "${KEYMAP_COMPATIBLE}"`;
+
+/** The property of a layer that holds its key bindings. */
+const BINDINGS = "bindings";
+
+/** The question that ends each message about a keymap of another shape. */
+const FORMAT_CHANGED = "did the keymap format change?";
 
 /** The base layer legend of each shared position, in comparison order. */
 const POSITION_NAMES: readonly string[] = [
@@ -337,7 +356,9 @@ export function sofleExport(
   return join(dir, mine[mine.length - 1]);
 }
 
-const LAYER_PATTERN = /(\w+)\s*\{\s*display-name = "[^"]+";[\s\S]*?bindings = <([\s\S]*?)>;/g;
+// ---------------------------------------------------------------------------
+// Devicetree reader
+// ---------------------------------------------------------------------------
 
 /**
  * The two comment forms of devicetree. The block form goes first, so that a
@@ -345,6 +366,92 @@ const LAYER_PATTERN = /(\w+)\s*\{\s*display-name = "[^"]+";[\s\S]*?bindings = <(
  */
 const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
 const LINE_COMMENT = /\/\/.*$/gm;
+
+/** The patterns for line ends and blank text that the two passes use. */
+const WINDOWS_LINE_END = /\r\n/g;
+const NOT_NEWLINE = /[^\n]/g;
+const BLANK = /\s/;
+const WHITESPACE_RUN = /\s+/g;
+
+/** The mark at the end of a directive line that joins the next line to it. */
+const CONTINUATION = "\\";
+
+/** Each character that a property name or a node name can hold. */
+const NAME_CHARACTERS = "A-Za-z0-9,._+\\-#?@";
+const NAME_CHARACTER = new RegExp(`[${NAME_CHARACTERS}]`);
+
+/** A label, such as `hm` in `hm: homerow_mods { ... };` or `kp` in `&kp`. */
+const LABEL = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * The name of a root block, the mark that starts a reference, and the mark
+ * before a unit address.
+ */
+const ROOT_NAME = "/";
+const REFERENCE = "&";
+const UNIT_ADDRESS_MARK = "@";
+
+/**
+ * The characters that end a cell array too early when they stand outside the
+ * parentheses of a cell. Each one means that a `>` is missing.
+ */
+const CELL_BREAKERS = '<;{}[]"';
+
+/** A byte string token: one or more pairs of hex digits. */
+const HEX_PAIRS = /^(?:[0-9A-Fa-f]{2})+$/;
+
+/** What an error names when the text stops before the reader expected. */
+const END_OF_FILE = "the end of the file";
+const END_OF_LINE = "the end of the line";
+
+/**
+ * A line that can hold a preprocessor directive: `#` as its first non-blank
+ * character, then a word that no name character follows. The first group is
+ * the word, and the second group is the rest of the line.
+ */
+const DIRECTIVE_LINE = new RegExp(`^\\s*#\\s*([A-Za-z_]+)(?![${NAME_CHARACTERS}])(.*)$`);
+
+/**
+ * The text after `#define`: the macro name, a `(` that makes the macro
+ * function-like, and the value.
+ */
+const DEFINE_BODY = /^\s+([A-Za-z_][A-Za-z0-9_]*)(\()?(.*)$/;
+
+const INCLUDE_DIRECTIVE = "include";
+const DEFINE_DIRECTIVE = "define";
+
+/**
+ * The directives that change which text counts, or what a name means from one
+ * line on. The reader evaluates none of them.
+ */
+const UNEVALUATED_DIRECTIVES: ReadonlySet<string> = new Set([
+  "if",
+  "ifdef",
+  "ifndef",
+  "elif",
+  "elifdef",
+  "elifndef",
+  "else",
+  "endif",
+  "undef",
+]);
+
+/** Every directive name of the C preprocessor. A `#` word outside it is a property. */
+const DIRECTIVES: ReadonlySet<string> = new Set([
+  INCLUDE_DIRECTIVE,
+  DEFINE_DIRECTIVE,
+  ...UNEVALUATED_DIRECTIVES,
+  "include_next",
+  "import",
+  "error",
+  "warning",
+  "pragma",
+  "line",
+  "ident",
+  "sccs",
+  "assert",
+  "unassert",
+]);
 
 /** The three kinds of value that a devicetree property can hold. */
 const CELLS = "cells";
@@ -412,6 +519,338 @@ export interface Devicetree {
   readonly defines: ReadonlyMap<string, string>;
 }
 
+/** The words that start each message of the reader, with the line. */
+function atLine(line: number): string {
+  return `devicetree line ${line}`;
+}
+
+/**
+ * The first pass: remove the comments and the directives, line for line.
+ *
+ * The pass does not know about strings. So a comment marker inside a string,
+ * as in `"http://"`, counts as a comment, and the second pass gets a broken
+ * string. Nothing in a keymap needs such a string.
+ *
+ * @param source The whole text of the file.
+ * @returns The text with blanks in place of each comment and each directive,
+ *   so that every line keeps its number, and each object-like `#define`.
+ * @throws On a directive that the reader does not evaluate or support.
+ */
+function preprocess(source: string): { text: string; defines: Map<string, string> } {
+  const lines = source
+    .replace(WINDOWS_LINE_END, "\n")
+    .replace(BLOCK_COMMENT, (comment) => comment.replace(NOT_NEWLINE, " "))
+    .replace(LINE_COMMENT, "")
+    .split("\n");
+  const defines = new Map<string, string>();
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = DIRECTIVE_LINE.exec(lines[i]);
+    if (match === null || !DIRECTIVES.has(match[1])) continue;
+    const line = i + 1;
+    let rest = match[2];
+    lines[i] = "";
+    while (rest.endsWith(CONTINUATION)) {
+      i += 1;
+      if (i >= lines.length) {
+        throw new Error(
+          `${atLine(line)}: expected a line after the "${CONTINUATION}" at the end of line ${i}, ` +
+            `found ${END_OF_FILE}`,
+        );
+      }
+      rest = `${rest.slice(0, -CONTINUATION.length)} ${lines[i]}`;
+      lines[i] = "";
+    }
+    readDirective(match[1], rest, line, defines);
+  }
+  return { text: lines.join("\n"), defines };
+}
+
+/**
+ * Obey one preprocessor directive, or stop the read.
+ *
+ * @param word The directive name, such as `define`.
+ * @param rest The text after the name, with each continued line joined to it.
+ * @param line The line of the directive.
+ * @param defines The map that each object-like `#define` goes into.
+ * @throws On each directive except `#include` and an object-like `#define`,
+ *   and on a `#define` that gives one name a second value.
+ */
+function readDirective(word: string, rest: string, line: number, defines: Map<string, string>): void {
+  if (word === INCLUDE_DIRECTIVE) return;
+  if (UNEVALUATED_DIRECTIVES.has(word)) {
+    throw new Error(
+      `${atLine(line)}: the reader does not evaluate #${word}, and a file read without it is a file that nobody read`,
+    );
+  }
+  if (word !== DEFINE_DIRECTIVE) throw new Error(`${atLine(line)}: the reader does not support #${word}`);
+
+  const match = DEFINE_BODY.exec(rest);
+  if (match === null) {
+    const next = rest.trim().split(WHITESPACE_RUN)[0];
+    throw new Error(
+      `${atLine(line)}: expected a macro name after #${DEFINE_DIRECTIVE}, found ${next ? `"${next}"` : END_OF_LINE}`,
+    );
+  }
+  const [, name, parenthesis, body] = match;
+  if (parenthesis !== undefined) {
+    throw new Error(
+      `${atLine(line)}: the reader does not expand macros, so it cannot read the function-like #${DEFINE_DIRECTIVE} ${name}`,
+    );
+  }
+  const value = body.trim().replace(WHITESPACE_RUN, " ");
+  const earlier = defines.get(name);
+  if (earlier !== undefined && earlier !== value) {
+    throw new Error(
+      `${atLine(line)}: #${DEFINE_DIRECTIVE} ${name} again, with the value "${value}" in place of "${earlier}" — ` +
+        `nobody can tell which value a use of ${name} means`,
+    );
+  }
+  defines.set(name, value);
+}
+
+/**
+ * Split a node name at its `@` into the name and the unit address.
+ *
+ * @param word The node name as the file writes it, such as `trackpad@74`.
+ * @param line The line of the name, for the error.
+ * @returns The name, and the unit address or undefined.
+ * @throws If the `@` has no name before it or no unit address after it.
+ */
+function splitUnitAddress(word: string, line: number): [string, string | undefined] {
+  const at = word.indexOf(UNIT_ADDRESS_MARK);
+  if (at < 0) return [word, undefined];
+  const name = word.slice(0, at);
+  const unitAddress = word.slice(at + 1);
+  if (name.length === 0 || unitAddress.length === 0) {
+    throw new Error(
+      `${atLine(line)}: expected a node name and a unit address around "${UNIT_ADDRESS_MARK}", found "${word}"`,
+    );
+  }
+  return [name, unitAddress];
+}
+
+/**
+ * The second pass: read the grammar of text that holds no comment and no
+ * directive.
+ *
+ * @param text The text that `preprocess` gives.
+ * @returns The top-level blocks, in file order.
+ * @throws On any text that breaks the grammar, with the line and what the
+ *   reader expected there.
+ */
+function parseBlocks(text: string): DevicetreeNode[] {
+  let pos = 0;
+  let line = 1;
+
+  const skipSpace = (): void => {
+    while (pos < text.length && BLANK.test(text[pos])) {
+      if (text[pos] === "\n") line += 1;
+      pos += 1;
+    }
+  };
+
+  const failAt = (where: number, expected: string, found: string): never => {
+    throw new Error(`${atLine(where)}: expected ${expected}, found ${found}`);
+  };
+
+  /** Stop the read, and name the next word or character after any blank. */
+  const fail = (expected: string): never => {
+    skipSpace();
+    if (pos >= text.length) return failAt(line, expected, END_OF_FILE);
+    let end = pos;
+    while (end < text.length && NAME_CHARACTER.test(text[end])) end += 1;
+    return failAt(line, expected, `"${text.slice(pos, Math.max(end, pos + 1))}"`);
+  };
+
+  const expect = (character: string, expected: string): void => {
+    skipSpace();
+    if (text[pos] !== character) fail(expected);
+    pos += 1;
+  };
+
+  const readName = (): string => {
+    const start = pos;
+    while (pos < text.length && NAME_CHARACTER.test(text[pos])) pos += 1;
+    return text.slice(start, pos);
+  };
+
+  /** One cell. A cell with parentheses runs to its balanced `)`. */
+  const readCell = (property: string, openLine: number): string => {
+    const start = pos;
+    const cellLine = line;
+    let depth = 0;
+    while (pos < text.length) {
+      const character = text[pos];
+      if (depth === 0 && (BLANK.test(character) || character === ">")) break;
+      if (depth === 0 && CELL_BREAKERS.includes(character)) {
+        fail(`">" to close the cell array of ${property} from line ${openLine}`);
+      }
+      if (character === "(") depth += 1;
+      if (character === ")") {
+        if (depth === 0) fail(`"(" before ")" in the cell array of ${property}`);
+        depth -= 1;
+      }
+      if (character === "\n") line += 1;
+      pos += 1;
+    }
+    if (depth > 0) fail(`")" to close the parenthesis from line ${cellLine}`);
+    return text.slice(start, pos).replace(WHITESPACE_RUN, " ");
+  };
+
+  const readCells = (property: string, openLine: number): string[] => {
+    const cells: string[] = [];
+    for (;;) {
+      skipSpace();
+      if (pos >= text.length) fail(`">" to close the cell array of ${property} from line ${openLine}`);
+      if (text[pos] === ">") {
+        pos += 1;
+        return cells;
+      }
+      cells.push(readCell(property, openLine));
+    }
+  };
+
+  const readString = (property: string, openLine: number): string => {
+    const start = pos;
+    while (pos < text.length && text[pos] !== '"') {
+      if (text[pos] === "\\") pos += 1;
+      if (text[pos] === "\n") line += 1;
+      pos += 1;
+    }
+    if (pos >= text.length) fail(`'"' to close the string of ${property} from line ${openLine}`);
+    const value = text.slice(start, pos);
+    pos += 1;
+    return value;
+  };
+
+  const readBytes = (property: string, openLine: number): string[] => {
+    const start = pos;
+    while (pos < text.length && text[pos] !== "]") {
+      if (text[pos] === "\n") line += 1;
+      pos += 1;
+    }
+    if (pos >= text.length) fail(`"]" to close the byte string of ${property} from line ${openLine}`);
+    const tokens = text.slice(start, pos).split(WHITESPACE_RUN).filter((t) => t.length > 0);
+    pos += 1;
+    const bytes: string[] = [];
+    for (const token of tokens) {
+      if (!HEX_PAIRS.test(token)) {
+        failAt(openLine, `pairs of hex digits in the byte string of ${property}`, `"${token}"`);
+      }
+      for (let i = 0; i < token.length; i += 2) bytes.push(token.slice(i, i + 2));
+    }
+    return bytes;
+  };
+
+  const readValue = (property: string): DevicetreeValue => {
+    skipSpace();
+    const openLine = line;
+    const opener = text[pos];
+    if (opener !== "<" && opener !== '"' && opener !== "[") {
+      return fail(`"<", '"', or "[" to start a value of ${property}`);
+    }
+    pos += 1;
+    if (opener === "<") return { kind: CELLS, cells: readCells(property, openLine) };
+    if (opener === '"') return { kind: STRING, text: readString(property, openLine) };
+    return { kind: BYTES, bytes: readBytes(property, openLine) };
+  };
+
+  /** The body of one node, from after its `{` to after its `};`. */
+  const readNode = (
+    name: string,
+    label: string | undefined,
+    unitAddress: string | undefined,
+    openLine: number,
+  ): DevicetreeNode => {
+    const properties: DevicetreeProperty[] = [];
+    const children: DevicetreeNode[] = [];
+    for (;;) {
+      skipSpace();
+      if (pos >= text.length) fail(`"}" to close the node ${name} from line ${openLine}`);
+      if (text[pos] === "}") {
+        pos += 1;
+        expect(";", `";" after the "}" of the node ${name}`);
+        return { name, label, unitAddress, properties, children, line: openLine };
+      }
+
+      const itemLine = line;
+      let word = readName();
+      if (word.length === 0) fail(`a property, a node, or "}" in the node ${name}`);
+      skipSpace();
+
+      let childLabel: string | undefined;
+      if (text[pos] === ":") {
+        if (!LABEL.test(word)) failAt(itemLine, 'a label of letters, digits, and "_" before ":"', `"${word}"`);
+        childLabel = word;
+        pos += 1;
+        skipSpace();
+        word = readName();
+        if (word.length === 0) fail(`a node name after the label ${childLabel}`);
+        skipSpace();
+        if (text[pos] !== "{") fail(`"{" after the node name ${word}`);
+      }
+
+      if (text[pos] === "{") {
+        pos += 1;
+        const [childName, childUnit] = splitUnitAddress(word, itemLine);
+        const twin = children.find((c) => c.name === childName && c.unitAddress === childUnit);
+        if (twin !== undefined) {
+          throw new Error(
+            `${atLine(itemLine)}: the node ${name} holds the node ${word} twice, on line ${twin.line} and line ${itemLine}`,
+          );
+        }
+        children.push(readNode(childName, childLabel, childUnit, itemLine));
+        continue;
+      }
+
+      if (text[pos] !== ";" && text[pos] !== "=") fail(`"=", ";", or "{" after ${word}`);
+      const twin = properties.find((p) => p.name === word);
+      if (twin !== undefined) {
+        throw new Error(
+          `${atLine(itemLine)}: the node ${name} holds the property ${word} twice, on line ${twin.line} and line ${itemLine}`,
+        );
+      }
+      const values: DevicetreeValue[] = [];
+      if (text[pos] === "=") {
+        pos += 1;
+        for (;;) {
+          values.push(readValue(word));
+          skipSpace();
+          if (text[pos] === ";") break;
+          if (text[pos] !== ",") fail(`"," or ";" after a value of ${word}`);
+          pos += 1;
+        }
+      }
+      pos += 1;
+      properties.push({ name: word, values, line: itemLine });
+    }
+  };
+
+  const blocks: DevicetreeNode[] = [];
+  for (;;) {
+    skipSpace();
+    if (pos >= text.length) return blocks;
+    const blockLine = line;
+    if (text[pos] === ROOT_NAME) {
+      pos += 1;
+      expect("{", `"{" after "${ROOT_NAME}"`);
+      blocks.push(readNode(ROOT_NAME, undefined, undefined, blockLine));
+    } else if (text[pos] === REFERENCE) {
+      pos += 1;
+      const label = readName();
+      if (!LABEL.test(label)) {
+        const expected = `a label after "${REFERENCE}"`;
+        if (label.length > 0) failAt(blockLine, expected, `"${label}"`);
+        fail(expected);
+      }
+      expect("{", `"{" after "${REFERENCE}${label}"`);
+      blocks.push(readNode(`${REFERENCE}${label}`, undefined, undefined, blockLine));
+    } else {
+      fail(`"${ROOT_NAME} {" or "${REFERENCE}label {" to start a block`);
+    }
+  }
+}
+
 /**
  * Read devicetree source, such as a ZMK `.keymap` file or `.overlay` file.
  *
@@ -455,9 +894,16 @@ export interface Devicetree {
  *   expected there. The reader never skips text that it cannot read.
  */
 export function readDevicetree(source: string): Devicetree {
-  void source;
-  return { blocks: [], defines: new Map() };
+  const { text, defines } = preprocess(source);
+  return { blocks: parseBlocks(text), defines };
 }
+
+/** What an error calls each kind of value. */
+const VALUE_NAMES: Readonly<Record<DevicetreeValue["kind"], string>> = {
+  [CELLS]: "a cell array",
+  [STRING]: "a string",
+  [BYTES]: "a byte string",
+};
 
 /**
  * Turn a property of cell arrays into ZMK bindings.
@@ -475,12 +921,77 @@ export function readDevicetree(source: string): Devicetree {
  *   a cell array that does not start with a `&` reference.
  */
 export function zmkBindings(property: DevicetreeProperty): string[] {
-  void property;
-  return [];
+  const where = `${atLine(property.line)}: ${property.name}`;
+  if (property.values.length === 0) throw new Error(`${where} holds no value, not a cell array of bindings`);
+  const bindings: string[][] = [];
+  for (const value of property.values) {
+    if (value.kind !== CELLS) throw new Error(`${where} holds ${VALUE_NAMES[value.kind]}, not a cell array`);
+    const [first] = value.cells;
+    if (first === undefined || !first.startsWith(REFERENCE)) {
+      throw new Error(
+        `${where} holds a cell array that starts with ${first === undefined ? "nothing" : `"${first}"`}, ` +
+          `not with a ${REFERENCE} reference`,
+      );
+    }
+    for (const cell of value.cells) {
+      if (cell.startsWith(REFERENCE)) {
+        const label = cell.slice(REFERENCE.length);
+        if (!LABEL.test(label)) throw new Error(`${where} holds the reference "${cell}", which names no label`);
+        bindings.push([label]);
+      } else {
+        bindings[bindings.length - 1].push(cell);
+      }
+    }
+  }
+  return bindings.map((words) => words.join(" "));
+}
+
+/** Each node of the blocks and of every node under them, in file order. */
+function* eachNode(nodes: readonly DevicetreeNode[]): Generator<DevicetreeNode> {
+  for (const node of nodes) {
+    yield node;
+    yield* eachNode(node.children);
+  }
+}
+
+/** Say whether a node carries `compatible = "zmk,keymap"`, alone or in a list. */
+function isKeymapNode(node: DevicetreeNode): boolean {
+  return node.properties.some(
+    (p) => p.name === COMPATIBLE && p.values.some((v) => v.kind === STRING && v.text === KEYMAP_COMPATIBLE),
+  );
+}
+
+/**
+ * Run an action, and put more words around the message of each error it
+ * throws. The first error stays on the new one as its `cause`.
+ *
+ * @param action The work to run.
+ * @param context Gives the new message from the message of the error.
+ * @returns What the action returns.
+ */
+function withContext<T>(action: () => T, context: (message: string) => string): T {
+  try {
+    return action();
+  } catch (error) {
+    throw new Error(context(error instanceof Error ? error.message : String(error)), { cause: error });
+  }
 }
 
 /**
  * Read every layer of a ZMK keymap, for a keyboard of any shape.
+ *
+ * The keymap is the one node that carries `compatible = "zmk,keymap"`, in any
+ * block of the file. Its layers are its child nodes, in file order. The
+ * `bindings` property of each layer gives the bindings of that layer. The
+ * other properties, such as `display-name` and `sensor-bindings`, can stand in
+ * any order around it.
+ *
+ * The reader expands no macro, so a layer keeps the name that the file writes.
+ * The Corne keymap defines `DEF` and names a layer `DEF`, and the layer stays
+ * `DEF`.
+ *
+ * `parseKeymap` is the call for the Corne. A keymap of another keyboard gives
+ * its own layer names and its own count.
  *
  * @param source The whole text of the keymap file, comments and all.
  * @param layerNames Every layer name that the keymap must hold, in file order.
@@ -495,45 +1006,55 @@ function readKeymap(
   layerNames: readonly string[],
   perLayer: number,
 ): Record<string, string[]> {
-  void source;
-  void layerNames;
-  void perLayer;
-  return {};
+  const tree = withContext(
+    () => readDevicetree(source),
+    (message) => `${message} — ${FORMAT_CHANGED}`,
+  );
+  const keymaps = [...eachNode(tree.blocks)].filter(isKeymapNode);
+  if (keymaps.length === 0) throw new Error(`no ${KEYMAP_NODE} node — ${FORMAT_CHANGED}`);
+  if (keymaps.length > 1) {
+    throw new Error(
+      `${keymaps.length} nodes carry ${KEYMAP_NODE}, on lines ${keymaps.map((k) => k.line).join(" and ")} — ` +
+        "a keyboard has one keymap, and the run must not pick one",
+    );
+  }
+
+  const layers: Record<string, string[]> = {};
+  const names: string[] = [];
+  for (const layer of keymaps[0].children) {
+    const property = layer.properties.find((p) => p.name === BINDINGS);
+    if (property === undefined) throw new Error(`layer ${layer.name}: no ${BINDINGS} property`);
+    const bindings = withContext(
+      () => zmkBindings(property),
+      (message) => `layer ${layer.name}: ${message}`,
+    );
+    if (bindings.length !== perLayer) {
+      throw new Error(`layer ${layer.name}: expected ${perLayer} bindings, got ${bindings.length}`);
+    }
+    names.push(layer.name);
+    layers[layer.name] = bindings;
+  }
+  if (names.join(",") !== layerNames.join(",")) {
+    throw new Error(`expected the layers ${layerNames.join(", ")}, found ${names.join(", ") || "none"}`);
+  }
+  return layers;
 }
 
 /**
- * Read every layer of the ZMK keymap.
+ * Read every layer of the Corne keymap.
  *
- * Comments of both devicetree forms go away before the bindings are read. The
- * keymap draws its layers as line-comment art today, but either form can stand
- * between two bindings, where its text would join a binding or count as one.
+ * The devicetree reader removes the comments of both forms before it reads a
+ * binding. The keymap draws its layers as line-comment art today, but either
+ * form can stand between two bindings, where its text would join a binding or
+ * count as one.
  *
  * @param source The whole text of `corne.keymap`, comments and all.
  * @returns The bindings of each layer, by layer name, without a leading `&`.
- * @throws If the layers are not the 5 layers this keyboard has.
+ * @throws If the layers are not the 5 layers this keyboard has, with 42
+ *   bindings each, or if the file is not devicetree that the reader can read.
  */
 export function parseKeymap(source: string): Record<string, string[]> {
-  const start = source.indexOf(KEYMAP_NODE);
-  if (start < 0) throw new Error(`no ${KEYMAP_NODE} node — did the keymap format change?`);
-  const layers: Record<string, string[]> = {};
-  const names: string[] = [];
-  for (const match of source.slice(start).matchAll(LAYER_PATTERN)) {
-    const bindings = match[2]
-      .replace(BLOCK_COMMENT, "")
-      .replace(LINE_COMMENT, "")
-      .split("&")
-      .map((chunk) => chunk.trim())
-      .filter((chunk) => chunk.length > 0);
-    if (bindings.length !== SHARED_PER_LAYER) {
-      throw new Error(`layer ${match[1]}: expected ${SHARED_PER_LAYER} bindings, got ${bindings.length}`);
-    }
-    names.push(match[1]);
-    layers[match[1]] = bindings;
-  }
-  if (names.join(",") !== CORNE_LAYERS.join(",")) {
-    throw new Error(`expected the layers ${CORNE_LAYERS.join(", ")}, found ${names.join(", ") || "none"}`);
-  }
-  return layers;
+  return readKeymap(source, CORNE_LAYERS, SHARED_PER_LAYER);
 }
 
 /** One position where the two keyboards hold different keys. */
