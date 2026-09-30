@@ -51,15 +51,16 @@
  *
  * The Bluetooth keys are of no use when nothing turns `ADJ` on. So the script
  * also looks for a route to the Sofle `ADJ`, from `DEF`, the base layer. A
- * layer is on the route when a binding of a layer on the route names it
- * through a layer behavior of ZMK: `&mo`, `&lt`, `&tog`, `&to`, or `&sl`. A
- * layer is on the route too when a conditional layer turns it on, and each
- * layer of its `if-layers` is on the route. The wireless Sofle has no `&mo 3`
- * key. A conditional layer turns `ADJ` on when `NAV` and `SYM` are both on, so
- * the gesture is the same as on the Corne. No route is a difference. A layer
- * key inside a behavior or a combo of the keymap is no route, so the search
- * can give a false "no route", but never a false route. `routeTo` gives the
- * details.
+ * route is a sequence of presses and releases that turns `ADJ` on. The search
+ * follows the layer state of ZMK. A key resolves from the highest layer that is
+ * on, a key that is held cannot be pressed again, and the conditional layers
+ * settle after each change. The layer keys are `&mo`, `&lt`, `&tog`, `&to`,
+ * and `&sl`. The wireless Sofle has no `&mo 3` key. A conditional layer turns
+ * `ADJ` on when `NAV` and `SYM` are both on, so the gesture is the same as on
+ * the Corne. No route is a difference. The keyboard can do each sequence that
+ * the search tries, so the search never gives a false route. It can give a
+ * false "no route", for example when a layer key stands inside a behavior or
+ * a combo of the keymap. `routeTo` gives the details.
  *
  * The script compares the keymap only. It reads no timing value from either
  * side. The Sofle timing lives in the `settings` and `tap_dance` blocks of the
@@ -111,7 +112,8 @@
  *       usage, a keymap of another shape, a missing or unreadable file, a
  *       keycode with no translation, a layer name that no `#define` gives a
  *       number, a layer number past the last layer, a conditional layer that
- *       the script cannot read. The reason stands on stderr as one line.
+ *       the script cannot read, conditional layers that never settle, a route
+ *       search that does not finish. The reason stands on stderr as one line.
  *       The script reads and compares all three keymaps before it prints a
  *       line, so this code never comes after half a report.
  *
@@ -1639,17 +1641,35 @@ export type LayerRoute =
     };
 
 /**
- * The layer behaviors of ZMK, by label, with the count of parameters that
- * each one takes. The first parameter of each one is the layer. ZMK `v0.3`
- * defines them in `app/dts/behaviors/`: `&mo` (momentary layer), `&lt` (layer
- * tap), `&tog` (toggle layer), `&to` (to layer), and `&sl` (sticky layer).
+ * What a layer key does to its layer, as the route search models it.
+ * `MOMENTARY` turns the layer on at the press and off at the release.
+ * `TOGGLE` turns the layer off when it is on, and on when it is off. `TO_LAYER`
+ * turns each layer off, and then turns its layer on. `routeTo` gives the rules.
  */
-const LAYER_BEHAVIORS: ReadonlyMap<string, number> = new Map([
-  ["mo", 1],
-  ["lt", 2],
-  ["tog", 1],
-  ["to", 1],
-  ["sl", 1],
+const MOMENTARY = "momentary";
+const TOGGLE = "toggle";
+const TO_LAYER = "to";
+type LayerAction = typeof MOMENTARY | typeof TOGGLE | typeof TO_LAYER;
+
+/** One layer behavior of ZMK: the count of parameters, and what it does. */
+interface LayerBehavior {
+  readonly parameters: number;
+  readonly action: LayerAction;
+}
+
+/**
+ * The layer behaviors of ZMK, by label, with the count of parameters that
+ * each one takes and what it does. The first parameter of each one is the
+ * layer. ZMK `v0.3` defines them in `app/dts/behaviors/`: `&mo` (momentary
+ * layer), `&lt` (layer tap), `&tog` (toggle layer), `&to` (to layer), and `&sl`
+ * (sticky layer).
+ */
+const LAYER_BEHAVIORS: ReadonlyMap<string, LayerBehavior> = new Map<string, LayerBehavior>([
+  ["mo", { parameters: 1, action: MOMENTARY }],
+  ["lt", { parameters: 2, action: MOMENTARY }],
+  ["tog", { parameters: 1, action: TOGGLE }],
+  ["to", { parameters: 1, action: TO_LAYER }],
+  ["sl", { parameters: 1, action: MOMENTARY }],
 ]);
 
 /** A layer number, as a cell writes it: decimal digits. */
@@ -1736,49 +1756,277 @@ function readConditionalLayers(tree: Devicetree, layerOf: LayerResolver): Condit
   });
 }
 
-/** One step that turns a layer on, and the layers that must be on first. */
-interface RouteStep {
-  /** The layers that must all be on before the step can turn its layer on. */
-  readonly from: readonly number[];
-  /** The index of the layer that the step turns on. */
-  readonly to: number;
-  /** The step, as the report names it. */
+/**
+ * The most states that the route search visits before it stops. The search
+ * stops the run when it passes the limit, because it then has no answer. Each
+ * set of held keys is a state, so the count grows fast with the count of layer
+ * keys. The wireless Sofle finds its route after a few states. A layer key at
+ * each position of a layer passes the limit in less than a second.
+ */
+const ROUTE_SEARCH_LIMIT = 50_000;
+
+/** The default layer of ZMK. A key resolves through it always. */
+const BASE_LAYER = 0;
+
+/**
+ * A binding that is no layer key and not `&trans`, such as `&kp A`, `&none`,
+ * or a behavior of the keymap. It stops the resolution of its position, and
+ * the route search does not press it, because it changes no layer.
+ */
+const OPAQUE_BINDING = "opaque";
+
+/** One layer key of a keymap, as the route search reads it. */
+interface LayerKey {
+  /** What the key does to its layer. */
+  readonly action: LayerAction;
+  /** The index of the layer that the key names. */
+  readonly layer: number;
+  /** The index of the layer that holds the key. */
+  readonly holder: number;
+  /** The key, as the report names it when it turns the target on. */
   readonly route: LayerRoute;
+}
+
+/** One binding of a layer, as the route search reads it. */
+type SearchBinding = LayerKey | typeof TRANSPARENT | typeof OPAQUE_BINDING;
+
+/** One key that the route search holds down. */
+interface HeldKey {
+  /** The binding position of the key. */
+  readonly position: number;
+  /** The layer key that the press found. The release lets go of this key. */
+  readonly key: LayerKey;
+}
+
+/** One state of the keyboard in the route search. */
+interface SearchState {
+  /** The layer state of ZMK: bit N is set when layer N is on. */
+  readonly layers: number;
+  /** Each key that is held down, in ascending position. */
+  readonly held: readonly HeldKey[];
+}
+
+/** What the route search needs to change the layer state of a keymap. */
+interface LayerRules {
+  /** The name of each layer, by index. */
+  readonly names: readonly string[];
+  /** The conditional layers, in file order. */
+  readonly conditionals: readonly ConditionalLayer[];
+  /** Each then-layer of the conditional layers once, in ascending order. */
+  readonly thenLayers: readonly number[];
+}
+
+/** The bit of one layer in a layer state. */
+function layerBit(layer: number): number {
+  return 1 << layer;
+}
+
+/**
+ * Say whether a layer is on for a key, as `zmk_keymap_layer_active` in
+ * `app/src/keymap.c` of ZMK `v0.3` says: its bit is set, or it is the default
+ * layer.
+ */
+function layerActive(layers: number, layer: number): boolean {
+  return layer === BASE_LAYER || (layers & layerBit(layer)) !== 0;
+}
+
+/**
+ * Say whether each given layer has its bit set. The conditional layers read
+ * the raw layer state, so the default layer counts only when its bit is set.
+ */
+function bitsSet(layers: number, wanted: readonly number[]): boolean {
+  return wanted.every((layer) => (layers & layerBit(layer)) !== 0);
+}
+
+/**
+ * Write the bit of one layer, as `set_layer_state` in `app/src/keymap.c` of ZMK
+ * `v0.3` does. It refuses to turn the default layer off.
+ */
+function writeLayer(layers: number, layer: number, on: boolean): number {
+  if (layer === BASE_LAYER && !on) return layers;
+  return on ? layers | layerBit(layer) : layers & ~layerBit(layer);
+}
+
+/** The names of the layers whose bit is set, such as `{NAV, SYM}`. */
+function layerStateText(layers: number, names: readonly string[]): string {
+  return `{${names.filter((_, layer) => (layers & layerBit(layer)) !== 0).join(", ")}}`;
+}
+
+/**
+ * Apply the conditional layers after a change of the layer state, as
+ * `layer_state_changed_listener` in `app/src/conditional_layer.c` of ZMK `v0.3`
+ * does.
+ *
+ * A pass first finds the then-layers that must be on. A then-layer must be on
+ * when any conditional layer with that then-layer has each of its if-layers on
+ * in the raw layer state. Then the pass turns each then-layer on or off, in
+ * ascending order. So a conditional layer also turns its then-layer off again
+ * after a key turns it on. Each change raises a new event, so the passes
+ * repeat until a pass changes nothing.
+ *
+ * @param layers The layer state just after the change.
+ * @param rules The layers and the conditional layers of the keymap.
+ * @returns The layer state after the last pass.
+ * @throws If a pass gives a layer state that an earlier pass gave. A pass
+ *   follows from its layer state alone, so ZMK then loops without end, and the
+ *   script cannot answer.
+ */
+function settleConditionalLayers(layers: number, rules: LayerRules): number {
+  const seen = new Set<number>([layers]);
+  for (let current = layers; ; ) {
+    const wanted = new Set(rules.conditionals.filter((c) => bitsSet(current, c.ifLayers)).map((c) => c.thenLayer));
+    let next = current;
+    for (const layer of rules.thenLayers) {
+      const on = wanted.has(layer);
+      if (on !== layerActive(next, layer)) next = writeLayer(next, layer, on);
+    }
+    if (next === current) return current;
+    if (seen.has(next)) {
+      throw new Error(
+        `the conditional layers never settle from the layer state ${layerStateText(layers, rules.names)}: ` +
+          "each pass changes a layer, and the state comes back, so ZMK loops without end",
+      );
+    }
+    seen.add(next);
+    current = next;
+  }
+}
+
+/**
+ * Turn one layer on or off, and settle the conditional layers when its bit
+ * changes. `set_layer_state` raises a layer event only when the bit changes.
+ */
+function setLayer(layers: number, layer: number, on: boolean, rules: LayerRules): number {
+  const next = writeLayer(layers, layer, on);
+  return next === layers ? layers : settleConditionalLayers(next, rules);
+}
+
+/**
+ * Press one layer key, as its behavior in ZMK `v0.3` does, and settle the
+ * conditional layers after each change.
+ *
+ * - `&mo`, `&lt`, and `&sl` turn their layer on (`behavior_momentary_layer.c`).
+ * - `&tog` turns its layer off when it is on, and on when it is off
+ *   (`behavior_toggle_layer.c` and `zmk_keymap_layer_toggle`).
+ * - `&to` turns each layer off, from the last layer down to layer 0, and then
+ *   turns its layer on (`zmk_keymap_layer_to`). Each change raises its own
+ *   event.
+ */
+function pressLayerKey(layers: number, key: LayerKey, rules: LayerRules): number {
+  switch (key.action) {
+    case MOMENTARY:
+      return setLayer(layers, key.layer, true, rules);
+    case TOGGLE:
+      return setLayer(layers, key.layer, !layerActive(layers, key.layer), rules);
+    case TO_LAYER: {
+      let next = layers;
+      for (let layer = rules.names.length - 1; layer >= BASE_LAYER; layer--) {
+        next = setLayer(next, layer, false, rules);
+      }
+      return setLayer(next, key.layer, true, rules);
+    }
+  }
+}
+
+/**
+ * Find the binding that a press of one position invokes, as
+ * `zmk_keymap_position_state_changed` in `app/src/keymap.c` of ZMK `v0.3` does:
+ * the first binding that is not `&trans`, from the highest layer that is on
+ * down to layer 0.
+ *
+ * @param layers The layer state at the press.
+ * @param position The binding position.
+ * @param bindings The bindings of each layer, as the route search reads them.
+ * @returns The layer key, or undefined when the binding is no layer key, or
+ *   when each layer that is on holds `&trans` at the position.
+ */
+function resolveLayerKey(
+  layers: number,
+  position: number,
+  bindings: readonly (readonly SearchBinding[])[],
+): LayerKey | undefined {
+  for (let layer = bindings.length - 1; layer >= BASE_LAYER; layer--) {
+    if (!layerActive(layers, layer)) continue;
+    const binding = bindings[layer][position];
+    if (binding === TRANSPARENT) continue;
+    return binding === OPAQUE_BINDING ? undefined : binding;
+  }
+  return undefined;
+}
+
+/** The text that the route search keys a state on, to visit it once. */
+function searchStateKey(state: SearchState): string {
+  return `${state.layers}:${state.held.map((h) => `${h.position}.${h.key.holder}`).join(",")}`;
 }
 
 /**
  * Find a route from the base layer of a keymap to one of its layers.
  *
- * The base layer, layer 0, is always on. Another layer is on the route when:
+ * A route is a sequence of presses and releases, one key at a time, that turns
+ * the target layer on. The search visits the states of the keyboard breadth
+ * first. A state is the layer state of ZMK and the keys that are held down,
+ * each with the layer key that its press found. The rules come from the source
+ * of ZMK `v0.3`:
  *
- * - a binding of a layer on the route names it through a layer behavior of
- *   ZMK: `&mo N`, `&lt N KEY`, `&tog N`, `&to N`, or `&sl N`, or
- * - a conditional layer turns it on, and each layer of its `if-layers` is on
- *   the route. `readConditionalLayers` gives the rules.
+ * - The layer state starts empty, and no key is held. Layer 0 is the default
+ *   layer. A key resolves through it always, and `set_layer_state` refuses to
+ *   turn it off. But the conditional layers read the raw layer state, so they
+ *   see layer 0 on only after a key turns it on.
+ * - A press resolves its position from the highest layer that is on, down
+ *   through `&trans`. `resolveLayerKey` gives the rule. The search presses only
+ *   a position that resolves to a layer key, because another key changes no
+ *   layer. It does not press a key that is held.
+ * - `&mo N` turns N on at the press and off at the release. `&lt N KEY` does
+ *   the same when it is held past its tapping term, because its hold binding
+ *   is `&mo`. `&sl N` is a sticky key whose binding is `&mo`, and the search
+ *   models it as `&mo N`.
+ * - `&tog N` turns N off when it is on, and on when it is off. `&to N` turns
+ *   each layer off, and then turns N on. The search taps each one, because a
+ *   hold only blocks its position. `pressLayerKey` gives the rules.
+ * - After each change of the layer state, the conditional layers settle.
+ *   `settleConditionalLayers` gives the rules.
  *
- * The search repeats until no new layer comes on the route. So a layer does
- * not reach itself: a `&mo 3` that stands only on layer 3 is no route to it.
+ * From each state, the search tries each press and then each release, both
+ * in ascending position. It stops at the first action that turns the target
+ * on. So it always gives the same route, and no route is shorter.
+ *
+ * The keyboard can do each sequence that the search tries: press one key at a
+ * time, and wait after each press and each release. The wait is longer than the
+ * tapping term of `&lt`, the timeout of a combo, and the `release-after-ms` of
+ * `&sl`. So the search can never give a false route, which would pass a keymap
+ * whose Bluetooth keys are out of reach. This is true for the layer behaviors
+ * with the properties that ZMK gives them. The search does not read a
+ * reference override such as `&sl { lazy; };`. ZMK also holds a limited count
+ * of hold-taps and sticky keys at the same time, such as
+ * `CONFIG_ZMK_BEHAVIOR_STICKY_KEY_MAX_HELD`, and the search does not count
+ * them.
+ *
+ * The search can miss a route, which gives a false "no route". That stops the
+ * check loudly, so a person looks at the keymap:
+ *
+ * - After the release of `&sl N`, N stays on for up to `release-after-ms`, but
+ *   the search turns N off at the release.
+ * - A layer key inside a behavior of the keymap, such as a hold-tap whose
+ *   `bindings` holds `<&mo>`, or inside a combo or a macro, is no route. The
+ *   search does not read those nodes.
  *
  * A layer argument is a number, or a name that a `#define` of the file gives a
  * number. The search reads each layer key and each conditional layer before it
  * starts, also on a layer that no key reaches. So an argument that it cannot
  * resolve stops the run wherever it stands.
  *
- * Only the `bindings` of a layer and the conditional layers count. A layer key
- * inside a behavior of the keymap, such as a hold-tap whose `bindings` holds
- * `<&mo>`, or inside a combo or a macro, is no route, because the search does
- * not read those nodes. This choice can only give a false "no route", which
- * stops the check loudly. It can never give a false route, which would pass a
- * keymap whose Bluetooth keys are out of reach.
- *
  * @param keymap The keymap that `readKeymapTree` read.
  * @param target The name of the layer to reach.
  * @param names The name of each binding position, for the route.
- * @returns The step that turns the target on first, or undefined when no route
- *   reaches it.
+ * @returns The last step of the route. It is the layer key of the last press
+ *   when that key names the target. Otherwise it is the first conditional layer,
+ *   in file order, whose then-layer is the target and whose if-layers are all
+ *   on. It is undefined when no route reaches the target.
  * @throws If a layer argument is a name that no `#define` gives a number, or a
  *   number past the last layer. If a layer behavior holds the wrong count of
- *   parameters. If `readConditionalLayers` throws.
+ *   parameters. If `readConditionalLayers` throws. If the conditional layers
+ *   never settle. If the search passes `ROUTE_SEARCH_LIMIT` states, because it
+ *   then has no answer.
  */
 function routeTo(keymap: KeymapTree, target: string, names: readonly string[]): LayerRoute | undefined {
   const layerNames = keymap.layers.map((layer) => layer.name);
@@ -1808,47 +2056,89 @@ function routeTo(keymap: KeymapTree, target: string, names: readonly string[]): 
     return index;
   };
 
-  const steps: RouteStep[] = [];
-  keymap.layers.forEach((layer, from) => {
-    keymap.words[layer.name].forEach((words, position) => {
+  const bindings: SearchBinding[][] = keymap.layers.map((layer, holder) =>
+    keymap.words[layer.name].map((words, position): SearchBinding => {
       const [label, ...parameters] = words;
-      const count = LAYER_BEHAVIORS.get(label);
-      if (count === undefined) return;
+      if (label === TRANSPARENT) return TRANSPARENT;
+      const behavior = LAYER_BEHAVIORS.get(label);
+      if (behavior === undefined) return OPAQUE_BINDING;
       const binding = words.join(" ");
       const where = `layer ${layer.name}, ${names[position]}: the binding ${REFERENCE}${binding}`;
-      if (parameters.length !== count) {
-        throw new Error(`${where} holds ${parameters.length} parameter(s), and ${REFERENCE}${label} takes ${count}`);
+      if (parameters.length !== behavior.parameters) {
+        throw new Error(
+          `${where} holds ${parameters.length} parameter(s), and ${REFERENCE}${label} takes ${behavior.parameters}`,
+        );
       }
-      steps.push({
-        from: [from],
-        to: layerOf(parameters[0], where),
+      return {
+        action: behavior.action,
+        layer: layerOf(parameters[0], where),
+        holder,
         route: { kind: KEY_ROUTE, layer: layer.name, position: names[position], binding },
-      });
-    });
-  });
-  for (const conditional of readConditionalLayers(keymap.tree, layerOf)) {
-    steps.push({
-      from: conditional.ifLayers,
-      to: conditional.thenLayer,
-      route: {
-        kind: CONDITIONAL_ROUTE,
-        node: conditional.node,
-        ifLayers: conditional.ifLayers.map((index) => layerNames[index]),
-      },
-    });
-  }
+      };
+    }),
+  );
+  const conditionals = readConditionalLayers(keymap.tree, layerOf);
+  const rules: LayerRules = {
+    names: layerNames,
+    conditionals,
+    thenLayers: [...new Set(conditionals.map((c) => c.thenLayer))].sort((a, b) => a - b),
+  };
+  const goal = layerNames.indexOf(target);
 
-  // Layer 0 is on from the start, and no step turns it on.
-  const reached = new Map<number, LayerRoute | undefined>([[0, undefined]]);
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const step of steps) {
-      if (reached.has(step.to) || !step.from.every((layer) => reached.has(layer))) continue;
-      reached.set(step.to, step.route);
-      grew = true;
+  // The route when an action leaves the target on, or undefined. The start
+  // state and each state after an action are states where the conditional
+  // layers have settled. So when the target comes on and the press did not
+  // name it, a conditional layer of the target has each of its if-layers on.
+  const reached = (layers: number, pressed: LayerKey | undefined): LayerRoute | undefined => {
+    if ((layers & layerBit(goal)) === 0) return undefined;
+    if (pressed !== undefined && pressed.layer === goal) return pressed.route;
+    const conditional = conditionals.find((c) => c.thenLayer === goal && bitsSet(layers, c.ifLayers));
+    if (conditional === undefined) return undefined;
+    return {
+      kind: CONDITIONAL_ROUTE,
+      node: conditional.node,
+      ifLayers: conditional.ifLayers.map((index) => layerNames[index]),
+    };
+  };
+
+  const start: SearchState = { layers: 0, held: [] };
+  const queue: SearchState[] = [start];
+  const seen = new Set<string>([searchStateKey(start)]);
+  const visit = (state: SearchState): void => {
+    const key = searchStateKey(state);
+    if (seen.has(key)) return;
+    if (seen.size >= ROUTE_SEARCH_LIMIT) {
+      throw new Error(
+        `the route search to ${target} passed ${ROUTE_SEARCH_LIMIT} states of the layers and the held keys, ` +
+          `and it did not finish, so nobody knows whether a route reaches ${target}`,
+      );
+    }
+    seen.add(key);
+    queue.push(state);
+  };
+
+  for (let next = 0; next < queue.length; next++) {
+    const { layers, held } = queue[next];
+    for (let position = 0; position < names.length; position++) {
+      if (held.some((h) => h.position === position)) continue;
+      const key = resolveLayerKey(layers, position, bindings);
+      if (key === undefined) continue;
+      const after = pressLayerKey(layers, key, rules);
+      const route = reached(after, key);
+      if (route !== undefined) return route;
+      // A tap of `&tog` or `&to` leaves its position free.
+      const stillHeld =
+        key.action === MOMENTARY ? [...held, { position, key }].sort((a, b) => a.position - b.position) : held;
+      visit({ layers: after, held: stillHeld });
+    }
+    for (const { position, key } of held) {
+      const after = setLayer(layers, key.layer, false, rules);
+      const route = reached(after, undefined);
+      if (route !== undefined) return route;
+      visit({ layers: after, held: held.filter((h) => h.position !== position) });
     }
   }
-  return reached.get(layerNames.indexOf(target));
+  return undefined;
 }
 
 /** What the wireless Sofle keymap holds. */
@@ -1861,9 +2151,10 @@ export interface SofleKeymap {
    */
   readonly encoders: Readonly<Record<string, readonly string[]>>;
   /**
-   * The step that turns `ADJ` on, on a route from `DEF`. It is undefined when
-   * no key and no conditional layer reaches `ADJ`, so the Bluetooth keys are
-   * out of reach. `routeTo` gives the rules.
+   * The last step of a shortest route from `DEF` that turns `ADJ` on: a layer
+   * key, or a conditional layer. It is undefined when no sequence of presses
+   * and releases turns `ADJ` on, so the Bluetooth keys are out of reach, as far
+   * as the search can tell. `routeTo` gives the rules.
    */
   readonly adjRoute: LayerRoute | undefined;
 }
@@ -1881,16 +2172,19 @@ export interface SofleKeymap {
  * that nobody read. `layerEncoders` gives the rules.
  *
  * The reader also finds a route from `DEF` to `ADJ`, the layer of the
- * Bluetooth keys. `routeTo` gives the rules.
+ * Bluetooth keys: a sequence of presses and releases that the keyboard can do.
+ * `routeTo` gives the rules.
  *
  * @param source The whole text of `sofle.keymap`, comments and all.
- * @returns The bindings and the encoder directions of each layer, and the step
- *   that turns `ADJ` on.
+ * @returns The bindings and the encoder directions of each layer, and the last
+ *   step of the route that turns `ADJ` on.
  * @throws If the layers are not the 4 layers this keyboard has, with 60
  *   bindings each, if the file is not devicetree that the reader can read, or
  *   if an encoder of a layer does not resolve. Each error about one layer
  *   names it. If the route search cannot resolve a layer argument or read a
- *   conditional layer. No route is no error: it gives an undefined `adjRoute`.
+ *   conditional layer, if the conditional layers never settle, or if the
+ *   search does not finish. No route is no error: it gives an undefined
+ *   `adjRoute`.
  */
 export function parseSofleKeymap(source: string): SofleKeymap {
   const keymap = readKeymapTree(source, SOFLE_LAYERS, SOFLE_KEYS);
@@ -3831,11 +4125,13 @@ function selfTest(): void {
   );
 
   // A route must reach ADJ from DEF, or the Bluetooth keys are out of reach.
-  // A layer is on the route when a key of a layer on the route names it
-  // through a layer behavior, or when a conditional layer turns it on and each
-  // of its if-layers is on the route. DEF holds &mo 1 and &mo 2 on its inner
-  // thumbs, as the port does, unless a fixture says otherwise. One fixture for
-  // each form a route arrives in.
+  // A route is a sequence of presses and releases that the keyboard can do. A
+  // press resolves from the highest layer that is on, a held key cannot be
+  // pressed again, and the conditional layers settle after each change. DEF
+  // holds &mo 1 and &mo 2 on its inner thumbs, as the port does, unless a
+  // fixture says otherwise. One fixture for each form a route arrives in, and
+  // for each rule that a route needs: a tap or a release that frees a key, a
+  // toggle that turns a layer off, and the passes of the conditional layers.
   const layerDefines = "#define DEF 0\n#define NAV 1\n#define SYM 2\n#define ADJ 3\n";
   const navThumb = 54;
   const symThumb = 55;
@@ -3904,6 +4200,13 @@ function selfTest(): void {
       byKey("NAV", "thumb NAV", "mo 3"),
     ],
     [
+      "&tog 2 on DEF, which turns SYM off again, so SYM no longer masks &mo 3 on NAV",
+      { DEF: { [symThumb]: "tog 2" }, NAV: { 12: "mo 3" }, SYM: { [navThumb]: "tog 1", 12: "none" } },
+      "",
+      "",
+      byKey("NAV", "top TAB", "mo 3"),
+    ],
+    [
       "a release that frees the NAV thumb for &mo 3 on SYM",
       { DEF: navOnly, NAV: { [symThumb]: "tog 2" }, SYM: { [navThumb]: "mo 3" } },
       "",
@@ -3917,6 +4220,17 @@ function selfTest(): void {
       conditionalBlockOf([
         ["nav_adj", conditionalLayer("1", "3")],
         ["sym_adj", conditionalLayer("2", "3")],
+      ]),
+      { kind: CONDITIONAL_ROUTE, node: "sym_adj", ifLayers: ["SYM"] },
+    ],
+    [
+      "three conditional layers of ADJ, and only the first two have their if-layers on",
+      { DEF: { [symThumb]: "mo 2" } },
+      "",
+      conditionalBlockOf([
+        ["sym_adj", conditionalLayer("2", "3")],
+        ["sym_adj_too", conditionalLayer("2", "3")],
+        ["nav_adj", conditionalLayer("1", "3")],
       ]),
       { kind: CONDITIONAL_ROUTE, node: "sym_adj", ifLayers: ["SYM"] },
     ],
@@ -3943,10 +4257,12 @@ function selfTest(): void {
   }
 
   // MUTATION: one fixture for each form a missing route takes. Each one leaves
-  // the Bluetooth keys out of reach. Only the bindings of a layer and the
-  // conditional layers count. A layer key inside a behavior or a combo of the
-  // keymap is no route, which can only give a false "no route", never a false
-  // green.
+  // the Bluetooth keys out of reach. A layer that masks a key, a held key, a
+  // release, a &to, and a conditional layer that turns ADJ off again each stop
+  // a sequence that a set of layers alone would allow. The conditional layers
+  // see DEF on only after a key turns it on. A layer key inside a behavior or a
+  // combo of the keymap is no route. That can only give a false "no route",
+  // never a false green.
   const combo = [
     "/ {",
     "    combos {",
@@ -4003,6 +4319,8 @@ function selfTest(): void {
       "",
       conditionalBlock(conditionalLayer("1 2", "3")),
     ],
+    // Without the &none, a release of the NAV thumb and a new press through
+    // SYM turn NAV on again beside SYM, which is a real route.
     [
       "&to 2 on NAV, which turns NAV off, and SYM holds &none at the NAV thumb",
       { DEF: navOnly, NAV: { [symThumb]: "to 2" }, SYM: { [navThumb]: "none" } },

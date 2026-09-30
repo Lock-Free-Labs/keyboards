@@ -237,7 +237,12 @@ The `ADJ` layer holds the Bluetooth keys, and the export holds no such layer.
 So the script compares the Sofle `ADJ` layer with the Corne `ADJ` layer, at the
 42 positions that the two share. This comparison is strict: each position where
 the two layers hold different bindings is a difference. Then the script looks
-for a route to the Sofle `ADJ`, which is a layer key or a conditional layer. No
+for a route to the Sofle `ADJ`: a sequence of presses and releases that turns
+`ADJ` on. The search follows the layer state of ZMK. A key resolves from the
+highest layer that is on, a held key cannot be pressed again, and the
+conditional layers settle after each change. The keyboard can do each sequence
+that the search tries, so a route that it finds is real. The search can miss a
+route, such as a layer key inside a combo, and then the check fails loudly. No
 route is a difference, because the Bluetooth keys are then out of reach.
 
 Three repositories hold the parts of that rule, and none of them can see the
@@ -330,6 +335,10 @@ The script fails closed. Each of these stops the run with exit code 2:
 - A layer key or a conditional layer that names a layer that the keymap does
   not hold, or a name that no `#define` gives a number.
 - A conditional layer that the script cannot read.
+- Conditional layers that never settle, because ZMK then turns layers on and
+  off without end.
+- A route search that passes its limit of states, because it then has no
+  answer.
 - An export that holds fewer layers than the script compares.
 - An export whose `uid` is not the Sofle's.
 - A Sofle export whose name does not start with its ISO date.
