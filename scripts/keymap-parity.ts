@@ -247,6 +247,18 @@ const SENSOR_BINDINGS = "sensor-bindings";
 const SENSOR_ROTATE = "zmk,behavior-sensor-rotate";
 const SENSOR_ROTATE_VAR = "zmk,behavior-sensor-rotate-var";
 
+/**
+ * The `compatible` value of the node that holds the conditional layers, and
+ * the two properties of each conditional layer under it.
+ */
+const CONDITIONAL_LAYERS = "zmk,conditional-layers";
+const IF_LAYERS = "if-layers";
+const THEN_LAYER = "then-layer";
+
+/** The two kinds of step that turn a layer on: a key, and a conditional layer. */
+const KEY_ROUTE = "key";
+const CONDITIONAL_ROUTE = "conditional";
+
 /** The question that ends each message about a keymap of another shape. */
 const FORMAT_CHANGED = "did the keymap format change?";
 
@@ -1573,6 +1585,25 @@ function layerEncoders(layer: DevicetreeNode, tree: Devicetree): string[] {
   return sensors.flatMap((binding) => rotation(binding, tree));
 }
 
+/** One step that turns a layer of a keymap on. */
+export type LayerRoute =
+  | {
+      readonly kind: typeof KEY_ROUTE;
+      /** The layer that holds the key. */
+      readonly layer: string;
+      /** The name of the position of the key. */
+      readonly position: string;
+      /** The binding of the key, without its `&`, such as `mo 3`. */
+      readonly binding: string;
+    }
+  | {
+      readonly kind: typeof CONDITIONAL_ROUTE;
+      /** The name of the node of the conditional layer, such as `adj_layer`. */
+      readonly node: string;
+      /** The name of each layer of its `if-layers`, in file order. */
+      readonly ifLayers: readonly string[];
+    };
+
 /** What the wireless Sofle keymap holds. */
 export interface SofleKeymap {
   /** The 60 bindings of each layer, by layer name, without a leading `&`. */
@@ -1582,6 +1613,12 @@ export interface SofleKeymap {
    * `ENCODER_NAMES`.
    */
   readonly encoders: Readonly<Record<string, readonly string[]>>;
+  /**
+   * The step that turns `ADJ` on, on a route from `DEF`. It is undefined when
+   * no key and no conditional layer reaches `ADJ`, so the Bluetooth keys are
+   * out of reach. `routeTo` gives the rules.
+   */
+  readonly adjRoute: LayerRoute | undefined;
 }
 
 /**
@@ -1612,7 +1649,7 @@ export function parseSofleKeymap(source: string): SofleKeymap {
       (message) => `layer ${layer.name}: ${message}`,
     );
   }
-  return { layers: bindings, encoders };
+  return { layers: bindings, encoders, adjRoute: undefined };
 }
 
 /** One position where the two keyboards hold different keys. */
@@ -2028,6 +2065,39 @@ function behaviorBlock(label: string, compatible: string, bindings: string): str
     `        ${label}: ${label}_behavior {`,
     ...(compatible.length > 0 ? [`            ${COMPATIBLE} = ${compatible};`] : []),
     ...(bindings.length > 0 ? [`            ${BINDINGS} = ${bindings};`] : []),
+    "        };",
+    "    };",
+    "};",
+    "",
+  ].join("\n");
+}
+
+/**
+ * The property text of one conditional layer.
+ *
+ * @param ifLayers The cells of its `if-layers`, as the file writes them.
+ * @param thenLayer The cells of its `then-layer`, as the file writes them.
+ */
+function conditionalLayer(ifLayers: string, thenLayer: string): string {
+  return `${IF_LAYERS} = <${ifLayers}>; ${THEN_LAYER} = <${thenLayer}>;`;
+}
+
+/**
+ * A root block that holds one `zmk,conditional-layers` node, with one
+ * conditional layer under it.
+ *
+ * @param properties The property text of the conditional layer, such as the
+ *   text that `conditionalLayer` gives.
+ * @param child The head of the conditional layer: its name, with any label.
+ * @param parent The head of the node that holds it: its name, with any label.
+ */
+function conditionalBlock(properties: string, child = "adj_layer", parent = "conditional_layers"): string {
+  return [
+    "/ {",
+    `    ${parent} {`,
+    `        ${COMPATIBLE} = "${CONDITIONAL_LAYERS}";`,
+    `        ${child} {`,
+    `            ${properties}`,
     "        };",
     "    };",
     "};",
@@ -3489,6 +3559,271 @@ function selfTest(): void {
     /layer ADJ, Sofle: expected 60 Sofle bindings, got 59/,
     "a Sofle ADJ of 59 bindings stops the run",
   );
+
+  // A route must reach ADJ from DEF, or the Bluetooth keys are out of reach.
+  // A layer is on the route when a key of a layer on the route names it
+  // through a layer behavior, or when a conditional layer turns it on and each
+  // of its if-layers is on the route. DEF holds &mo 1 and &mo 2 on its inner
+  // thumbs, as the port does, unless a fixture says otherwise. One fixture for
+  // each form a route arrives in.
+  const layerDefines = "#define DEF 0\n#define NAV 1\n#define SYM 2\n#define ADJ 3\n";
+  const navThumb = 54;
+  const symThumb = 55;
+  const defKeys: Readonly<Record<number, string>> = { [navThumb]: "mo 1", [symThumb]: "mo 2" };
+  const navOnly: Readonly<Record<number, string>> = { [navThumb]: "mo 1" };
+  type RouteLayers = Readonly<Record<string, Readonly<Record<number, string>>>>;
+  const routeOf = (layers: RouteLayers, before = "", after = ""): LayerRoute | undefined =>
+    parseSofleKeymap(sofleKeymap((n) => sofleLayer(layers[n] ?? {}), before, after)).adjRoute;
+  const byConditional: LayerRoute = { kind: CONDITIONAL_ROUTE, node: "adj_layer", ifLayers: ["NAV", "SYM"] };
+  const byKey = (layer: string, position: string, binding: string): LayerRoute => ({
+    kind: KEY_ROUTE,
+    layer,
+    position,
+    binding,
+  });
+  const navKey = (binding: string): RouteLayers => ({ DEF: defKeys, NAV: { [symThumb]: binding } });
+  const routeForms: readonly (readonly [string, RouteLayers, string, string, LayerRoute])[] = [
+    ["a conditional layer of numbers", { DEF: defKeys }, "", conditionalBlock(conditionalLayer("1 2", "3")), byConditional],
+    [
+      "a conditional layer of #define names",
+      { DEF: defKeys },
+      layerDefines,
+      conditionalBlock(conditionalLayer("NAV SYM", "ADJ")),
+      byConditional,
+    ],
+    [
+      "a conditional layer before the keymap",
+      { DEF: defKeys },
+      layerDefines + conditionalBlock(conditionalLayer("NAV SYM", "ADJ")),
+      "",
+      byConditional,
+    ],
+    [
+      "a conditional layer whose if-layers stand in two cell arrays",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(`${IF_LAYERS} = <1>, <2>; ${THEN_LAYER} = <3>;`),
+      byConditional,
+    ],
+    [
+      "a conditional layer whose if-layers turn on through a chain of keys",
+      { DEF: navOnly, NAV: { [symThumb]: "tog 2" } },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "3")),
+      byConditional,
+    ],
+    [
+      "a conditional layer of one if-layer",
+      { DEF: navOnly },
+      "",
+      conditionalBlock(conditionalLayer("1", "3")),
+      { kind: CONDITIONAL_ROUTE, node: "adj_layer", ifLayers: ["NAV"] },
+    ],
+    ["&mo 3 on NAV, and no conditional layer", navKey("mo 3"), "", "", byKey("NAV", "thumb SYM", "mo 3")],
+    ["&mo ADJ on NAV, a #define name", navKey("mo ADJ"), layerDefines, "", byKey("NAV", "thumb SYM", "mo ADJ")],
+    ["&lt 3 SPACE on NAV", navKey("lt 3 SPACE"), "", "", byKey("NAV", "thumb SYM", "lt 3 SPACE")],
+    ["&tog 3 on NAV", navKey("tog 3"), "", "", byKey("NAV", "thumb SYM", "tog 3")],
+    ["&to 3 on NAV", navKey("to 3"), "", "", byKey("NAV", "thumb SYM", "to 3")],
+    ["&sl 3 on NAV", navKey("sl 3"), "", "", byKey("NAV", "thumb SYM", "sl 3")],
+    ["&mo 3 on DEF", { DEF: { ...defKeys, 12: "mo 3" } }, "", "", byKey("DEF", "top TAB", "mo 3")],
+  ];
+  for (const [what, layers, before, after, route] of routeForms) {
+    assert.deepEqual(routeOf(layers, before, after), route, `${what} is a route to ADJ, and the run names it`);
+  }
+
+  // MUTATION: one fixture for each form a missing route takes. Each one leaves
+  // the Bluetooth keys out of reach. Only the bindings of a layer and the
+  // conditional layers count. A layer key inside a behavior or a combo of the
+  // keymap is no route, which can only give a false "no route", never a false
+  // green.
+  const combo = [
+    "/ {",
+    "    combos {",
+    '        compatible = "zmk,combos";',
+    "        combo_adj {",
+    `            key-positions = <${navThumb} ${symThumb}>;`,
+    "            bindings = <&mo 3>;",
+    "        };",
+    "    };",
+    "};",
+    "",
+  ].join("\n");
+  const noRoutes: readonly (readonly [string, RouteLayers, string, string])[] = [
+    ["no conditional layer and no layer key", { DEF: defKeys }, "", ""],
+    [
+      "a conditional layer whose then-layer names SYM",
+      { DEF: defKeys },
+      layerDefines,
+      conditionalBlock(conditionalLayer("NAV SYM", "SYM")),
+    ],
+    [
+      "a conditional layer whose if-layers name a layer that no key reaches",
+      { DEF: navOnly },
+      layerDefines,
+      conditionalBlock(conditionalLayer("NAV SYM", "ADJ")),
+    ],
+    ["a conditional layer whose if-layers hold ADJ itself", { DEF: defKeys }, "", conditionalBlock(conditionalLayer("1 3", "3"))],
+    ["&mo 3 only on ADJ itself", { DEF: defKeys, ADJ: { [symThumb]: "mo 3" } }, "", ""],
+    ["&mo 3 only on a layer that no key reaches", { DEF: navOnly, SYM: { [symThumb]: "mo 3" } }, "", ""],
+    ["a key of another behavior with the parameter 3", navKey("kp 3"), "", ""],
+    [
+      "a hold-tap of the keymap whose bindings hold <&mo>",
+      navKey("adj_ht 3 SPACE"),
+      behaviorBlock("adj_ht", '"zmk,behavior-hold-tap"', "<&mo>, <&kp>"),
+      "",
+    ],
+    [
+      "a behavior of the keymap whose bindings hold &mo 3",
+      navKey("adj_td"),
+      behaviorBlock("adj_td", '"zmk,behavior-tap-dance"', "<&mo 3>, <&kp A>"),
+      "",
+    ],
+    ["a combo whose bindings hold &mo 3", { DEF: defKeys }, combo, ""],
+  ];
+  for (const [what, layers, before, after] of noRoutes) {
+    assert.equal(routeOf(layers, before, after), undefined, `${what} is no route to ADJ`);
+  }
+
+  // MUTATION: a layer that the script cannot resolve, and a conditional layer
+  // that it cannot read, must stop the run. The script cannot reason about a
+  // route through them. The script reads each layer key, also on a layer that
+  // no key reaches. One fixture for each form.
+  const badRoutes: readonly (readonly [string, RouteLayers, string, string, RegExp])[] = [
+    [
+      "a key that names a layer that no #define gives",
+      navKey("mo ADJUST"),
+      layerDefines,
+      "",
+      /layer NAV, thumb SYM: the binding &mo ADJUST names the layer ADJUST, which is no number, and no #define gives it a value/,
+    ],
+    [
+      "if-layers that name a layer that no #define gives",
+      { DEF: defKeys },
+      layerDefines,
+      conditionalBlock(conditionalLayer("NAV RAISE", "ADJ")),
+      /devicetree line \d+: the conditional layer adj_layer: if-layers names the layer RAISE, which is no number, and no #define gives it a value/,
+    ],
+    [
+      "a then-layer that names a layer that no #define gives",
+      { DEF: defKeys },
+      layerDefines,
+      conditionalBlock(conditionalLayer("NAV SYM", "ADJUST")),
+      /the conditional layer adj_layer: then-layer names the layer ADJUST, which is no number/,
+    ],
+    [
+      "a #define that gives no layer number",
+      navKey("mo ADJUST"),
+      `#define ADJUST ADJ\n${layerDefines}`,
+      "",
+      /the binding &mo ADJUST names the layer ADJUST, and #define ADJUST gives "ADJ", which is no layer number/,
+    ],
+    [
+      "a key that names a layer past the last layer",
+      navKey("mo 4"),
+      "",
+      "",
+      /layer NAV, thumb SYM: the binding &mo 4 names layer 4, and the last layer is 3 \(ADJ\)/,
+    ],
+    [
+      "a #define that gives a layer past the last layer",
+      navKey("tog EXTRA"),
+      "#define EXTRA 4\n",
+      "",
+      /the binding &tog EXTRA names layer EXTRA \(4\), and the last layer is 3 \(ADJ\)/,
+    ],
+    [
+      "a key past the last layer, on a layer that no key reaches",
+      { DEF: navOnly, SYM: { 12: "to 9" } },
+      "",
+      "",
+      /layer SYM, top TAB: the binding &to 9 names layer 9, and the last layer is 3/,
+    ],
+    [
+      "a then-layer past the last layer",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "4")),
+      /the conditional layer adj_layer: then-layer names layer 4, and the last layer is 3 \(ADJ\)/,
+    ],
+    [
+      "if-layers past the last layer",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(conditionalLayer("1 7", "3")),
+      /the conditional layer adj_layer: if-layers names layer 7, and the last layer is 3/,
+    ],
+    ["&mo with no layer", navKey("mo"), "", "", /the binding &mo holds 0 parameter\(s\), and &mo takes 1/],
+    ["&mo with two parameters", navKey("mo 3 4"), "", "", /the binding &mo 3 4 holds 2 parameter\(s\), and &mo takes 1/],
+    ["&lt with no key", navKey("lt 3"), "", "", /the binding &lt 3 holds 1 parameter\(s\), and &lt takes 2/],
+    [
+      "a conditional layer with no then-layer",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(`${IF_LAYERS} = <1 2>;`),
+      /devicetree line \d+: the conditional layer adj_layer: no then-layer property/,
+    ],
+    [
+      "a conditional layer with no if-layers",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(`${THEN_LAYER} = <3>;`),
+      /the conditional layer adj_layer: no if-layers property/,
+    ],
+    [
+      "a then-layer of two layers",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(conditionalLayer("1", "2 3")),
+      /then-layer holds 2 layer\(s\), and a conditional layer turns on 1/,
+    ],
+    [
+      "an empty then-layer",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "")),
+      /then-layer holds 0 layer\(s\), and a conditional layer turns on 1/,
+    ],
+    ["empty if-layers", { DEF: defKeys }, "", conditionalBlock(conditionalLayer("", "3")), /if-layers holds no layer/],
+    [
+      "a then-layer that is a string",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(`${IF_LAYERS} = <1 2>; ${THEN_LAYER} = "ADJ";`),
+      /then-layer holds a string, not a cell array/,
+    ],
+    [
+      "if-layers with no value",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(`${IF_LAYERS}; ${THEN_LAYER} = <3>;`),
+      /if-layers holds no value, not a cell array of layers/,
+    ],
+    [
+      "two nodes of conditional layers",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "3")) +
+        conditionalBlock(conditionalLayer("1 2", "3"), "adj_layer", "more_layers"),
+      /2 nodes carry compatible = "zmk,conditional-layers", on lines \d+ and \d+ — .*the run must not pick one/,
+    ],
+    [
+      "an override of a conditional layer",
+      { DEF: defKeys },
+      "",
+      `${conditionalBlock(conditionalLayer("1 2", "3"), "adj: adj_layer")}&adj { ${THEN_LAYER} = <2>; };\n`,
+      /devicetree line \d+: an override of &adj changes a conditional layer, and the reader merges no blocks/,
+    ],
+    [
+      "an override of the node that holds the conditional layers",
+      { DEF: defKeys },
+      "",
+      `${conditionalBlock(conditionalLayer("1 2", "3"), "adj_layer", "cl: conditional_layers")}&cl { status = "disabled"; };\n`,
+      /an override of &cl changes a conditional layer/,
+    ],
+  ];
+  for (const [what, layers, before, after, message] of badRoutes) {
+    assert.throws(() => routeOf(layers, before, after), message, `${what} stops the run`);
+  }
 
   // The mode is the first `--` argument that takes no value of its own, so an
   // option and its value can stand before it. One fixture for each place the
