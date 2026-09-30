@@ -132,6 +132,12 @@
  * another option, and when the value is empty. `--check --root` would otherwise
  * check the default root, which is a check that nobody asked for.
  *
+ * Each other argument that the script does not read also stops the run with
+ * exit code 2: an unknown option, a second mode, a word that follows no option,
+ * and an option that stands twice. A script that skips an argument gives a green
+ * check of something that nobody compared. Before this script knew the wireless
+ * Sofle, `--check --sofle-keymap FILE` compared the Corne alone and exited 0.
+ *
  * The child repositories are gitignored, so a worktree of this repository holds
  * no `vial/` directory. A run from a worktree needs `--root ~/code/keyboards`.
  * Give `--keymap` or `--sofle-keymap` the path in a worktree to check a keymap
@@ -2716,6 +2722,9 @@ const SOFLE_KEYMAP_OPTION = "--sofle-keymap";
 /** The options that take a value, so the mode is never one of them. */
 const VALUE_OPTIONS = [ROOT_OPTION, KEYMAP_OPTION, SOFLE_KEYMAP_OPTION];
 
+/** The modes, so a second one gets a message of its own. */
+const MODES = [CHECK_MODE, PRINT_MODE, SELF_TEST_MODE];
+
 /**
  * The three answers this script gives, as exit codes. A caller reads these, so
  * they are a contract: every one of them means one thing and nothing else.
@@ -2763,7 +2772,13 @@ export interface Arguments {
  *
  * The mode is the first argument that starts with `--` and does not take a
  * value, so an option and its value can stand before the mode. A command line
- * that names no mode means `--check`.
+ * that names no mode means `--check`. An unknown first mode comes back as it
+ * is, and `main` names it.
+ *
+ * Every other argument must be an option that takes a value, or the value that
+ * follows such an option. The function stops on each other argument, because a
+ * skipped argument is a request that nobody carries out. A script that skipped
+ * `--sofle-keymap FILE` compared the Corne alone and exited 0.
  *
  * This function resolves no path, reads no file, and ends no process, so a test
  * can hand it any command line.
@@ -2773,22 +2788,44 @@ export interface Arguments {
  * @throws If an option that takes a value carries none. `--check --root` would
  *   otherwise fall back to the default root and compare the keyboards under it,
  *   which is a check that nobody asked for.
+ * @throws If an argument is a second mode, an unknown option, a word that
+ *   follows no option, or an option that stands twice.
  */
 export function parseArguments(args: readonly string[]): Arguments {
-  const valueOf = (name: string): string | undefined => {
-    const index = args.indexOf(name);
-    if (index < 0) return undefined;
-    const value = args[index + 1];
-    if (value === undefined || value.length === 0 || value.startsWith(OPTION_PREFIX)) {
-      throw new Error(`${name} takes a value, and none follows it — write ${name} <value>`);
+  let mode: string | undefined;
+  const values = new Map<string, string>();
+  for (let i = 0; i < args.length; i += 1) {
+    const argument = args[i];
+    if (VALUE_OPTIONS.includes(argument)) {
+      const value = args[i + 1];
+      if (value === undefined || value.length === 0 || value.startsWith(OPTION_PREFIX)) {
+        throw new Error(`${argument} takes a value, and none follows it — write ${argument} <value>`);
+      }
+      if (values.has(argument)) {
+        throw new Error(`${argument} stands twice — give each option once`);
+      }
+      values.set(argument, value);
+      i += 1;
+    } else if (!argument.startsWith(OPTION_PREFIX)) {
+      throw new Error(`${argument} follows no option that takes a value — remove it, or put an option before it`);
+    } else if (mode === undefined) {
+      mode = argument;
+    } else if (!MODES.includes(mode)) {
+      throw new Error(`${mode} is no mode and no option of this script — use ${MODES.join(", ")}`);
+    } else if (MODES.includes(argument)) {
+      throw new Error(`${argument} is a second mode, and ${mode} is the mode already — give one mode`);
+    } else {
+      throw new Error(
+        `${argument} is no option of this script, and ${mode} is the mode already — ` +
+          `give one mode and the options ${VALUE_OPTIONS.join(", ")}`,
+      );
     }
-    return value;
-  };
+  }
   return {
-    mode: args.find((a) => a.startsWith(OPTION_PREFIX) && !VALUE_OPTIONS.includes(a)) ?? CHECK_MODE,
-    root: valueOf(ROOT_OPTION),
-    keymap: valueOf(KEYMAP_OPTION),
-    sofleKeymap: valueOf(SOFLE_KEYMAP_OPTION),
+    mode: mode ?? CHECK_MODE,
+    root: values.get(ROOT_OPTION),
+    keymap: values.get(KEYMAP_OPTION),
+    sofleKeymap: values.get(SOFLE_KEYMAP_OPTION),
   };
 }
 
@@ -5242,8 +5279,9 @@ function selfTest(): void {
     ["an unknown option follows the mode", /--no-such-option is no option of this script/, [CHECK_MODE, "--no-such-option", "x"]],
     ["an unknown option follows a value", /--bogus is no option of this script/, [CHECK_MODE, ROOT_OPTION, "/r", "--bogus"]],
     ["a misspelled option follows the mode", /--sofle-keymaps is no option of this script/, [CHECK_MODE, "--sofle-keymaps", "/s"]],
-    ["an unknown option stands before the mode", /--check is no option of this script/, ["--bogus", CHECK_MODE]],
-    ["a second mode follows the first", /--print is no option of this script/, [CHECK_MODE, PRINT_MODE]],
+    ["an unknown option stands before the mode", /--bogus is no mode and no option of this script/, ["--bogus", CHECK_MODE]],
+    ["a second mode follows the first", /--print is a second mode, and --check is the mode already/, [CHECK_MODE, PRINT_MODE]],
+    ["the self-test follows another mode", /--self-test is a second mode/, [PRINT_MODE, SELF_TEST_MODE]],
     ["a word follows the mode", /extra follows no option that takes a value/, [CHECK_MODE, "extra"]],
     ["a word follows a value", /extra follows no option that takes a value/, [ROOT_OPTION, "/r", "extra"]],
     ["a word stands alone", /extra follows no option that takes a value/, ["extra"]],
