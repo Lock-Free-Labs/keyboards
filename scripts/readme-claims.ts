@@ -2377,6 +2377,27 @@ function selfTest(): void {
     assert.equal(parseArguments(args).mode, mode, what);
   }
 
+  // MUTATION: every argument must mean something, or the run stops. An
+  // argument that the script skips is a request that nobody carries out. A
+  // misspelled `--branchh main` would check the `vial` branch and report the
+  // README clean for a branch that nobody asked about. One fixture for each
+  // form a skipped argument takes.
+  const unreadArguments: readonly (readonly [string, RegExp, readonly string[]])[] = [
+    ["an unknown option follows the mode", /--no-such-option is no option of this script/, [CHECK_MODE, "--no-such-option", "x"]],
+    ["an unknown option follows a value", /--bogus is no option of this script/, [CHECK_MODE, ROOT_OPTION, "/r", "--bogus"]],
+    ["a misspelled option follows the mode", /--branchh is no option of this script/, [CHECK_MODE, "--branchh", "main"]],
+    ["an unknown option stands before the mode", /--bogus is no mode and no option of this script/, ["--bogus", CHECK_MODE]],
+    ["a second mode follows the first", /--self-test is a second mode, and --check is the mode already/, [CHECK_MODE, SELF_TEST_MODE]],
+    ["a word follows the mode", /extra follows no option that takes a value/, [CHECK_MODE, "extra"]],
+    ["a word follows a value", /extra follows no option that takes a value/, [ROOT_OPTION, "/r", "extra"]],
+    ["a word stands alone", /extra follows no option that takes a value/, ["extra"]],
+    ["an option stands twice", /--root stands twice/, [ROOT_OPTION, "/a", CHECK_MODE, ROOT_OPTION, "/b"]],
+    ["the branch option stands twice", /--branch stands twice/, [BRANCH_OPTION, "vial", BRANCH_OPTION, "main"]],
+  ];
+  for (const [what, message, args] of unreadArguments) {
+    assert.throws(() => parseArguments(args), message, `the run stops when ${what}`);
+  }
+
   // The values come back as the command line writes them. Nothing here touches
   // the file system, so a test may name any path.
   assert.deepEqual(
