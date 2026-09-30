@@ -3121,7 +3121,8 @@ function selfTest(): void {
   }
 
   // A key the Corne holds where the Sofle is transparent is correct, not a
-  // mismatch. `&mo 3` on the NAV thumb is the only route to the Bluetooth keys.
+  // mismatch. `&mo 3` on the NAV thumb is one route to the Bluetooth keys. The
+  // conditional layer of the Corne is the other.
   const bare = blankLayer();
   const richer = blankLayer();
   richer[39] = "mo 3";
