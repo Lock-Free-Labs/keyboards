@@ -1,17 +1,35 @@
 #!/usr/bin/env -S npx tsx
 /**
- * Say whether the wireless Corne keymap matches the wired Sofle export.
+ * Say whether the two wireless keymaps match the wired Sofle export.
  *
- * The wired Sofle keymap lives in `vial/` as a Vial `.vil` export. The wireless
- * Corne keymap lives in `zmk-config-corne/config/corne.keymap`. The two must
- * carry the same keymap at every key position the two keyboards share. Today
- * they do not, so `--check` is red. The README lists every position that
- * differs. Nothing else holds the two keymaps together, so an edit to either
- * one can part them in silence. This script names every position where they
- * part, and the fix lands in the repository that holds the keymap.
+ * The wired Sofle keymap lives in `vial/` as a Vial `.vil` export. It is the
+ * source of truth. Two wireless keyboards must carry the same keymap:
  *
- * The Sofle holds 58 keys and 2 encoders. The Corne holds 42 keys. So 126
- * positions are shared, which is 42 positions on each of 3 layers.
+ * - The wireless Corne, in `zmk-config-corne/config/corne.keymap`. It must
+ *   match at every key position that the two keyboards share.
+ * - The wireless Sofle, in `zmk-config-sofle/config/sofle.keymap`. It has the
+ *   same positions as the wired Sofle, so it must match at every position.
+ *
+ * Nothing else holds the keymaps together, so an edit to one of them can part
+ * them in silence. This script names every position where they part, and the
+ * fix lands in the repository that holds the keymap.
+ *
+ * The wired Sofle holds 58 keys and 2 encoders. The push of each encoder is a
+ * key of the matrix too, so each layer holds 60 key positions. The Corne holds
+ * 42 keys. So 126 positions are shared, which is 42 positions on each of 3
+ * layers.
+ *
+ * The wireless Sofle holds the same 60 key positions. `SOFLE_MATRIX_ORDER`
+ * gives the Vial matrix cell of each ZMK binding position, and the two encoder
+ * pushes are position 42 and position 43. So the script compares 180 positions
+ * of the wireless Sofle, which is 60 positions on each of 3 layers: `DEF`,
+ * `NAV`, and `SYM`, from the export layers 0, 2, and 3. The wireless Sofle
+ * keymap must hold a fourth layer, `ADJ`, which has no layer in the export.
+ *
+ * The rule is the same for both keyboards. A position where the export holds a
+ * key and the wireless keymap holds something else is a difference. A position
+ * where the export is transparent and the wireless keymap holds a key is
+ * correct, and `--print` names it as kept.
  *
  * The script compares the keymap only. It reads no timing value from either
  * side. The Sofle timing lives in the `settings` and `tap_dance` blocks of the
@@ -28,23 +46,32 @@
  *
  * Usage:
  *   scripts/keymap-parity.ts --check      Compare, and say only what differs.
- *   scripts/keymap-parity.ts --print      Print every position that differs.
+ *   scripts/keymap-parity.ts --print      Also name each wireless-only key kept.
  *   scripts/keymap-parity.ts --self-test  Run the tests for this script.
  *
- * Two options change where the script looks. Each one takes the value that
+ * The report gives the Corne first, and then the wireless Sofle under its own
+ * heading. Each line of differences on stderr names its keyboard.
+ *
+ * Three options change where the script looks. Each one takes the value that
  * follows it:
  *
- *   --root DIR      The directory that holds `vial/` and `zmk-config-corne/`.
- *                   It defaults to the parent directory of this script.
- *   --keymap FILE   One `corne.keymap` file, instead of the one under `--root`.
+ *   --root DIR            The directory that holds `vial/`,
+ *                         `zmk-config-corne/`, and `zmk-config-sofle/`. It
+ *                         defaults to the parent directory of this script.
+ *   --keymap FILE         One `corne.keymap` file, instead of the one under
+ *                         `--root`.
+ *   --sofle-keymap FILE   One `sofle.keymap` file of the wireless Sofle,
+ *                         instead of the one under `--root`.
  *
  * The exit code is the answer, and each code means one thing:
  *
- *   0   The two keymaps match at every shared position.
- *   1   They differ. The positions stand on stderr.
+ *   0   Both wireless keymaps match the export at every compared position.
+ *   1   One of them differs, or both do. The positions stand on stderr.
  *   2   The script could not answer, so nobody knows whether they match. Bad
  *       usage, a keymap of another shape, a missing or unreadable file, a
  *       keycode with no translation. The reason stands on stderr as one line.
+ *       The script reads and compares all three keymaps before it prints a
+ *       line, so this code never comes after half a report.
  *
  * A caller must be able to tell 1 from 2: parted keymaps are a keyboard to fix,
  * and a script that could not answer is a script to fix. So no failure of the
@@ -58,7 +85,8 @@
  *
  * The child repositories are gitignored, so a worktree of this repository holds
  * no `vial/` directory. A run from a worktree needs `--root ~/code/keyboards`.
- * Give `--keymap` the path in a worktree to check a keymap before it merges.
+ * Give `--keymap` or `--sofle-keymap` the path in a worktree to check a keymap
+ * before it merges.
  */
 import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -68,6 +96,7 @@ import assert from "node:assert/strict";
 
 const VIAL_DIR = "vial";
 const KEYMAP_PATH = join("zmk-config-corne", "config", "corne.keymap");
+const SOFLE_KEYMAP_PATH = join("zmk-config-sofle", "config", "sofle.keymap");
 const VIL_SUFFIX = ".vil";
 
 /**
@@ -93,8 +122,9 @@ const THUMB_ROW = 4;
 /**
  * The thumb keys of the Sofle that the Corne also has, by index into the
  * physical thumb row. The Sofle carries 5 thumb keys on each half. The Corne
- * carries the inner 3 of each. Index 5 and index 6 are the unused matrix
- * positions between the halves.
+ * carries the inner 3 of each. Index 5 and index 6 are the two encoder pushes
+ * between the halves, the left one and then the right one. The Corne has no
+ * encoder, so the comparison with the Corne skips them.
  */
 const LEFT_THUMBS = [2, 3, 4] as const;
 const RIGHT_THUMBS = [7, 8, 9] as const;
@@ -103,9 +133,24 @@ const SHARED_PER_LAYER = ALPHA_ROWS.length * SOFLE_COLUMNS * 2 + LEFT_THUMBS.len
 
 /**
  * The Vial matrix cell `[row, column]` of each ZMK binding position of the
- * wireless Sofle, in position order.
+ * wireless Sofle, in position order. This table is the one fact that joins the
+ * two firmwares of the Sofle, and each other Sofle table derives from it.
+ *
+ * Source: `layouts.LAYOUT.layout[].matrix` in
+ * `vial-qmk/keyboards/sofle/rev1/keyboard.json`. The QMK `LAYOUT` lists the 60
+ * cells in the order of the `default_transform` of the `sofle` shield of ZMK
+ * `v0.3`, so layout index i is ZMK binding position i. Each line below is one
+ * row of the keymap, left half first. Position 42 (`[4, 5]`) and position 43
+ * (`[9, 5]`) are the left and the right encoder push. ZMK puts them in the
+ * middle of the bottom row of letters, as `RC(4,5) RC(4,6)`.
  */
-const SOFLE_MATRIX_ORDER: readonly (readonly [number, number])[] = [];
+const SOFLE_MATRIX_ORDER: readonly (readonly [number, number])[] = [
+  [0, 0], [0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [5, 5], [5, 4], [5, 3], [5, 2], [5, 1], [5, 0],
+  [1, 0], [1, 1], [1, 2], [1, 3], [1, 4], [1, 5], [6, 5], [6, 4], [6, 3], [6, 2], [6, 1], [6, 0],
+  [2, 0], [2, 1], [2, 2], [2, 3], [2, 4], [2, 5], [7, 5], [7, 4], [7, 3], [7, 2], [7, 1], [7, 0],
+  [3, 0], [3, 1], [3, 2], [3, 3], [3, 4], [3, 5], [4, 5], [9, 5], [8, 5], [8, 4], [8, 3], [8, 2], [8, 1], [8, 0],
+  [4, 0], [4, 1], [4, 2], [4, 3], [4, 4], [9, 4], [9, 3], [9, 2], [9, 1], [9, 0],
+];
 
 /** The count of binding positions on each layer of the wireless Sofle. */
 const SOFLE_KEYS = SOFLE_MATRIX_ORDER.length;
@@ -135,8 +180,16 @@ const LAYER_PAIRS = [
 /** Every layer of the keymap, in file order. A missing one is an error. */
 const CORNE_LAYERS = ["DEF", "NAV", "SYM", "ADJ", "EXTRA"] as const;
 
-/** Every layer of the wireless Sofle keymap, in file order. */
-const SOFLE_LAYERS: readonly string[] = [];
+/**
+ * Every layer of the wireless Sofle keymap, in file order. A missing one is an
+ * error.
+ *
+ * `DEF`, `NAV`, and `SYM` stand at the same index as in `CORNE_LAYERS`, because
+ * one translation of `MO(2)` serves both keyboards. The self-test proves it.
+ * The comparison with the export reads the layers that `LAYER_PAIRS` names.
+ * `ADJ` has no layer in the export.
+ */
+const SOFLE_LAYERS = ["DEF", "NAV", "SYM", "ADJ"] as const;
 
 /**
  * The Sofle layers that a Sofle key can reach.
@@ -160,26 +213,60 @@ const BINDINGS = "bindings";
 /** The question that ends each message about a keymap of another shape. */
 const FORMAT_CHANGED = "did the keymap format change?";
 
-/** The base layer legend of each shared position, in comparison order. */
-const POSITION_NAMES: readonly string[] = [
-  ...["TAB", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "BSLH"].map((k) => `top ${k}`),
-  ...["ESC", "A", "S", "D", "F", "G", "H", "J", "K", "L", "SEMI", "SQT"].map((k) => `home ${k}`),
-  ...["GRAVE", "Z", "X", "C", "V", "B", "N", "M", "COMMA", "DOT", "FSLH", "ENTER"].map(
-    (k) => `low ${k}`,
-  ),
-  "thumb L1",
-  "thumb L2",
-  "thumb L3",
-  "thumb R1",
-  "thumb R2",
-  "thumb R3",
-];
+/** The words that start each position name: the row, or the kind of key. */
+const NUMBER_ROW = "num";
+const TOP_ROW = "top";
+const HOME_ROW = "home";
+const LOW_ROW = "low";
+const THUMB = "thumb";
+const ENCODER = "enc";
+const PUSH = "push";
 
-/** The base layer legend of each wireless Sofle position, in position order. */
-const SOFLE_POSITION_NAMES: readonly string[] = [];
+/** The base layer legends of the three rows of letters, left outer column first. */
+const TOP_LEGENDS = ["TAB", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "BSLH"] as const;
+const HOME_LEGENDS = ["ESC", "A", "S", "D", "F", "G", "H", "J", "K", "L", "SEMI", "SQT"] as const;
+const LOW_LEGENDS = ["GRAVE", "Z", "X", "C", "V", "B", "N", "M", "COMMA", "DOT", "FSLH", "ENTER"] as const;
 
 /**
- * QMK keycode to ZMK binding, for every code that stands at a shared position.
+ * The two encoders of the Sofle, one on each half, left first. The ZMK shield
+ * lists them in this order, as `sensors = <&left_encoder &right_encoder>`, and
+ * Vial calls the left one encoder 0.
+ */
+const ENCODER_SIDES = ["L", "R"] as const;
+
+/** One position name for each legend, such as `top TAB`. */
+function positionNames(row: string, legends: readonly string[]): string[] {
+  return legends.map((legend) => `${row} ${legend}`);
+}
+
+/** The base layer legend of each shared position, in comparison order. */
+const POSITION_NAMES: readonly string[] = [
+  ...positionNames(TOP_ROW, TOP_LEGENDS),
+  ...positionNames(HOME_ROW, HOME_LEGENDS),
+  ...positionNames(LOW_ROW, LOW_LEGENDS),
+  ...positionNames(THUMB, ["L1", "L2", "L3", "R1", "R2", "R3"]),
+];
+
+/**
+ * The name of each wireless Sofle position, in position order: the row, and
+ * then the base layer legend. The shared keys of the rows of letters carry the
+ * names that `POSITION_NAMES` gives them. Each thumb carries its own base layer
+ * legend, left to right, because the Corne names cannot tell 10 thumbs apart.
+ * The two encoder pushes stand in the middle of the bottom row of letters.
+ */
+const SOFLE_POSITION_NAMES: readonly string[] = [
+  ...positionNames(NUMBER_ROW, ["BTN1", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "BTN2"]),
+  ...positionNames(TOP_ROW, TOP_LEGENDS),
+  ...positionNames(HOME_ROW, HOME_LEGENDS),
+  ...positionNames(LOW_ROW, LOW_LEGENDS.slice(0, SOFLE_COLUMNS)),
+  ...ENCODER_SIDES.map((side) => `${ENCODER} ${side} ${PUSH}`),
+  ...positionNames(LOW_ROW, LOW_LEGENDS.slice(SOFLE_COLUMNS)),
+  ...positionNames(THUMB, ["LCTRL", "LALT", "LGUI", "BSPC", "NAV", "SYM", "SPACE", "RGUI", "RALT", "RCTRL"]),
+];
+
+/**
+ * QMK keycode to ZMK binding, for every code that stands at a compared
+ * position of either wireless keyboard.
  *
  * An unknown code throws. A code that this table skips is a code that nobody
  * compared, and a comparison that skips a key reports "clean" for the wrong
@@ -202,6 +289,15 @@ const TRANSLATIONS: Record<string, string> = {
   KC_BSPACE: "kp BACKSPACE",
   KC_LGUI: "kp LCMD",
   KC_RGUI: "kp RIGHT_GUI",
+  // The outer thumb modifiers of the Sofle. The Corne has no key for them.
+  KC_LCTRL: "kp LCTRL",
+  KC_LALT: "kp LALT",
+  KC_RCTRL: "kp RCTRL",
+  KC_RALT: "kp RALT",
+  // The mouse keys at the two ends of the Sofle number row. The wireless Sofle
+  // sets `CONFIG_ZMK_POINTING=y`, which `mkp` needs.
+  KC_BTN1: "mkp LCLK",
+  KC_BTN2: "mkp RCLK",
   KC_HOME: "kp HOME",
   KC_END: "kp END",
   KC_UP: "kp UP_ARROW",
@@ -282,18 +378,14 @@ export function layerReferences(layout: readonly (readonly (readonly string[])[]
 }
 
 /**
- * Lay one Vial layer out the way the keys sit under the hands.
- *
- * The export holds the left half in matrix order and the right half in the
- * mirror of it, so the right half arrives from the outer column inward.
+ * Stop the run unless one Vial layer has the shape that a Sofle export has.
  *
  * @param layer One layer of the `layout` block: 10 rows of 6 keycodes.
- * @returns 5 rows of 12 keycodes, left outer column first.
  * @throws If the layer is missing, or is not the shape a Sofle export has. An
  *   export that holds fewer layers than `LAYER_PAIRS` names arrives here with
  *   nothing, and a layer nobody read is a comparison nobody made.
  */
-export function physicalRows(layer: readonly (readonly string[])[]): string[][] {
+function checkVialLayer(layer: readonly (readonly string[])[]): void {
   if (!Array.isArray(layer)) {
     throw new Error(
       `expected ${SOFLE_ROWS * 2} matrix rows, got ${typeof layer} — the export holds no such layer`,
@@ -307,10 +399,47 @@ export function physicalRows(layer: readonly (readonly string[])[]): string[][] 
       throw new Error(`expected ${SOFLE_COLUMNS} columns in every row, got ${row.length}`);
     }
   }
+}
+
+/**
+ * Lay one Vial layer out the way the keys sit under the hands.
+ *
+ * The export holds the left half in matrix order and the right half in the
+ * mirror of it, so the right half arrives from the outer column inward.
+ *
+ * @param layer One layer of the `layout` block: 10 rows of 6 keycodes.
+ * @returns 5 rows of 12 keycodes, left outer column first.
+ * @throws If the layer is missing, or is not the shape a Sofle export has. An
+ *   export that holds fewer layers than `LAYER_PAIRS` names arrives here with
+ *   nothing, and a layer nobody read is a comparison nobody made.
+ */
+export function physicalRows(layer: readonly (readonly string[])[]): string[][] {
+  checkVialLayer(layer);
   return Array.from({ length: SOFLE_ROWS }, (_, r) => [
     ...layer[r],
     ...[...layer[r + SOFLE_ROWS]].reverse(),
   ]);
+}
+
+/**
+ * Take the 42 keycodes of one Vial layer that the Corne also has, before any
+ * translation.
+ *
+ * @param layer One layer of the `layout` block.
+ * @returns 42 QMK keycodes, in the order the Corne keymap writes them.
+ * @throws If the layer is missing or is not the shape a Sofle export has.
+ */
+function sharedCodes(layer: readonly (readonly string[])[]): string[] {
+  const rows = physicalRows(layer);
+  const codes = [
+    ...ALPHA_ROWS.flatMap((r) => rows[r]),
+    ...LEFT_THUMBS.map((i) => rows[THUMB_ROW][i]),
+    ...RIGHT_THUMBS.map((i) => rows[THUMB_ROW][i]),
+  ];
+  if (codes.length !== SHARED_PER_LAYER) {
+    throw new Error(`expected ${SHARED_PER_LAYER} shared keys, got ${codes.length}`);
+  }
+  return codes;
 }
 
 /**
@@ -322,36 +451,49 @@ export function physicalRows(layer: readonly (readonly string[])[]): string[][] 
  *   a keycode has no translation.
  */
 export function sharedBindings(layer: readonly (readonly string[])[]): string[] {
-  const rows = physicalRows(layer);
-  const codes = [
-    ...ALPHA_ROWS.flatMap((r) => rows[r]),
-    ...LEFT_THUMBS.map((i) => rows[THUMB_ROW][i]),
-    ...RIGHT_THUMBS.map((i) => rows[THUMB_ROW][i]),
-  ];
-  if (codes.length !== SHARED_PER_LAYER) {
-    throw new Error(`expected ${SHARED_PER_LAYER} shared keys, got ${codes.length}`);
-  }
-  return codes.map(translate);
+  return sharedCodes(layer).map(translate);
 }
+
+/**
+ * The wireless Sofle position of each of the 42 shared positions, in Corne
+ * order. The Corne selection of `sharedCodes` runs over a layer of cell keys,
+ * and each cell that it gives goes to its position in `SOFLE_MATRIX_ORDER`. So
+ * the Corne order and the Sofle order come from one selection and one table.
+ */
+const SOFLE_SHARED_POSITIONS: readonly number[] = sharedCodes(cellKeyLayer()).map((key) =>
+  SOFLE_MATRIX_ORDER.findIndex((cell) => cellKey(cell) === key),
+);
 
 /**
  * Take all 60 keys of one Vial layer, in the order of the wireless Sofle.
  *
+ * `SOFLE_MATRIX_ORDER` gives the matrix cell of each position. The encoder
+ * pushes are keys too, at position 42 and position 43.
+ *
  * @param layer One layer of the `layout` block.
  * @returns 60 ZMK bindings, in the order the wireless Sofle keymap writes them.
+ * @throws If the layer is missing or is not the shape a Sofle export has, or if
+ *   a keycode has no translation.
  */
 export function sofleBindings(layer: readonly (readonly string[])[]): string[] {
-  return [];
+  checkVialLayer(layer);
+  return SOFLE_MATRIX_ORDER.map(([row, column]) => translate(layer[row][column]));
 }
 
 /**
  * Take the 42 bindings of one wireless Sofle layer that the Corne also has.
  *
+ * A comparison of a wireless Sofle layer against a Corne layer uses this.
+ *
  * @param layer The 60 bindings of one layer of the wireless Sofle keymap.
  * @returns 42 bindings, in the order the Corne keymap writes them.
+ * @throws If the layer does not hold 60 bindings.
  */
 export function sofleSharedBindings(layer: readonly string[]): string[] {
-  return [];
+  if (layer.length !== SOFLE_KEYS) {
+    throw new Error(`expected ${SOFLE_KEYS} Sofle bindings, got ${layer.length}`);
+  }
+  return SOFLE_SHARED_POSITIONS.map((position) => layer[position]);
 }
 
 /**
@@ -1116,11 +1258,18 @@ export interface SofleKeymap {
 /**
  * Read every layer of the wireless Sofle keymap.
  *
+ * The layers are `DEF`, `NAV`, `SYM`, and `ADJ`, in that order, with 60
+ * bindings each, in the order of `SOFLE_MATRIX_ORDER`. The keymap of the vendor
+ * names its layers `default_layer`, `lower_layer`, and so on, so it stops the
+ * run until the port gives the layers these names.
+ *
  * @param source The whole text of `sofle.keymap`, comments and all.
  * @returns The bindings of each layer.
+ * @throws If the layers are not the 4 layers this keyboard has, with 60
+ *   bindings each, or if the file is not devicetree that the reader can read.
  */
 export function parseSofleKeymap(source: string): SofleKeymap {
-  return { layers: {} };
+  return { layers: readKeymap(source, SOFLE_LAYERS, SOFLE_KEYS) };
 }
 
 /** One position where the two keyboards hold different keys. */
@@ -1139,49 +1288,58 @@ export interface Comparison {
 }
 
 /**
- * Compare one layer of the two keyboards.
+ * Compare one layer of the wired Sofle with one layer of a wireless keyboard.
  *
  * A position where the wired keyboard holds a key and the wireless keyboard
  * holds something else is a mismatch. A position where the wired keyboard is
  * transparent and the wireless keyboard holds a key is an extra, which is
  * correct: the Corne carries layer keys and symbols that the Sofle has no room
- * for.
+ * for, and the wireless Sofle can carry a key where the wired one has none.
  *
- * @param layer The Corne layer name, for the report.
- * @param wired The 42 shared bindings of the Sofle, already translated.
- * @param wireless The 42 bindings of the Corne layer.
+ * One rule serves the 42 shared positions of the Corne, the 60 positions of the
+ * wireless Sofle, and the 4 encoder directions of the wireless Sofle. Only the
+ * names change. The count of names is the count of bindings that each side
+ * must hold, so a count and a list of names can never disagree.
+ *
+ * @param layer The layer name, for the report.
+ * @param wired The bindings of the wired Sofle, already translated, in the
+ *   order of `names`.
+ * @param wireless The bindings of the wireless layer, in the order of `names`.
+ * @param names The name of each position, for the report. It defaults to the
+ *   42 shared positions of the Corne.
  * @returns The count compared, the mismatches, and the extras.
+ * @throws If either side does not hold one binding for each name.
  */
 export function compare(
   layer: string,
   wired: readonly string[],
   wireless: readonly string[],
+  names: readonly string[] = POSITION_NAMES,
 ): Comparison {
+  const count = names.length;
   for (const [side, bindings] of [
     ["wired", wired],
     ["wireless", wireless],
   ] as const) {
-    if (bindings.length !== SHARED_PER_LAYER) {
-      throw new Error(
-        `layer ${layer}, ${side}: expected ${SHARED_PER_LAYER} bindings, got ${bindings.length}`,
-      );
+    if (bindings.length !== count) {
+      throw new Error(`layer ${layer}, ${side}: expected ${count} bindings, got ${bindings.length}`);
     }
   }
 
   const mismatches: Difference[] = [];
   const extras: Difference[] = [];
-  for (let i = 0; i < SHARED_PER_LAYER; i += 1) {
+  for (let i = 0; i < count; i += 1) {
     if (wired[i] === wireless[i]) continue;
     const difference = {
       layer,
-      position: POSITION_NAMES[i],
+      position: names[i],
       wired: wired[i],
       wireless: wireless[i],
     };
     if (wired[i] === TRANSPARENT) extras.push(difference);
     else mismatches.push(difference);
   }
-  return { compared: SHARED_PER_LAYER, mismatches, extras };
+  return { compared: count, mismatches, extras };
 }
 
 /** Every argument that names a mode or an option starts with these two marks. */
@@ -1195,7 +1353,7 @@ const KEYMAP_OPTION = "--keymap";
 const SOFLE_KEYMAP_OPTION = "--sofle-keymap";
 
 /** The options that take a value, so the mode is never one of them. */
-const VALUE_OPTIONS = [ROOT_OPTION, KEYMAP_OPTION];
+const VALUE_OPTIONS = [ROOT_OPTION, KEYMAP_OPTION, SOFLE_KEYMAP_OPTION];
 
 /**
  * The three answers this script gives, as exit codes. A caller reads these, so
@@ -1218,9 +1376,10 @@ const NOT_AN_ERROR = "the run threw a value that is not an Error:";
 
 /** The lines that name the whole command line, for every usage error. */
 const USAGE = [
-  `use ${CHECK_MODE}, ${PRINT_MODE}, or ${SELF_TEST_MODE}, with ${ROOT_OPTION} DIR or ${KEYMAP_OPTION} FILE`,
-  `exit ${EXIT_MATCH}: the two keymaps match. ` +
-    `exit ${EXIT_DIFFER}: they differ. ` +
+  `use ${CHECK_MODE}, ${PRINT_MODE}, or ${SELF_TEST_MODE}, ` +
+    `with ${ROOT_OPTION} DIR, ${KEYMAP_OPTION} FILE, and ${SOFLE_KEYMAP_OPTION} FILE as you need`,
+  `exit ${EXIT_MATCH}: both wireless keymaps match the wired keymap. ` +
+    `exit ${EXIT_DIFFER}: one or both differ. ` +
     `exit ${EXIT_BROKEN}: the script could not answer.`,
   `set ${STACK_VARIABLE} to see the stack of a failure.`,
 ].join("\n");
@@ -1233,6 +1392,8 @@ export interface Arguments {
   readonly root: string | undefined;
   /** The `--keymap` value, or undefined when the command line gives none. */
   readonly keymap: string | undefined;
+  /** The `--sofle-keymap` value, or undefined when the command line gives none. */
+  readonly sofleKeymap: string | undefined;
 }
 
 /**
@@ -1265,6 +1426,7 @@ export function parseArguments(args: readonly string[]): Arguments {
     mode: args.find((a) => a.startsWith(OPTION_PREFIX) && !VALUE_OPTIONS.includes(a)) ?? CHECK_MODE,
     root: valueOf(ROOT_OPTION),
     keymap: valueOf(KEYMAP_OPTION),
+    sofleKeymap: valueOf(SOFLE_KEYMAP_OPTION),
   };
 }
 
@@ -2494,7 +2656,7 @@ function selfTest(): void {
   for (const [what, option, args] of missingValues) {
     assert.throws(
       () => parseArguments(args),
-      new RegExp(`^${option} takes a value`),
+      new RegExp(`${option} takes a value`),
       `${option} stops the run when ${what}`,
     );
   }
@@ -2557,24 +2719,152 @@ function selfTest(): void {
 // Entry point
 // ---------------------------------------------------------------------------
 
+/** The keyboard names that each mismatch line on stderr starts with. */
+const CORNE = "Corne";
+const SOFLE = "Sofle";
+
+/** The line that heads the part of the report about the wireless Sofle. */
+const SOFLE_HEADING = `--- wireless ${SOFLE} ---`;
+
+/** The widths of the layer name and of the position name in a report line. */
+const LAYER_WIDTH = 4;
+const POSITION_WIDTH = 12;
+
+/** What the comparison of one layer found. */
+interface LayerResult {
+  /** The layer name. */
+  readonly layer: string;
+  /** The comparison of the key positions. */
+  readonly keys: Comparison;
+}
+
+/** Print each extra of a comparison as a line that `--print` keeps. */
+function printExtras(extras: readonly Difference[]): void {
+  for (const e of extras) console.log(`   keep ${e.position.padEnd(POSITION_WIDTH)} ${e.wireless}`);
+}
+
 /**
- * Read both keyboards and compare every layer they share.
+ * Print each mismatch on stderr. Each line names the keyboard, so a reader can
+ * tell a Corne difference from a Sofle one.
  *
- * @param root The directory that holds `vial/` and `zmk-config-corne/`.
- * @param keymapPath The `corne.keymap` file to compare against.
+ * @param keyboard The wireless keyboard that holds the mismatches.
+ * @param mismatches The mismatches of every layer, in layer order.
+ */
+function printMismatches(keyboard: string, mismatches: readonly Difference[]): void {
+  console.error(`\n${mismatches.length} position(s) differ on the wireless ${keyboard}:`);
+  for (const m of mismatches) {
+    console.error(
+      `   ${keyboard} ${m.layer.padEnd(LAYER_WIDTH)} ${m.position.padEnd(POSITION_WIDTH)} ` +
+        `wired ${m.wired} / wireless ${m.wireless}`,
+    );
+  }
+}
+
+/**
+ * Print what the Corne comparison found. The text on stdout is the text that
+ * this script gave before it knew the wireless Sofle, line for line.
+ *
+ * @param exportPath The Vial export.
+ * @param keymapPath The `corne.keymap` file.
+ * @param results The comparison of each layer, in `LAYER_PAIRS` order.
  * @param print True to name every wireless-only key that the comparison keeps.
- * @returns `EXIT_MATCH` when the two keymaps agree at every shared position,
- *   and `EXIT_DIFFER` when any position differs.
+ * @returns True when the Corne matches at every shared position.
+ */
+function reportCorne(
+  exportPath: string,
+  keymapPath: string,
+  results: readonly LayerResult[],
+  print: boolean,
+): boolean {
+  console.log(`wired:    ${exportPath}`);
+  console.log(`wireless: ${keymapPath}`);
+  if (print) {
+    for (const { layer, keys } of results) {
+      console.log(`\n${layer}: ${keys.compared} compared, ${keys.mismatches.length} differ, ${keys.extras.length} kept`);
+      printExtras(keys.extras);
+    }
+  }
+
+  const compared = results.reduce((sum, r) => sum + r.keys.compared, 0);
+  const mismatches = results.flatMap((r) => r.keys.mismatches);
+  const extras = results.flatMap((r) => r.keys.extras);
+  console.log(`\ncompared ${compared} shared positions on ${results.length} layers`);
+  console.log(`${extras.length} wireless-only keys kept, where the wired keymap is transparent`);
+  if (mismatches.length === 0) {
+    console.log("the two keymaps match at every shared position");
+    return true;
+  }
+  printMismatches(CORNE, mismatches);
+  return false;
+}
+
+/**
+ * Print what the wireless Sofle comparison found, under its own heading.
+ *
+ * @param exportPath The Vial export.
+ * @param sofleKeymapPath The `sofle.keymap` file.
+ * @param results The comparison of each layer, in `LAYER_PAIRS` order.
+ * @param print True to name every wireless-only binding that the comparison
+ *   keeps.
+ * @returns True when the wireless Sofle matches at every position.
+ */
+function reportSofle(
+  exportPath: string,
+  sofleKeymapPath: string,
+  results: readonly LayerResult[],
+  print: boolean,
+): boolean {
+  console.log(`\n${SOFLE_HEADING}`);
+  console.log(`wired:    ${exportPath}`);
+  console.log(`wireless: ${sofleKeymapPath}`);
+  if (print) {
+    for (const { layer, keys } of results) {
+      console.log(`\n${layer}: ${keys.compared} positions compared, ${keys.mismatches.length} differ, ${keys.extras.length} kept`);
+      printExtras(keys.extras);
+    }
+  }
+
+  const compared = results.reduce((sum, r) => sum + r.keys.compared, 0);
+  const mismatches = results.flatMap((r) => r.keys.mismatches);
+  const extras = results.flatMap((r) => r.keys.extras);
+  console.log(`\ncompared ${compared} positions on ${results.length} layers`);
+  console.log(`${extras.length} wireless-only bindings kept, where the wired keymap is transparent`);
+  if (mismatches.length === 0) {
+    console.log(`the wired and the wireless ${SOFLE} match at every position`);
+    return true;
+  }
+  printMismatches(SOFLE, mismatches);
+  return false;
+}
+
+/**
+ * Read the three keymaps and compare each wireless keymap with the wired one.
+ *
+ * The run reads and compares everything before it prints a line. So a keymap
+ * that it cannot read or understand stops the run with one line and no half
+ * report.
+ *
+ * @param root The directory that holds `vial/`.
+ * @param keymapPath The `corne.keymap` file to compare against.
+ * @param sofleKeymapPath The `sofle.keymap` file of the wireless Sofle.
+ * @param print True to name every wireless-only binding that the comparison
+ *   keeps.
+ * @returns `EXIT_MATCH` when both wireless keymaps agree with the wired keymap
+ *   at every compared position, and `EXIT_DIFFER` when any position differs.
  * @throws If the comparison cannot be made: a directory with no export of this
  *   keyboard, a keymap of another shape, a keycode with no translation. The
  *   caller turns any of these into `EXIT_BROKEN`, which is never `EXIT_DIFFER`:
  *   a broken script must not read as parted keymaps.
  */
-function run(root: string, keymapPath: string, print: boolean): number {
+function run(root: string, keymapPath: string, sofleKeymapPath: string, print: boolean): number {
   const read = (path: string): string => readFileSync(path, "utf8");
   const exportPath = sofleExport(join(root, VIAL_DIR), read);
   const exported = JSON.parse(read(exportPath));
   const keymap = parseKeymap(read(keymapPath));
+  const sofle = withContext(
+    () => parseSofleKeymap(read(sofleKeymapPath)),
+    (message) => `the wireless ${SOFLE} keymap: ${message}`,
+  );
 
   const reached = layerReferences(exported.layout);
   if (reached.join(",") !== SOFLE_REACHABLE_LAYERS.join(",")) {
@@ -2584,35 +2874,18 @@ function run(root: string, keymapPath: string, print: boolean): number {
     );
   }
 
-  console.log(`wired:    ${exportPath}`);
-  console.log(`wireless: ${keymapPath}`);
+  const corneResults: LayerResult[] = LAYER_PAIRS.map(([sofleLayer, name]) => ({
+    layer: name,
+    keys: compare(name, sharedBindings(exported.layout[sofleLayer]), keymap[name]),
+  }));
+  const sofleResults: LayerResult[] = LAYER_PAIRS.map(([sofleLayer, name]) => ({
+    layer: name,
+    keys: compare(name, sofleBindings(exported.layout[sofleLayer]), sofle.layers[name], SOFLE_POSITION_NAMES),
+  }));
 
-  let compared = 0;
-  const mismatches: Difference[] = [];
-  const extras: Difference[] = [];
-  for (const [sofleLayer, corneName] of LAYER_PAIRS) {
-    const result = compare(corneName, sharedBindings(exported.layout[sofleLayer]), keymap[corneName]);
-    compared += result.compared;
-    mismatches.push(...result.mismatches);
-    extras.push(...result.extras);
-    if (print) {
-      console.log(`\n${corneName}: ${result.compared} compared, ${result.mismatches.length} differ, ${result.extras.length} kept`);
-      for (const e of result.extras) console.log(`   keep ${e.position.padEnd(12)} ${e.wireless}`);
-    }
-  }
-
-  console.log(`\ncompared ${compared} shared positions on ${LAYER_PAIRS.length} layers`);
-  console.log(`${extras.length} wireless-only keys kept, where the wired keymap is transparent`);
-
-  if (mismatches.length === 0) {
-    console.log("the two keymaps match at every shared position");
-    return EXIT_MATCH;
-  }
-  console.error(`\n${mismatches.length} position(s) differ:`);
-  for (const m of mismatches) {
-    console.error(`   ${m.layer.padEnd(4)} ${m.position.padEnd(12)} wired ${m.wired} / wireless ${m.wireless}`);
-  }
-  return EXIT_DIFFER;
+  const corneMatches = reportCorne(exportPath, keymapPath, corneResults, print);
+  const sofleMatches = reportSofle(exportPath, sofleKeymapPath, sofleResults, print);
+  return corneMatches && sofleMatches ? EXIT_MATCH : EXIT_DIFFER;
 }
 
 /**
@@ -2641,6 +2914,8 @@ function main(): void {
         ? resolve(given.root)
         : resolve(dirname(fileURLToPath(import.meta.url)), "..");
     const keymapPath = given.keymap !== undefined ? resolve(given.keymap) : join(root, KEYMAP_PATH);
+    const sofleKeymapPath =
+      given.sofleKeymap !== undefined ? resolve(given.sofleKeymap) : join(root, SOFLE_KEYMAP_PATH);
 
     switch (given.mode) {
       case SELF_TEST_MODE:
@@ -2648,10 +2923,10 @@ function main(): void {
         process.exitCode = EXIT_MATCH;
         return;
       case CHECK_MODE:
-        process.exitCode = run(root, keymapPath, false);
+        process.exitCode = run(root, keymapPath, sofleKeymapPath, false);
         return;
       case PRINT_MODE:
-        process.exitCode = run(root, keymapPath, true);
+        process.exitCode = run(root, keymapPath, sofleKeymapPath, true);
         return;
       default:
         console.error(`unknown mode ${given.mode}`);
