@@ -101,6 +101,30 @@ const RIGHT_THUMBS = [7, 8, 9] as const;
 
 const SHARED_PER_LAYER = ALPHA_ROWS.length * SOFLE_COLUMNS * 2 + LEFT_THUMBS.length * 2;
 
+/**
+ * The Vial matrix cell `[row, column]` of each ZMK binding position of the
+ * wireless Sofle, in position order.
+ */
+const SOFLE_MATRIX_ORDER: readonly (readonly [number, number])[] = [];
+
+/** The count of binding positions on each layer of the wireless Sofle. */
+const SOFLE_KEYS = SOFLE_MATRIX_ORDER.length;
+
+/** A text key for one matrix cell, such as `4,5` for `[4, 5]`. */
+function cellKey([row, column]: readonly [number, number]): string {
+  return `${row},${column}`;
+}
+
+/**
+ * A Vial layer whose every cell holds its own cell key. A selection over this
+ * layer gives the cells that it reads.
+ */
+function cellKeyLayer(): string[][] {
+  return Array.from({ length: SOFLE_ROWS * 2 }, (_, row) =>
+    Array.from({ length: SOFLE_COLUMNS }, (_, column) => cellKey([row, column])),
+  );
+}
+
 /** Sofle layer number to Corne layer name. Sofle layer 1 has no counterpart. */
 const LAYER_PAIRS = [
   [0, "DEF"],
@@ -110,6 +134,9 @@ const LAYER_PAIRS = [
 
 /** Every layer of the keymap, in file order. A missing one is an error. */
 const CORNE_LAYERS = ["DEF", "NAV", "SYM", "ADJ", "EXTRA"] as const;
+
+/** Every layer of the wireless Sofle keymap, in file order. */
+const SOFLE_LAYERS: readonly string[] = [];
 
 /**
  * The Sofle layers that a Sofle key can reach.
@@ -147,6 +174,9 @@ const POSITION_NAMES: readonly string[] = [
   "thumb R2",
   "thumb R3",
 ];
+
+/** The base layer legend of each wireless Sofle position, in position order. */
+const SOFLE_POSITION_NAMES: readonly string[] = [];
 
 /**
  * QMK keycode to ZMK binding, for every code that stands at a shared position.
@@ -302,6 +332,26 @@ export function sharedBindings(layer: readonly (readonly string[])[]): string[] 
     throw new Error(`expected ${SHARED_PER_LAYER} shared keys, got ${codes.length}`);
   }
   return codes.map(translate);
+}
+
+/**
+ * Take all 60 keys of one Vial layer, in the order of the wireless Sofle.
+ *
+ * @param layer One layer of the `layout` block.
+ * @returns 60 ZMK bindings, in the order the wireless Sofle keymap writes them.
+ */
+export function sofleBindings(layer: readonly (readonly string[])[]): string[] {
+  return [];
+}
+
+/**
+ * Take the 42 bindings of one wireless Sofle layer that the Corne also has.
+ *
+ * @param layer The 60 bindings of one layer of the wireless Sofle keymap.
+ * @returns 42 bindings, in the order the Corne keymap writes them.
+ */
+export function sofleSharedBindings(layer: readonly string[]): string[] {
+  return [];
 }
 
 /**
@@ -1057,6 +1107,22 @@ export function parseKeymap(source: string): Record<string, string[]> {
   return readKeymap(source, CORNE_LAYERS, SHARED_PER_LAYER);
 }
 
+/** What the wireless Sofle keymap holds. */
+export interface SofleKeymap {
+  /** The 60 bindings of each layer, by layer name, without a leading `&`. */
+  readonly layers: Readonly<Record<string, readonly string[]>>;
+}
+
+/**
+ * Read every layer of the wireless Sofle keymap.
+ *
+ * @param source The whole text of `sofle.keymap`, comments and all.
+ * @returns The bindings of each layer.
+ */
+export function parseSofleKeymap(source: string): SofleKeymap {
+  return { layers: {} };
+}
+
 /** One position where the two keyboards hold different keys. */
 export interface Difference {
   readonly layer: string;
@@ -1126,6 +1192,7 @@ const PRINT_MODE = "--print";
 const SELF_TEST_MODE = "--self-test";
 const ROOT_OPTION = "--root";
 const KEYMAP_OPTION = "--keymap";
+const SOFLE_KEYMAP_OPTION = "--sofle-keymap";
 
 /** The options that take a value, so the mode is never one of them. */
 const VALUE_OPTIONS = [ROOT_OPTION, KEYMAP_OPTION];
@@ -1340,6 +1407,63 @@ function propertyNamed(node: DevicetreeNode, name: string): DevicetreeProperty {
   const property = node.properties.find((p) => p.name === name);
   if (property === undefined) throw new Error(`the test node ${node.name} holds no ${name}`);
   return property;
+}
+
+/**
+ * A `bindings` property of transparent bindings, with the given binding at
+ * each given position.
+ *
+ * @param changes The binding without its `&`, by position.
+ * @param count The count of bindings. It defaults to the 60 of the wireless
+ *   Sofle.
+ */
+function sofleLayer(changes: Readonly<Record<number, string>> = {}, count = SOFLE_KEYS): string {
+  const cells = Array.from({ length: count }, (_, i) =>
+    changes[i] === undefined ? TRANSPARENT_CELL : `${REFERENCE}${changes[i]}`,
+  );
+  return `${BINDINGS} = <${cells.join(" ")}>;`;
+}
+
+/**
+ * A wireless Sofle keymap fixture whose layers hold the text that `layer`
+ * gives. Each layer holds 60 transparent bindings when `layer` is not given.
+ */
+function sofleKeymap(
+  layer: (name: string) => string = () => sofleLayer(),
+  before = "",
+  after = "",
+  names: readonly string[] = SOFLE_LAYERS,
+): string {
+  return keymapWithLayers(layer, before, after, names);
+}
+
+/**
+ * A Vial layer of 60 keycodes that translate to 60 different bindings, so each
+ * binding names the cell that it came from.
+ */
+function uniqueVilLayer(): string[][] {
+  const codes = [
+    ...[..."ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"].map((c) => `KC_${c}`),
+    ...Array.from({ length: 12 }, (_, i) => `KC_F${i + 1}`),
+    ...["TAB", "ESCAPE", "GRAVE", "BSLASH", "QUOTE", "SCOLON", "COMMA", "DOT", "SLASH", "ENTER", "SPACE", "BSPACE"].map(
+      (c) => `KC_${c}`,
+    ),
+  ];
+  return Array.from({ length: SOFLE_ROWS * 2 }, (_, row) =>
+    codes.slice(row * SOFLE_COLUMNS, (row + 1) * SOFLE_COLUMNS),
+  );
+}
+
+/**
+ * Say whether a table of matrix cells holds each cell of the Sofle matrix
+ * exactly once, and no other cell.
+ */
+function coversEachCellOnce(table: readonly (readonly [number, number])[]): boolean {
+  const cells = cellKeyLayer().flat();
+  const keys = table.map(cellKey);
+  return (
+    keys.length === cells.length && new Set(keys).size === keys.length && cells.every((cell) => keys.includes(cell))
+  );
 }
 
 /**
@@ -2089,6 +2213,233 @@ function selfTest(): void {
   assert.throws(() => compare("DEF", [], blankLayer()), /expected 42 bindings/);
   assert.throws(() => compare("DEF", blankLayer(), []), /expected 42 bindings/);
 
+  // MUTATION: the position table of the wireless Sofle must hold each of the
+  // 60 matrix cells exactly once. A cell that the table skips is a key that
+  // nobody compares, and a cell that it holds twice compares one key at two
+  // positions. One fixture for each form a broken table takes.
+  assert.equal(SOFLE_KEYS, SOFLE_ROWS * SOFLE_COLUMNS * 2, "60 positions on each Sofle layer");
+  assert.ok(coversEachCellOnce(SOFLE_MATRIX_ORDER), "the position table holds each of the 60 matrix cells once");
+  const brokenTables: readonly (readonly [string, readonly (readonly [number, number])[]])[] = [
+    ["one cell twice", [...SOFLE_MATRIX_ORDER.slice(0, -1), SOFLE_MATRIX_ORDER[0]]],
+    ["one cell short", SOFLE_MATRIX_ORDER.slice(0, -1)],
+    ["one cell more", [...SOFLE_MATRIX_ORDER, SOFLE_MATRIX_ORDER[0]]],
+    ["a cell outside the matrix", [...SOFLE_MATRIX_ORDER.slice(0, -1), [SOFLE_ROWS * 2, 0]]],
+  ];
+  for (const [what, table] of brokenTables) {
+    assert.equal(coversEachCellOnce(table), false, `a table with ${what} does not hold each cell once`);
+  }
+
+  // One translation of `MO(2)` serves both keyboards. So each layer that
+  // LAYER_PAIRS names must stand at one index in both keymaps, or the Sofle
+  // comparison reads each layer key as the wrong layer.
+  for (const [, name] of LAYER_PAIRS) {
+    assert.ok(SOFLE_LAYERS.includes(name), `the wireless Sofle keymap holds the layer ${name}`);
+    assert.equal(
+      SOFLE_LAYERS.indexOf(name),
+      CORNE_LAYERS.indexOf(name),
+      `${name} stands at one index in both keymaps`,
+    );
+  }
+
+  // The codes that only the wired Sofle holds, one fixture for each form.
+  assert.equal(translate("KC_BTN1"), "mkp LCLK", "a mouse click");
+  assert.equal(translate("KC_BTN2"), "mkp RCLK", "the other mouse click");
+  assert.equal(translate("KC_LCTRL"), "kp LCTRL", "an outer thumb modifier");
+  assert.equal(translate("KC_LALT"), "kp LALT", "a left thumb modifier");
+  assert.equal(translate("KC_RCTRL"), "kp RCTRL", "a right outer thumb modifier");
+  assert.equal(translate("KC_RALT"), "kp RALT", "a right thumb modifier");
+
+  // The 60 Sofle positions are the physical rows, with the two encoder pushes
+  // in the middle of the bottom row of letters. This fixture derives the order
+  // from `physicalRows`, not from the table, so each one checks the other. The
+  // encoder pushes are index 5 (left) and index 6 (right) of the physical
+  // thumb row, and the thumb keys stand on each side of them.
+  const unique = uniqueVilLayer();
+  assert.equal(new Set(unique.flat().map(translate)).size, SOFLE_KEYS, "the fixture gives 60 different bindings");
+  const rows = physicalRows(unique).map((row) => row.map(translate));
+  const thumbRow = rows[THUMB_ROW];
+  const [leftPush, rightPush] = [5, 6];
+  assert.deepEqual(
+    sofleBindings(unique),
+    [
+      ...rows[0],
+      ...rows[1],
+      ...rows[2],
+      ...rows[3].slice(0, SOFLE_COLUMNS),
+      thumbRow[leftPush],
+      thumbRow[rightPush],
+      ...rows[3].slice(SOFLE_COLUMNS),
+      ...thumbRow.slice(0, leftPush),
+      ...thumbRow.slice(rightPush + 1),
+    ],
+    "the Sofle positions are the physical rows, with the encoder pushes in the middle of the bottom row of letters",
+  );
+
+  // The 42 shared bindings of a Sofle layer are the 42 that the Corne compares,
+  // in Corne order. The next comparison of a Sofle layer against a Corne layer
+  // stands on this.
+  assert.deepEqual(
+    sofleSharedBindings(sofleBindings(unique)),
+    sharedBindings(unique),
+    "the shared bindings of a Sofle layer are the Corne selection of the same Vial layer",
+  );
+  const positionLabels = Array.from({ length: SOFLE_KEYS }, (_, i) => `p${i}`);
+  const labelSpan = (from: number, to: number): string[] => positionLabels.slice(from, to);
+  assert.deepEqual(
+    sofleSharedBindings(positionLabels),
+    [...labelSpan(12, 42), ...labelSpan(44, 50), ...labelSpan(52, 58)],
+    "the shared positions: the rows of letters without the encoder pushes, and the inner 3 thumbs of each half",
+  );
+  assert.throws(
+    () => sofleSharedBindings(positionLabels.slice(1)),
+    /expected 60 Sofle bindings, got 59/,
+    "a Sofle layer of the wrong count stops the run",
+  );
+
+  // MUTATION: a Vial layer that the Sofle order cannot read must stop the run,
+  // and so must a code with no translation, also outside the shared keys.
+  assert.throws(
+    () => sofleBindings(undefined as unknown as string[][]),
+    /the export holds no such layer/,
+    "a missing layer stops the Sofle order too",
+  );
+  assert.throws(() => sofleBindings(shortRow), /expected 6 columns/, "a short row stops the Sofle order");
+  const unknownPush = vilLayer();
+  unknownPush[THUMB_ROW][SOFLE_COLUMNS - 1] = "KC_MUTE";
+  assert.throws(
+    () => sofleBindings(unknownPush),
+    /no translation for the QMK keycode KC_MUTE/,
+    "an encoder push with no translation stops the run, outside the shared keys too",
+  );
+
+  // Each Sofle position carries its own name, so a report line names the key
+  // that moved. The shared keys carry the names that the Corne gives them.
+  const alphaKeys = ALPHA_ROWS.length * SOFLE_COLUMNS * 2;
+  assert.equal(SOFLE_POSITION_NAMES.length, SOFLE_KEYS, "one name for every Sofle position");
+  assert.equal(new Set(SOFLE_POSITION_NAMES).size, SOFLE_KEYS, "every Sofle position carries its own name");
+  assert.deepEqual(
+    [SOFLE_POSITION_NAMES[42], SOFLE_POSITION_NAMES[43]],
+    ["enc L push", "enc R push"],
+    "the encoder pushes stand at position 42 and position 43",
+  );
+  assert.deepEqual(
+    sofleSharedBindings([...SOFLE_POSITION_NAMES]).slice(0, alphaKeys),
+    POSITION_NAMES.slice(0, alphaKeys),
+    "each shared key of the rows of letters carries one name on both keyboards",
+  );
+  assert.deepEqual(
+    sofleSharedBindings([...SOFLE_POSITION_NAMES]).slice(alphaKeys),
+    ["thumb LGUI", "thumb BSPC", "thumb NAV", "thumb SYM", "thumb SPACE", "thumb RGUI"],
+    "the shared thumbs carry the names of their base layer legends",
+  );
+
+  // The wireless Sofle keymap holds 4 layers of 60 bindings.
+  const allTransparent = (): string[] => Array.from({ length: SOFLE_KEYS }, () => TRANSPARENT);
+  const plainSofle = parseSofleKeymap(sofleKeymap());
+  assert.deepEqual(Object.keys(plainSofle.layers), [...SOFLE_LAYERS], "all 4 Sofle layers");
+  assert.deepEqual(plainSofle.layers.ADJ, allTransparent(), "60 bindings on each Sofle layer");
+
+  // MUTATION: a keymap that is not the wireless Sofle's must throw, not
+  // compare. One fixture for each form.
+  const notSofle: readonly (readonly [string, string, RegExp])[] = [
+    [
+      "a layer of 59 bindings",
+      sofleKeymap((n) => sofleLayer({}, n === "NAV" ? SOFLE_KEYS - 1 : SOFLE_KEYS)),
+      /layer NAV: expected 60 bindings, got 59/,
+    ],
+    [
+      "a layer of 61 bindings",
+      sofleKeymap((n) => sofleLayer({}, n === "SYM" ? SOFLE_KEYS + 1 : SOFLE_KEYS)),
+      /layer SYM: expected 60 bindings, got 61/,
+    ],
+    [
+      "a keymap without ADJ",
+      sofleKeymap(undefined, "", "", ["DEF", "NAV", "SYM"]),
+      /expected the layers DEF, NAV, SYM, ADJ, found DEF, NAV, SYM$/,
+    ],
+    [
+      "the layer names of the vendor keymap",
+      sofleKeymap(undefined, "", "", ["default_layer", "lower_layer", "raise_layer", "adjust_layer"]),
+      /expected the layers DEF, NAV, SYM, ADJ, found default_layer, lower_layer, raise_layer, adjust_layer/,
+    ],
+    ["the Corne keymap", keymapFixture(), /layer DEF: expected 60 bindings, got 42/],
+    ["text that is no keymap", "nothing here", /did the keymap format change/],
+  ];
+  for (const [what, source, message] of notSofle) {
+    assert.throws(() => parseSofleKeymap(source), message, `${what} stops the run`);
+  }
+
+  // The comparison takes the names of the positions, and their count is the
+  // count that each side must hold. The Corne names stay the default.
+  assert.equal(
+    compare("DEF", allTransparent(), allTransparent(), SOFLE_POSITION_NAMES).compared,
+    SOFLE_KEYS,
+    "60 compared on a Sofle layer",
+  );
+  assert.throws(
+    () => compare("DEF", blankLayer(), allTransparent(), SOFLE_POSITION_NAMES),
+    /layer DEF, wired: expected 60 bindings, got 42/,
+    "a Corne layer is no Sofle layer",
+  );
+  assert.throws(
+    () => compare("DEF", allTransparent(), [], SOFLE_POSITION_NAMES),
+    /layer DEF, wireless: expected 60 bindings, got 0/,
+    "an empty wireless Sofle layer stops the run",
+  );
+
+  // MUTATION: one fixture for each form a binding arrives in, at two positions
+  // outside the 42 shared ones and at one inside. Each fixture runs the whole
+  // chain: a Vial layer, a Sofle keymap, and the comparison. The right half
+  // positions prove that the mirror of the export comes back in order.
+  const sofleForms: readonly (readonly [string, string, string, string])[] = [
+    ["a plain key", "KC_TAB", "kp TAB", "kp ENTER"],
+    ["a home row mod", "LCTL_T(KC_A)", "hm LCTRL A", "kp A"],
+    ["a mouse click", "KC_BTN1", "mkp LCLK", "mkp RCLK"],
+    ["a layer key", "MO(2)", "mo 1", "mo 2"],
+    ["a key the wireless Sofle dropped", "KC_HOME", "kp HOME", TRANSPARENT],
+  ];
+  const sofleSpots: readonly (readonly [string, readonly [number, number], number, string])[] = [
+    ["the number row, outside the shared keys", [0, 0], 0, "num BTN1"],
+    ["the outer right thumb, outside the shared keys", [9, 0], 59, "thumb RCTRL"],
+    ["the top row of the right half, a shared key", [6, 1], 22, "top P"],
+  ];
+  for (const [what, code, wired, wrong] of sofleForms) {
+    for (const [where, [row, column], position, name] of sofleSpots) {
+      const vial = vilLayer();
+      vial[row][column] = code;
+      const wireless = (binding: string): readonly string[] =>
+        parseSofleKeymap(sofleKeymap((n) => sofleLayer(n === "NAV" ? { [position]: binding } : {}))).layers.NAV;
+      const agree = compare("NAV", sofleBindings(vial), wireless(wired), SOFLE_POSITION_NAMES);
+      assert.deepEqual(
+        [agree.mismatches, agree.extras],
+        [[], []],
+        `${what} at ${where} matches when the wireless Sofle holds it`,
+      );
+      const parted = compare("NAV", sofleBindings(vial), wireless(wrong), SOFLE_POSITION_NAMES);
+      assert.deepEqual(
+        parted.mismatches.map((m) => ({ ...m })),
+        [{ layer: "NAV", position: name, wired, wireless: wrong }],
+        `caught ${what} at ${where}, and named its position`,
+      );
+      assert.equal(parted.extras.length, 0, `${what} at ${where} is not an extra`);
+    }
+  }
+
+  // A key the wireless Sofle holds where the wired Sofle is transparent is
+  // correct, not a mismatch. The encoder push is one such position.
+  const pushKept = compare(
+    "DEF",
+    sofleBindings(vilLayer()),
+    parseSofleKeymap(sofleKeymap((n) => sofleLayer(n === "DEF" ? { 42: "kp C_MUTE" } : {}))).layers.DEF,
+    SOFLE_POSITION_NAMES,
+  );
+  assert.deepEqual(pushKept.mismatches, [], "a Sofle extra is not a mismatch");
+  assert.deepEqual(
+    pushKept.extras.map((e) => [e.position, e.wireless]),
+    [["enc L push", "kp C_MUTE"]],
+    "the Sofle extra is reported and named",
+  );
+
   // The mode is the first `--` argument that takes no value of its own, so an
   // option and its value can stand before it. One fixture for each place the
   // mode arrives in.
@@ -2097,6 +2448,7 @@ function selfTest(): void {
     ["the mode stands alone", PRINT_MODE, [PRINT_MODE]],
     ["the self-test is a mode too", SELF_TEST_MODE, [SELF_TEST_MODE]],
     ["an option and its value stand before the mode", PRINT_MODE, [KEYMAP_OPTION, "/k", PRINT_MODE]],
+    ["the Sofle option and its value stand before the mode", PRINT_MODE, [SOFLE_KEYMAP_OPTION, "/s", PRINT_MODE]],
     ["the mode stands before an option", CHECK_MODE, [CHECK_MODE, ROOT_OPTION, "/r"]],
     ["an option alone still means a check", CHECK_MODE, [ROOT_OPTION, "/r"]],
     ["a value that names no option is no mode", CHECK_MODE, [ROOT_OPTION, "/r", "extra"]],
@@ -2109,13 +2461,18 @@ function selfTest(): void {
   // The values come back as the command line writes them. Nothing here touches
   // the file system, so a test may name any path.
   assert.deepEqual(
-    { ...parseArguments([CHECK_MODE, ROOT_OPTION, "/r", KEYMAP_OPTION, "/k"]) },
-    { mode: CHECK_MODE, root: "/r", keymap: "/k" },
-    "both option values, and the mode between them",
+    { ...parseArguments([CHECK_MODE, ROOT_OPTION, "/r", KEYMAP_OPTION, "/k", SOFLE_KEYMAP_OPTION, "/s"]) },
+    { mode: CHECK_MODE, root: "/r", keymap: "/k", sofleKeymap: "/s" },
+    "every option value, and the mode before them",
+  );
+  assert.deepEqual(
+    { ...parseArguments([SOFLE_KEYMAP_OPTION, "/s", KEYMAP_OPTION, "/k"]) },
+    { mode: CHECK_MODE, root: undefined, keymap: "/k", sofleKeymap: "/s" },
+    "the Sofle keymap and the Corne keymap are two options, in any order",
   );
   assert.deepEqual(
     { ...parseArguments([]) },
-    { mode: CHECK_MODE, root: undefined, keymap: undefined },
+    { mode: CHECK_MODE, root: undefined, keymap: undefined, sofleKeymap: undefined },
     "an option nobody wrote has no value",
   );
 
@@ -2130,11 +2487,14 @@ function selfTest(): void {
     ["an empty value follows", ROOT_OPTION, [ROOT_OPTION, ""]],
     ["the other option holds nothing", KEYMAP_OPTION, [PRINT_MODE, KEYMAP_OPTION]],
     ["the mode follows the other option", KEYMAP_OPTION, [KEYMAP_OPTION, SELF_TEST_MODE]],
+    ["the Sofle option holds nothing", SOFLE_KEYMAP_OPTION, [CHECK_MODE, SOFLE_KEYMAP_OPTION]],
+    ["the Corne option follows the Sofle option", SOFLE_KEYMAP_OPTION, [SOFLE_KEYMAP_OPTION, KEYMAP_OPTION, "/k"]],
+    ["an empty value follows the Sofle option", SOFLE_KEYMAP_OPTION, [SOFLE_KEYMAP_OPTION, ""]],
   ];
   for (const [what, option, args] of missingValues) {
     assert.throws(
       () => parseArguments(args),
-      new RegExp(`${option} takes a value`),
+      new RegExp(`^${option} takes a value`),
       `${option} stops the run when ${what}`,
     );
   }
