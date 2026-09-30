@@ -2583,6 +2583,23 @@ function sofleKeymap(
 }
 
 /**
+ * A wireless Sofle keymap fixture of transparent layers, with the label `km` on
+ * the keymap node and the label `def` on the layer `DEF`.
+ *
+ * @param after The text after the block of the keymap, such as another block.
+ * @param around The head of a node that holds the keymap node: its name, with
+ *   any label. "" puts the keymap node straight in the block.
+ * @param open The head of the block of the keymap: `/` for a root block, or a
+ *   reference such as `&wrap` for a reference override.
+ */
+function labeledSofleKeymap(after = "", around = "", open = ROOT_NAME): string {
+  const layers = SOFLE_LAYERS.map((n) => `${n === "DEF" ? "def: " : ""}${n} {\n${sofleLayer()}\n};`);
+  const keymap = [`km: keymap {`, `${KEYMAP_NODE};`, ...layers, "};"].join("\n");
+  const body = around.length > 0 ? `${around} {\n${keymap}\n};` : keymap;
+  return `${open} {\n${body}\n};\n${after}`;
+}
+
+/**
  * A Vial layer of 60 keycodes that translate to 60 different bindings, so each
  * binding names the cell that it came from.
  */
@@ -3597,6 +3614,99 @@ function selfTest(): void {
   ];
   for (const [what, source, message] of notSofle) {
     assert.throws(() => parseSofleKeymap(source), message, `${what} stops the run`);
+  }
+
+  // MUTATION: the devicetree compiler merges the blocks, and the later value
+  // wins. The reader merges no blocks, so another block that changes the keymap
+  // or a layer must stop the run. Else the check compares bindings that the
+  // firmware does not hold. One fixture for each form of such a block.
+  const zFirst = sofleLayer({ 0: "kp Z" });
+  const volumeKnob = "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &trans>;";
+  const mergedKeymaps: readonly (readonly [string, string, RegExp])[] = [
+    [
+      "an override of a layer that changes its bindings",
+      labeledSofleKeymap(`&def { ${zFirst} };\n`),
+      /devicetree line \d+: an override of &def changes the layer DEF, and the reader merges no blocks, so it cannot read the result/,
+    ],
+    [
+      "a second root block that changes the bindings of a layer",
+      labeledSofleKeymap(`/ { keymap { DEF { ${zFirst} }; }; };\n`),
+      /devicetree line \d+: another root block holds the keymap node \/keymap, and the reader merges no blocks, so it cannot read the result/,
+    ],
+    [
+      "an override of a layer that changes its sensor bindings",
+      labeledSofleKeymap(`&def { ${volumeKnob} };\n`),
+      /an override of &def changes the layer DEF,/,
+    ],
+    [
+      "an override of the keymap node",
+      labeledSofleKeymap(`&km { DEF { ${zFirst} }; };\n`),
+      /an override of &km changes the keymap,/,
+    ],
+    [
+      "an override of a node that holds the keymap node",
+      labeledSofleKeymap(`&wrap { keymap { DEF { ${zFirst} }; }; };\n`, "wrap: wrapper"),
+      /an override of &wrap changes a node that holds the keymap,/,
+    ],
+    [
+      "an override of a label that another root block puts on a node that holds the keymap node",
+      labeledSofleKeymap(`/ { w: wrapper { }; };\n&w { keymap { DEF { ${zFirst} }; }; };\n`, "wrapper"),
+      /an override of &w changes a node that holds the keymap,/,
+    ],
+    [
+      "a second root block that adds a layer",
+      labeledSofleKeymap(`/ { keymap { EXTRA { ${zFirst} }; }; };\n`),
+      /another root block holds the keymap node \/keymap,/,
+    ],
+    [
+      "a second root block that changes a keymap node inside another node",
+      labeledSofleKeymap(`/ { wrapper { keymap { DEF { ${zFirst} }; }; }; };\n`, "wrapper"),
+      /another root block holds the keymap node \/wrapper\/keymap,/,
+    ],
+    [
+      "a root block before the block of the keymap that adds sensor bindings to a layer",
+      `/ { keymap { DEF { ${volumeKnob} }; }; };\n${labeledSofleKeymap()}`,
+      /devicetree line 1: another root block holds the keymap node \/keymap,/,
+    ],
+    [
+      "a keymap node inside a reference override",
+      labeledSofleKeymap("", "", "&wrap"),
+      /devicetree line 1: the keymap node is in the override &wrap, and the reader merges no blocks, so it cannot tell which blocks change the keymap/,
+    ],
+  ];
+  for (const [what, source, message] of mergedKeymaps) {
+    assert.throws(() => parseSofleKeymap(source), message, `${what} stops the run`);
+  }
+  const corneMerge = `/ { keymap { NAV { ${transparentBindings()} }; }; };\n`;
+  assert.throws(
+    () => parseKeymap(keymapWithLayers(() => transparentBindings(), "", corneMerge)),
+    /another root block holds the keymap node \/keymap,/,
+    "a second root block that changes a Corne layer stops the run",
+  );
+
+  // An override of another label, and a root block of other nodes, change no
+  // layer, so the keymap still reads. The node keymap@1 is not the node keymap,
+  // because the unit address is a part of the path.
+  const unmergedKeymaps: readonly (readonly [string, string])[] = [
+    [
+      "overrides of other labels and root blocks of other nodes",
+      labeledSofleKeymap(
+        [
+          "&sensors { triggers-per-rotation = <20>; };",
+          "/ { chosen { }; keymap@1 { }; };",
+          "/ { behaviors { hm: homerow_mods { }; }; };",
+          "&hm { tapping-term-ms = <200>; };",
+          "",
+        ].join("\n"),
+      ),
+    ],
+    [
+      "a root block that adds a node beside the keymap node",
+      labeledSofleKeymap("/ { wrapper { other { }; }; };\n", "wrap: wrapper"),
+    ],
+  ];
+  for (const [what, source] of unmergedKeymaps) {
+    assert.deepEqual(parseSofleKeymap(source).layers.DEF, allTransparent(), `${what} still read`);
   }
 
   // The comparison takes the names of the positions, and their count is the
