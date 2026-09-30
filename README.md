@@ -328,6 +328,11 @@ The script fails closed. Each of these stops the run with exit code 2:
 - A Corne or wireless Sofle keymap file that the script cannot read.
 - A keymap that the devicetree reader cannot read. The reader stops on a
   conditional directive such as `#ifdef`, because it evaluates none.
+- A block that changes the keymap or a layer from outside the block of the
+  keymap, such as `&label { ... };` on a layer or a second
+  `/ { keymap { ... }; };`. The devicetree compiler merges the blocks, but the
+  reader does not, so it cannot read the result. A keymap node inside a
+  `&label { ... };` block stops the run too.
 - A keymap whose layer names are not the ones that the script expects. The
   vendor keymap of the wireless Sofle is one.
 - A Corne layer without 42 bindings, or a wireless Sofle layer without 60.

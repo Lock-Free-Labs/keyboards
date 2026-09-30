@@ -73,7 +73,10 @@
  * `#define`, and reads each node and each property with its line. It stops on
  * a conditional directive such as `#ifdef`, because it evaluates none, and on
  * any text that breaks the grammar, with the line. `readDevicetree` gives the
- * details, and `zmkBindings` turns a property into bindings.
+ * details, and `zmkBindings` turns a property into bindings. The reader merges
+ * no blocks, but the devicetree compiler does. So a block that changes the
+ * keymap or a layer from outside the block of the keymap stops the run too.
+ * `refuseKeymapMerges` gives the forms of such a block.
  *
  * Usage:
  *   scripts/keymap-parity.ts --check      Compare, and say only what differs.
@@ -110,12 +113,14 @@
  *       stderr.
  *   2   The script could not answer, so nobody knows whether they match. Bad
  *       usage, a keymap of another shape, a missing or unreadable file, a
- *       keycode with no translation, a layer name that no `#define` gives a
- *       number, a layer number past the last layer, a conditional layer that
- *       the script cannot read, conditional layers that never settle, a route
- *       search that does not finish. The reason stands on stderr as one line.
- *       The script reads and compares all three keymaps before it prints a
- *       line, so this code never comes after half a report.
+ *       block that changes the keymap or a layer from outside the block of the
+ *       keymap, a keycode with no translation, a layer name that no `#define`
+ *       gives a number, a layer number past the last layer, a conditional
+ *       layer that the script cannot read, conditional layers that never
+ *       settle, a route search that does not finish. The reason stands on
+ *       stderr as one line. The script reads and compares all three keymaps
+ *       before it prints a line, so this code never comes after half a
+ *       report.
  *
  * A caller must be able to tell 1 from 2: parted keymaps are a keyboard to fix,
  * and a script that could not answer is a script to fix. So no failure of the
@@ -715,6 +720,9 @@ const ROOT_NAME = "/";
 const REFERENCE = "&";
 const UNIT_ADDRESS_MARK = "@";
 
+/** The mark between two node names of a devicetree path, as in `/wrapper/keymap`. */
+const PATH_SEPARATOR = "/";
+
 /**
  * The characters that end a cell array too early when they stand outside the
  * parentheses of a cell. Each one means that a `>` is missing.
@@ -1294,6 +1302,56 @@ function* eachNode(nodes: readonly DevicetreeNode[]): Generator<DevicetreeNode> 
   }
 }
 
+/** One node of a devicetree, with the block that holds it and its place in that block. */
+interface PlacedNode {
+  readonly node: DevicetreeNode;
+  /** The top-level block that holds the node. */
+  readonly block: DevicetreeNode;
+  /**
+   * Each node from a child of the block down to the node, the node last. The
+   * list is empty when the node is the block.
+   */
+  readonly lineage: readonly DevicetreeNode[];
+}
+
+/**
+ * Each node of the blocks and of every node under them, in file order, with
+ * its block and its lineage. `eachNode` gives the same nodes without them.
+ */
+function* eachPlacedNode(blocks: readonly DevicetreeNode[]): Generator<PlacedNode> {
+  function* walk(block: DevicetreeNode, node: DevicetreeNode, lineage: DevicetreeNode[]): Generator<PlacedNode> {
+    yield { node, block, lineage };
+    for (const child of node.children) yield* walk(block, child, [...lineage, child]);
+  }
+  for (const block of blocks) yield* walk(block, block, []);
+}
+
+/** The name of a node with its unit address, as a devicetree path writes it. */
+function pathName(node: DevicetreeNode): string {
+  return node.unitAddress === undefined ? node.name : `${node.name}${UNIT_ADDRESS_MARK}${node.unitAddress}`;
+}
+
+/**
+ * Follow a path down from a block, as far as the block holds its nodes.
+ *
+ * @param block A top-level block.
+ * @param path The name of each node below the block, with its unit address,
+ *   from the top down.
+ * @returns The node of the block at each step of the path, in order. The list
+ *   stops at the first step that the block does not hold.
+ */
+function nodesAlong(block: DevicetreeNode, path: readonly string[]): DevicetreeNode[] {
+  const found: DevicetreeNode[] = [];
+  let node = block;
+  for (const name of path) {
+    const next = node.children.find((child) => pathName(child) === name);
+    if (next === undefined) break;
+    found.push(next);
+    node = next;
+  }
+  return found;
+}
+
 /** Say whether a node carries the given `compatible` string, alone or in a list. */
 function carriesCompatible(node: DevicetreeNode, compatible: string): boolean {
   return node.properties.some(
@@ -1322,6 +1380,76 @@ function withContext<T>(action: () => T, context: (message: string) => string): 
   }
 }
 
+/**
+ * The end of each message about a block that changes a node that the reader
+ * reads. The devicetree compiler merges the blocks, and the reader does not.
+ */
+const NO_MERGE = "and the reader merges no blocks, so it cannot read the result";
+
+/**
+ * Stop the run when a block other than the block of the keymap node can change
+ * the keymap or a layer.
+ *
+ * The devicetree compiler merges the blocks into one tree, and the later value
+ * wins. The reader merges no blocks, so it reads each layer from the one block
+ * that holds the keymap node. Each of these blocks can change what that block
+ * says, so each one stops the run:
+ *
+ * - A reference override `&label { ... };` whose label is on the keymap node,
+ *   on one of its layers, or on a node that holds the keymap node, in any root
+ *   block. An override of a node that holds the keymap node can hold a
+ *   `keymap { ... }` node, and the compiler merges it into the keymap.
+ * - Another root block that holds a node at the path of the keymap node, before
+ *   or after the block of the keymap. The path is the name of each node from
+ *   the root down, with its unit address, such as `/keymap`.
+ *
+ * The keymap node must be in a root block. The reader cannot tell which node
+ * the label of a reference override names, so it cannot tell which blocks
+ * change a keymap node in it. Both keymaps put the keymap node under `/`.
+ *
+ * @param tree The whole keymap file.
+ * @param keymap The one node that carries `compatible = "zmk,keymap"`, with its
+ *   place.
+ * @throws If the keymap node is in a reference override, or if another block
+ *   can change the keymap or a layer. The message names the line of the block.
+ */
+function refuseKeymapMerges(tree: Devicetree, keymap: PlacedNode): void {
+  const { node, block: home, lineage } = keymap;
+  if (home.name !== ROOT_NAME) {
+    throw new Error(
+      `${atLine(home.line)}: the keymap node is in the override ${home.name}, ` +
+        "and the reader merges no blocks, so it cannot tell which blocks change the keymap",
+    );
+  }
+
+  const path = lineage.map(pathName);
+  const roots = tree.blocks.filter((block) => block.name === ROOT_NAME);
+  /** What each reference names, for each label that the check must refuse. */
+  const refused = new Map<string, string>();
+  const refuse = (target: DevicetreeNode, what: string): void => {
+    if (target.label !== undefined) refused.set(`${REFERENCE}${target.label}`, what);
+  };
+  for (const holder of roots.flatMap((root) => nodesAlong(root, path.slice(0, -1)))) {
+    refuse(holder, "a node that holds the keymap");
+  }
+  refuse(node, "the keymap");
+  for (const layer of node.children) refuse(layer, `the layer ${layer.name}`);
+
+  for (const block of tree.blocks) {
+    if (block === home) continue;
+    if (block.name === ROOT_NAME && nodesAlong(block, path).length === path.length) {
+      throw new Error(
+        `${atLine(block.line)}: another root block holds the keymap node ` +
+          `${ROOT_NAME}${path.join(PATH_SEPARATOR)}, ${NO_MERGE}`,
+      );
+    }
+    const what = refused.get(block.name);
+    if (what !== undefined) {
+      throw new Error(`${atLine(block.line)}: an override of ${block.name} changes ${what}, ${NO_MERGE}`);
+    }
+  }
+}
+
 /** What `readKeymapTree` found in one keymap file. */
 interface KeymapTree {
   /** The whole file, where a label finds its node. */
@@ -1340,11 +1468,16 @@ interface KeymapTree {
 /**
  * Read every layer of a ZMK keymap, for a keyboard of any shape.
  *
- * The keymap is the one node that carries `compatible = "zmk,keymap"`, in any
- * block of the file. Its layers are its child nodes, in file order. The
+ * The keymap is the one node that carries `compatible = "zmk,keymap"`, in a
+ * root block of the file. Its layers are its child nodes, in file order. The
  * `bindings` property of each layer gives the bindings of that layer. The
  * other properties, such as `display-name` and `sensor-bindings`, can stand in
  * any order around it.
+ *
+ * The reader merges no blocks, so it reads the keymap from the one block that
+ * holds it. Another block that can change the keymap or a layer stops the run,
+ * because the devicetree compiler merges it. `refuseKeymapMerges` gives the
+ * forms of such a block.
  *
  * The reader expands no macro, so a layer keeps the name that the file writes.
  * The Corne keymap defines `DEF` and names a layer `DEF`, and the layer stays
@@ -1359,27 +1492,31 @@ interface KeymapTree {
  * @param perLayer The count of bindings that each layer must hold.
  * @returns The whole tree, the layer nodes, and the bindings of each layer.
  * @throws If the file is not devicetree that the reader can read, or holds no
- *   keymap node or more than one, or if a layer holds no `bindings` property,
- *   or if the layers or the counts are not the ones given.
+ *   keymap node or more than one, or if the keymap node is in a reference
+ *   override, or if another block can change the keymap or a layer, or if a
+ *   layer holds no `bindings` property, or if the layers or the counts are not
+ *   the ones given.
  */
 function readKeymapTree(source: string, layerNames: readonly string[], perLayer: number): KeymapTree {
   const tree = withContext(
     () => readDevicetree(source),
     (message) => `${message} — ${FORMAT_CHANGED}`,
   );
-  const keymaps = [...eachNode(tree.blocks)].filter(isKeymapNode);
+  const keymaps = [...eachPlacedNode(tree.blocks)].filter((placed) => isKeymapNode(placed.node));
   if (keymaps.length === 0) throw new Error(`no ${KEYMAP_NODE} node — ${FORMAT_CHANGED}`);
   if (keymaps.length > 1) {
     throw new Error(
-      `${keymaps.length} nodes carry ${KEYMAP_NODE}, on lines ${keymaps.map((k) => k.line).join(" and ")} — ` +
+      `${keymaps.length} nodes carry ${KEYMAP_NODE}, on lines ${keymaps.map((k) => k.node.line).join(" and ")} — ` +
         "a keyboard has one keymap, and the run must not pick one",
     );
   }
+  refuseKeymapMerges(tree, keymaps[0]);
+  const keymap = keymaps[0].node;
 
   const layers: Record<string, string[]> = {};
   const words: Record<string, string[][]> = {};
   const names: string[] = [];
-  for (const layer of keymaps[0].children) {
+  for (const layer of keymap.children) {
     const property = layer.properties.find((p) => p.name === BINDINGS);
     if (property === undefined) throw new Error(`layer ${layer.name}: no ${BINDINGS} property`);
     const layerWords = withContext(
@@ -1396,7 +1533,7 @@ function readKeymapTree(source: string, layerNames: readonly string[], perLayer:
   if (names.join(",") !== layerNames.join(",")) {
     throw new Error(`expected the layers ${layerNames.join(", ")}, found ${names.join(", ") || "none"}`);
   }
-  return { tree, layers: keymaps[0].children, bindings: layers, words };
+  return { tree, layers: keymap.children, bindings: layers, words };
 }
 
 /**
@@ -1423,7 +1560,8 @@ function readKeymap(source: string, layerNames: readonly string[], perLayer: num
  * @param source The whole text of `corne.keymap`, comments and all.
  * @returns The bindings of each layer, by layer name, without a leading `&`.
  * @throws If the layers are not the 5 layers this keyboard has, with 42
- *   bindings each, or if the file is not devicetree that the reader can read.
+ *   bindings each, if the file is not devicetree that the reader can read, or
+ *   if another block can change the keymap or a layer.
  */
 export function parseKeymap(source: string): Record<string, string[]> {
   return readKeymap(source, CORNE_LAYERS, SHARED_PER_LAYER);
@@ -1503,8 +1641,7 @@ function sensorBehaviorOf(label: string, tree: Devicetree): SensorBehavior {
     const changed = block.properties.find((p) => p.name === BINDINGS || p.name === COMPATIBLE);
     if (changed !== undefined) {
       throw new Error(
-        `${atLine(changed.line)}: an override of ${REFERENCE}${label} changes its ${changed.name}, ` +
-          "and the reader merges no blocks, so it cannot read the result",
+        `${atLine(changed.line)}: an override of ${REFERENCE}${label} changes its ${changed.name}, ${NO_MERGE}`,
       );
     }
   }
@@ -1725,10 +1862,7 @@ function readConditionalLayers(tree: Devicetree, layerOf: LayerResolver): Condit
   const labels = [holder, ...holder.children].flatMap((node) => (node.label === undefined ? [] : [node.label]));
   for (const block of tree.blocks) {
     if (labels.some((label) => block.name === `${REFERENCE}${label}`)) {
-      throw new Error(
-        `${atLine(block.line)}: an override of ${block.name} changes a conditional layer, ` +
-          "and the reader merges no blocks, so it cannot read the result",
-      );
+      throw new Error(`${atLine(block.line)}: an override of ${block.name} changes a conditional layer, ${NO_MERGE}`);
     }
   }
 
@@ -2179,8 +2313,9 @@ export interface SofleKeymap {
  * @returns The bindings and the encoder directions of each layer, and the last
  *   step of the route that turns `ADJ` on.
  * @throws If the layers are not the 4 layers this keyboard has, with 60
- *   bindings each, if the file is not devicetree that the reader can read, or
- *   if an encoder of a layer does not resolve. Each error about one layer
+ *   bindings each, if the file is not devicetree that the reader can read, if
+ *   another block can change the keymap or a layer, or if an encoder of a
+ *   layer does not resolve. Each error about one layer
  *   names it. If the route search cannot resolve a layer argument or read a
  *   conditional layer, if the conditional layers never settle, or if the
  *   search does not finish. No route is no error: it gives an undefined
