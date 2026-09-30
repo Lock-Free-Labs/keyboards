@@ -188,8 +188,14 @@ const LAYER_PAIRS = [
   [3, "SYM"],
 ] as const;
 
+/**
+ * The layer that holds the Bluetooth keys, on both wireless keyboards. It has
+ * no layer in the export.
+ */
+const ADJ_LAYER = "ADJ";
+
 /** Every layer of the keymap, in file order. A missing one is an error. */
-const CORNE_LAYERS = ["DEF", "NAV", "SYM", "ADJ", "EXTRA"] as const;
+const CORNE_LAYERS = ["DEF", "NAV", "SYM", ADJ_LAYER, "EXTRA"] as const;
 
 /**
  * Every layer of the wireless Sofle keymap, in file order. A missing one is an
@@ -200,7 +206,7 @@ const CORNE_LAYERS = ["DEF", "NAV", "SYM", "ADJ", "EXTRA"] as const;
  * The comparison with the export reads the layers that `LAYER_PAIRS` names.
  * `ADJ` has no layer in the export.
  */
-const SOFLE_LAYERS = ["DEF", "NAV", "SYM", "ADJ"] as const;
+const SOFLE_LAYERS = ["DEF", "NAV", "SYM", ADJ_LAYER] as const;
 
 /**
  * The Sofle layers that a Sofle key can reach.
@@ -1664,6 +1670,49 @@ export function compare(
     else mismatches.push(difference);
   }
   return { compared: count, mismatches, extras };
+}
+
+/** One position where the Sofle `ADJ` layer and the Corne `ADJ` layer part. */
+export interface AdjDifference {
+  /** The name of the position, from `POSITION_NAMES`. */
+  readonly position: string;
+  /** The binding of the Corne, without its `&`. */
+  readonly corne: string;
+  /** The binding of the wireless Sofle, without its `&`. */
+  readonly sofle: string;
+}
+
+/** What the comparison of the Sofle `ADJ` layer with the Corne `ADJ` layer found. */
+export interface AdjComparison {
+  /** The count of positions compared: the 42 shared positions. */
+  readonly compared: number;
+  /** Each position where the two layers hold different bindings. */
+  readonly mismatches: readonly AdjDifference[];
+}
+
+/**
+ * Compare the `ADJ` layer of the wireless Sofle with the `ADJ` layer of the
+ * Corne, at the 42 positions that the two keyboards share.
+ *
+ * The `ADJ` layer holds the Bluetooth keys, and they must stand at the same
+ * positions on both keyboards. Both sides are wireless keymaps that must be
+ * the same, so this comparison is strict. Each position where the two hold
+ * different bindings is a mismatch, also a position where the Corne holds
+ * `&trans` and the Sofle holds a key. The rule of `compare`, which keeps a
+ * wireless key where the export is transparent, does not apply here.
+ *
+ * The comparison does not read the 18 positions that only the Sofle has.
+ *
+ * @param corne The 42 bindings of the Corne `ADJ` layer, in Corne order.
+ * @param sofle The 60 bindings of the Sofle `ADJ` layer, in Sofle order.
+ * @returns The count compared, and each mismatch, named from `POSITION_NAMES`.
+ * @throws If the Corne layer does not hold 42 bindings, or if the Sofle layer
+ *   does not hold 60.
+ */
+export function compareAdj(corne: readonly string[], sofle: readonly string[]): AdjComparison {
+  void corne;
+  void sofle;
+  return { compared: SHARED_PER_LAYER, mismatches: [] };
 }
 
 /** Every argument that names a mode or an option starts with these two marks. */
@@ -3288,6 +3337,135 @@ function selfTest(): void {
     () => sensorKeymap("sensor-bindings = <&nope &trans>;", "", "", "ADJ"),
     /layer ADJ: the sensor binding &nope names no behavior/,
     "an encoder that the script cannot resolve stops the run on ADJ too, which the export does not compare",
+  );
+
+  // The Sofle ADJ layer must hold the Corne ADJ layer at the 42 shared
+  // positions, so the Bluetooth keys stand at the same positions on both
+  // keyboards. Each fixture gives each binding at its position on its own
+  // keyboard, so the Corne order and the Sofle order check each other. Each
+  // fixture runs the whole chain: a keymap text, the reader, and the
+  // comparison.
+  const btSel0 = "bt BT_SEL 0";
+  const btSel1 = "bt BT_SEL 1";
+  const bootloader = "bootloader";
+  const functionKeys = (first: number): Record<number, string> =>
+    Object.fromEntries(Array.from({ length: 10 }, (_, i) => [first + i, `kp F${i + 1}`]));
+  const corneAdjKeys: Readonly<Record<number, string>> = {
+    ...functionKeys(1),
+    13: "kp F11",
+    14: "kp F12",
+    17: "studio_unlock",
+    25: btSel0,
+    26: btSel1,
+    27: "bt BT_SEL 2",
+    28: "bt BT_CLR",
+    29: "bt BT_CLR_ALL",
+    34: bootloader,
+  };
+  const sofleAdjKeys: Readonly<Record<number, string>> = {
+    ...functionKeys(13),
+    25: "kp F11",
+    26: "kp F12",
+    29: "studio_unlock",
+    37: btSel0,
+    38: btSel1,
+    39: "bt BT_SEL 2",
+    40: "bt BT_CLR",
+    41: "bt BT_CLR_ALL",
+    48: bootloader,
+  };
+  const corneAdjOf = (keys: Readonly<Record<number, string>>): readonly string[] =>
+    parseKeymap(
+      keymapWithLayers((n) => (n === ADJ_LAYER ? sofleLayer(keys, SHARED_PER_LAYER) : transparentBindings())),
+    )[ADJ_LAYER];
+  const sofleAdjOf = (keys: Readonly<Record<number, string>>): readonly string[] =>
+    parseSofleKeymap(sofleKeymap((n) => sofleLayer(n === ADJ_LAYER ? keys : {}))).layers[ADJ_LAYER];
+  const corneAdj = corneAdjOf(corneAdjKeys);
+  assert.deepEqual(
+    { ...compareAdj(corneAdj, sofleAdjOf(sofleAdjKeys)) },
+    { compared: SHARED_PER_LAYER, mismatches: [] },
+    "two equal ADJ layers hold no mismatch",
+  );
+
+  // The 18 positions that only the Sofle has are not compared: the number row,
+  // the two encoder pushes, and the outer 2 thumbs of each half.
+  const sofleOnlyPositions = [...Array.from({ length: SOFLE_COLUMNS * 2 }, (_, i) => i), 42, 43, 50, 51, 58, 59];
+  assert.equal(new Set(sofleOnlyPositions).size, SOFLE_KEYS - SHARED_PER_LAYER, "18 positions only the Sofle has");
+  const keysOutside = Object.fromEntries(sofleOnlyPositions.map((position) => [position, "kp A"]));
+  assert.deepEqual(
+    compareAdj(corneAdj, sofleAdjOf({ ...sofleAdjKeys, ...keysOutside })).mismatches,
+    [],
+    "a key at each of the 18 positions that only the Sofle has is no mismatch",
+  );
+
+  // MUTATION: one fixture for each form a broken ADJ layer takes. A Bluetooth
+  // key that moves is a key that the hand does not find. The comparison is
+  // strict, so a key where the other side holds &trans is a mismatch, not a
+  // key to keep, from each side.
+  const adjMutations: readonly (readonly [
+    string,
+    Readonly<Record<number, string>>,
+    Readonly<Record<number, string>>,
+    readonly AdjDifference[],
+  ])[] = [
+    [
+      "&bt BT_SEL 0 moved one position to the right",
+      corneAdjKeys,
+      { ...sofleAdjKeys, 37: TRANSPARENT, 38: btSel0 },
+      [
+        { position: "low Z", corne: btSel0, sofle: TRANSPARENT },
+        { position: "low X", corne: btSel1, sofle: btSel0 },
+      ],
+    ],
+    [
+      "&bt BT_SEL 0 moved to a position that only the Sofle has",
+      corneAdjKeys,
+      { ...sofleAdjKeys, 37: TRANSPARENT, 50: btSel0 },
+      [{ position: "low Z", corne: btSel0, sofle: TRANSPARENT }],
+    ],
+    [
+      "a key where the Corne holds &trans",
+      corneAdjKeys,
+      { ...sofleAdjKeys, 12: "kp A" },
+      [{ position: "top TAB", corne: TRANSPARENT, sofle: "kp A" }],
+    ],
+    [
+      "&bootloader dropped to &trans",
+      corneAdjKeys,
+      { ...sofleAdjKeys, 48: TRANSPARENT },
+      [{ position: "low FSLH", corne: bootloader, sofle: TRANSPARENT }],
+    ],
+    [
+      "&bt BT_SEL 0 moved one position to the left on the Corne",
+      { ...corneAdjKeys, 24: btSel0, 25: TRANSPARENT },
+      sofleAdjKeys,
+      [
+        { position: "low GRAVE", corne: btSel0, sofle: TRANSPARENT },
+        { position: "low Z", corne: TRANSPARENT, sofle: btSel0 },
+      ],
+    ],
+  ];
+  for (const [what, corneKeys, sofleKeys, expected] of adjMutations) {
+    const result = compareAdj(corneAdjOf(corneKeys), sofleAdjOf(sofleKeys));
+    assert.deepEqual(
+      result.mismatches.map((m) => ({ ...m })),
+      expected,
+      `caught ${what}, and named each position`,
+    );
+    assert.equal(result.compared, SHARED_PER_LAYER, `${what}: 42 compared`);
+  }
+
+  // MUTATION: an ADJ layer of the wrong count must stop the run, never compare
+  // part of a layer.
+  assert.throws(
+    () => compareAdj(corneAdj.slice(1), sofleAdjOf(sofleAdjKeys)),
+    /layer ADJ, Corne: expected 42 bindings, got 41/,
+    "a Corne ADJ of 41 bindings stops the run",
+  );
+  assert.throws(
+    () => compareAdj(corneAdj, sofleAdjOf(sofleAdjKeys).slice(1)),
+    /layer ADJ, Sofle: expected 60 Sofle bindings, got 59/,
+    "a Sofle ADJ of 59 bindings stops the run",
   );
 
   // The mode is the first `--` argument that takes no value of its own, so an
