@@ -90,6 +90,11 @@
  * each one stops the run with exit code 2 and names what it could not resolve.
  * The message of a `build.yaml` failure names `--root`, because the wrong root
  * is the usual cause.
+ *
+ * Each argument that the script does not read also stops the run with exit
+ * code 2: an unknown option, a second mode, a word that follows no option, and
+ * an option that stands twice. A skipped argument is a request that nobody
+ * carries out.
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -1118,6 +1123,9 @@ const BRANCH_OPTION = "--branch";
 /** The options that take a value, so the mode is never one of them. */
 const VALUE_OPTIONS = [ROOT_OPTION, BRANCH_OPTION];
 
+/** The modes, so a second one gets a message of its own. */
+const MODES = [CHECK_MODE, SELF_TEST_MODE];
+
 /**
  * The three answers this script gives, as exit codes. A caller reads these, so
  * they are a contract: every one of them means one thing and nothing else.
@@ -1161,7 +1169,13 @@ export interface Arguments {
  *
  * The mode is the first argument that starts with `--` and takes no value, so
  * an option and its value can stand before the mode. A command line that names
- * no mode means `--check`.
+ * no mode means `--check`. An unknown first mode comes back as it is, and
+ * `main` names it.
+ *
+ * Every other argument must be an option that takes a value, or the value that
+ * follows such an option. The function stops on each other argument, because a
+ * skipped argument is a request that nobody carries out. A skipped
+ * `--branchh main` checks the `vial` branch and reports the README clean.
  *
  * This function resolves no path, reads no file, and ends no process, so a test
  * can hand it any command line.
@@ -1171,21 +1185,43 @@ export interface Arguments {
  * @throws If an option that takes a value carries none. `--check --root` would
  *   otherwise fall back to the default root and check a README that nobody
  *   asked about.
+ * @throws If an argument is a second mode, an unknown option, a word that
+ *   follows no option, or an option that stands twice.
  */
 export function parseArguments(args: readonly string[]): Arguments {
-  const valueOf = (name: string): string | undefined => {
-    const index = args.indexOf(name);
-    if (index < 0) return undefined;
-    const value = args[index + 1];
-    if (value === undefined || value.length === 0 || value.startsWith(OPTION_PREFIX)) {
-      throw new Error(`${name} takes a value, and none follows it — write ${name} <value>`);
+  let mode: string | undefined;
+  const values = new Map<string, string>();
+  for (let i = 0; i < args.length; i += 1) {
+    const argument = args[i];
+    if (VALUE_OPTIONS.includes(argument)) {
+      const value = args[i + 1];
+      if (value === undefined || value.length === 0 || value.startsWith(OPTION_PREFIX)) {
+        throw new Error(`${argument} takes a value, and none follows it — write ${argument} <value>`);
+      }
+      if (values.has(argument)) {
+        throw new Error(`${argument} stands twice — give each option once`);
+      }
+      values.set(argument, value);
+      i += 1;
+    } else if (!argument.startsWith(OPTION_PREFIX)) {
+      throw new Error(`${argument} follows no option that takes a value — remove it, or put an option before it`);
+    } else if (mode === undefined) {
+      mode = argument;
+    } else if (!MODES.includes(mode)) {
+      throw new Error(`${mode} is no mode and no option of this script — use ${MODES.join(", ")}`);
+    } else if (MODES.includes(argument)) {
+      throw new Error(`${argument} is a second mode, and ${mode} is the mode already — give one mode`);
+    } else {
+      throw new Error(
+        `${argument} is no option of this script, and ${mode} is the mode already — ` +
+          `give one mode and the options ${VALUE_OPTIONS.join(", ")}`,
+      );
     }
-    return value;
-  };
+  }
   return {
-    mode: args.find((a) => a.startsWith(OPTION_PREFIX) && !VALUE_OPTIONS.includes(a)) ?? CHECK_MODE,
-    root: valueOf(ROOT_OPTION),
-    branch: valueOf(BRANCH_OPTION),
+    mode: mode ?? CHECK_MODE,
+    root: values.get(ROOT_OPTION),
+    branch: values.get(BRANCH_OPTION),
   };
 }
 
