@@ -689,12 +689,16 @@ export function sofleExport(
 // Devicetree reader
 // ---------------------------------------------------------------------------
 
-/**
- * The two comment forms of devicetree. The block form goes first, so that a
- * line comment marker inside a block comment cannot start a line comment.
- */
-const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
-const LINE_COMMENT = /\/\/.*$/gm;
+/** The markers of the two comment forms of devicetree. */
+const LINE_COMMENT_START = "//";
+const BLOCK_COMMENT_START = "/*";
+const BLOCK_COMMENT_END = "*/";
+
+/** The quotes that start a string and a character literal. */
+const QUOTES = `"'`;
+
+/** The mark in a string or a character literal that escapes the next character. */
+const ESCAPE = "\\";
 
 /** The patterns for line ends and blank text that the two passes use. */
 const WINDOWS_LINE_END = /\r\n/g;
@@ -702,8 +706,14 @@ const NOT_NEWLINE = /[^\n]/g;
 const BLANK = /\s/;
 const WHITESPACE_RUN = /\s+/g;
 
-/** The mark at the end of a directive line that joins the next line to it. */
+/** The mark at the end of a line that joins the next line to it. */
 const CONTINUATION = "\\";
+
+/**
+ * A `\` at the end of a line, with any blanks after it. The C preprocessor
+ * joins the next line to such a line, and gives a warning for the blanks.
+ */
+const SPLICE = /\\[ \t\f\v]*$/;
 
 /** Each character that a property name or a node name can hold. */
 const NAME_CHARACTERS = "A-Za-z0-9,._+\\-#?@";
@@ -857,23 +867,141 @@ function atLine(line: number): string {
 }
 
 /**
- * The first pass: remove the comments and the directives, line for line.
+ * Join each line that ends in a `\` to the next line, as the C preprocessor
+ * does before it reads a comment.
  *
- * The pass does not know about strings. So a comment marker inside a string,
- * as in `"http://"`, counts as a comment, and the second pass gets a broken
- * string. Nothing in a keymap needs such a string.
+ * The join removes the `\`, the blanks after it, and the newline, so one
+ * logical line can hold the text of many lines of the file. After each logical
+ * line, an empty line stands for each newline that the join removed. So each
+ * logical line starts on its line of the file. Text from a joined line reads
+ * as text of the first line of its logical line.
+ *
+ * @param text The text of the file, with plain line ends.
+ * @returns The joined text, with as many lines as the file.
+ * @throws If the last line of the file ends in a `\`, because the line that
+ *   the `\` joins is not there.
+ */
+function joinLines(text: string): string {
+  const fileLines = text.split("\n");
+  const joinedLines: string[] = [];
+  let joined = "";
+  let start = 0;
+  for (let i = 0; i < fileLines.length; i += 1) {
+    const splice = SPLICE.exec(fileLines[i]);
+    if (splice === null) {
+      joinedLines.push(joined + fileLines[i], ...new Array<string>(i - start).fill(""));
+      joined = "";
+      start = i + 1;
+    } else if (i === fileLines.length - 1) {
+      throw new Error(
+        `${atLine(start + 1)}: expected a line after the "${CONTINUATION}" at the end of line ${i + 1}, ` +
+          `found ${END_OF_FILE}`,
+      );
+    } else {
+      joined += fileLines[i].slice(0, splice.index);
+    }
+  }
+  return joinedLines.join("\n");
+}
+
+/**
+ * Find the end of a string or a character literal.
+ *
+ * @param text The text that `joinLines` gives.
+ * @param open The position of the quote that starts the literal.
+ * @returns The position after the quote that ends the literal. When no quote
+ *   of its kind ends it on its line, the position of the newline or of the end
+ *   of the text.
+ */
+function literalEnd(text: string, open: number): number {
+  const quote = text[open];
+  let pos = open + 1;
+  while (pos < text.length && text[pos] !== quote && text[pos] !== "\n") {
+    pos += text[pos] === ESCAPE ? 2 : 1;
+  }
+  return text[pos] === quote ? pos + 1 : pos;
+}
+
+/**
+ * Read the text from left to right, and put blanks in place of each comment,
+ * as the C preprocessor does.
+ *
+ * The read knows four kinds of text:
+ *
+ * - A line comment runs from `//` to the end of its line.
+ * - A block comment runs from `/*` to the next `*\/`, over many lines when
+ *   necessary.
+ * - A string starts at `"`, and a character literal starts at `'`. Each one
+ *   runs to the next quote of its kind, and a `\` in it escapes the next
+ *   character. When no such quote follows on its line, it runs to the end of
+ *   the line. The preprocessor for assembler, which reads devicetree, does the
+ *   same with no error. So a lone `'`, as in `it's`, starts a literal too.
+ * - Each other character is text.
+ *
+ * So a comment marker in a string, in a character literal, or in a comment
+ * starts no comment. A blank takes the place of each character of a comment,
+ * and each newline in a block comment stays, so every line keeps its number.
+ *
+ * @param text The text that `joinLines` gives.
+ * @returns The text without its comments, and the number of each line whose
+ *   end stands in a block comment.
+ * @throws On a block comment with no end, with the line where it starts.
+ */
+function removeComments(text: string): { text: string; commentLineEnds: ReadonlySet<number> } {
+  const parts: string[] = [];
+  const commentLineEnds = new Set<number>();
+  let line = 1;
+  let pos = 0;
+  while (pos < text.length) {
+    const start = pos;
+    let comment = true;
+    if (text.startsWith(LINE_COMMENT_START, pos)) {
+      pos = text.indexOf("\n", pos);
+      if (pos < 0) pos = text.length;
+    } else if (text.startsWith(BLOCK_COMMENT_START, pos)) {
+      const end = text.indexOf(BLOCK_COMMENT_END, pos + BLOCK_COMMENT_START.length);
+      if (end < 0) {
+        throw new Error(
+          `${atLine(line)}: expected "${BLOCK_COMMENT_END}" to close the comment that starts on this line, ` +
+            `found ${END_OF_FILE}`,
+        );
+      }
+      pos = end + BLOCK_COMMENT_END.length;
+    } else {
+      comment = false;
+      pos = QUOTES.includes(text[pos]) ? literalEnd(text, pos) : pos + 1;
+    }
+    const item = text.slice(start, pos);
+    for (const character of item) {
+      if (character !== "\n") continue;
+      if (comment) commentLineEnds.add(line);
+      line += 1;
+    }
+    parts.push(comment ? item.replace(NOT_NEWLINE, " ") : item);
+  }
+  return { text: parts.join(""), commentLineEnds };
+}
+
+/**
+ * The first pass: join the continued lines, and remove the comments and the
+ * directives, line for line.
+ *
+ * The pass follows the order of the C preprocessor. First `joinLines` joins
+ * each line that ends in a `\` to the next line. Then `removeComments` reads
+ * the text from left to right and removes each comment. Then the pass reads
+ * each directive line. The preprocessor reads a block comment as one blank,
+ * with its newlines. So a block comment that runs past the end of a directive
+ * line carries the directive on to the line where the comment ends.
  *
  * @param source The whole text of the file.
  * @returns The text with blanks in place of each comment and each directive,
  *   so that every line keeps its number, and each object-like `#define`.
- * @throws On a directive that the reader does not evaluate or support.
+ * @throws On a `\` at the end of the file, on a block comment with no end, and
+ *   on a directive that the reader does not evaluate or support.
  */
 function preprocess(source: string): { text: string; defines: Map<string, string> } {
-  const lines = source
-    .replace(WINDOWS_LINE_END, "\n")
-    .replace(BLOCK_COMMENT, (comment) => comment.replace(NOT_NEWLINE, " "))
-    .replace(LINE_COMMENT, "")
-    .split("\n");
+  const { text, commentLineEnds } = removeComments(joinLines(source.replace(WINDOWS_LINE_END, "\n")));
+  const lines = text.split("\n");
   const defines = new Map<string, string>();
   for (let i = 0; i < lines.length; i += 1) {
     const match = DIRECTIVE_LINE.exec(lines[i]);
@@ -881,15 +1009,9 @@ function preprocess(source: string): { text: string; defines: Map<string, string
     const line = i + 1;
     let rest = match[2];
     lines[i] = "";
-    while (rest.endsWith(CONTINUATION)) {
+    while (commentLineEnds.has(i + 1)) {
       i += 1;
-      if (i >= lines.length) {
-        throw new Error(
-          `${atLine(line)}: expected a line after the "${CONTINUATION}" at the end of line ${i}, ` +
-            `found ${END_OF_FILE}`,
-        );
-      }
-      rest = `${rest.slice(0, -CONTINUATION.length)} ${lines[i]}`;
+      rest = `${rest} ${lines[i]}`;
       lines[i] = "";
     }
     readDirective(match[1], rest, line, defines);
@@ -901,7 +1023,8 @@ function preprocess(source: string): { text: string; defines: Map<string, string
  * Obey one preprocessor directive, or stop the read.
  *
  * @param word The directive name, such as `define`.
- * @param rest The text after the name, with each continued line joined to it.
+ * @param rest The text after the name, with each joined line, and each line
+ *   that a block comment carries the directive on to.
  * @param line The line of the directive.
  * @param defines The map that each object-like `#define` goes into.
  * @throws On each directive except `#include` and an object-like `#define`,
@@ -1186,11 +1309,16 @@ function parseBlocks(text: string): DevicetreeNode[] {
 /**
  * Read devicetree source, such as a ZMK `.keymap` file or `.overlay` file.
  *
- * The reader works in two passes. The first pass removes the comments, the
- * block form first and then the line form. It puts a space in place of each
- * character of a comment and keeps each newline, so every line keeps its
- * number. Then the first pass reads each preprocessor directive and puts an
- * empty line in its place:
+ * The reader works in two passes. The first pass removes the comments as the C
+ * preprocessor does. It joins each line that ends in a `\` to the next line.
+ * Then it reads the text from left to right, so a comment marker in a string,
+ * in a character literal, or in a comment starts no comment. It puts a space
+ * in place of each character of a comment and keeps each newline, so every
+ * line keeps its number. Text from a joined line reads as text of the first
+ * line that the join holds. A block comment with no end stops the read, and a
+ * `\` at the end of the file stops it too. `removeComments` gives the details.
+ * Then the first pass reads each preprocessor directive and puts an empty line
+ * in its place:
  *
  * - `#include` goes away. The reader does not open the file that it names.
  * - `#define NAME VALUE` goes into `defines`. The reader puts the value in
@@ -1205,8 +1333,9 @@ function parseBlocks(text: string): DevicetreeNode[] {
  * word is the name of a directive, with no name character after it. So
  * `#binding-cells = <2>;` is a property, not a directive, because `binding` is
  * not the name of a directive. The C preprocessor makes the same decision when
- * it reads devicetree source. A `\` at the end of a directive line joins the
- * next line to it.
+ * it reads devicetree source. A directive runs to the end of its joined line.
+ * When a block comment runs past that end, the directive runs on to the line
+ * where the comment ends, as in the C preprocessor.
  *
  * The second pass reads the grammar:
  *
@@ -1552,9 +1681,10 @@ function readKeymap(source: string, layerNames: readonly string[], perLayer: num
 /**
  * Read every layer of the Corne keymap.
  *
- * The devicetree reader removes the comments of both forms before it reads a
- * binding. The keymap draws its layers as line-comment art today, but either
- * form can stand between two bindings, where its text would join a binding or
+ * The devicetree reader removes the comments of both forms, as the C
+ * preprocessor does, before it reads a binding. The keymap draws its layers as
+ * line-comment art today, with `/`, `*`, and `\` in the legends, but either
+ * form can stand between two bindings, where its text can join a binding or
  * count as one.
  *
  * @param source The whole text of `corne.keymap`, comments and all.
