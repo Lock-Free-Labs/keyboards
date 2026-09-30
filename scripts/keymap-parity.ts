@@ -26,6 +26,15 @@
  * `NAV`, and `SYM`, from the export layers 0, 2, and 3. The wireless Sofle
  * keymap must hold a fourth layer, `ADJ`, which has no layer in the export.
  *
+ * The `ADJ` layer holds the Bluetooth keys, and they must stand at the same
+ * positions on both wireless keyboards. So the script compares the Sofle `ADJ`
+ * layer with the Corne `ADJ` layer, at the 42 positions that the two share.
+ * This comparison is strict. Both sides are wireless keymaps that must be the
+ * same, so each position where they hold different bindings is a difference.
+ * This includes a position where the Corne holds `&trans` and the Sofle holds
+ * a key. The script does not compare the 18 positions that only the Sofle has.
+ * `compareAdj` gives the details.
+ *
  * The script also compares 12 encoder directions of the wireless Sofle, which
  * is 2 directions of 2 encoders on each of the 3 layers. Vial writes each
  * encoder as `[counterclockwise, clockwise]`, the left encoder first. ZMK
@@ -34,11 +43,11 @@
  * both directions to the next layer down, so they read as transparent.
  * `vialEncoders` and `layerEncoders` give the details.
  *
- * The rule is the same for both keyboards and for each encoder direction. A
- * position where the export holds a key and the wireless keymap holds
- * something else is a difference. A position where the export is transparent
- * and the wireless keymap holds a key is correct, and `--print` names it as
- * kept.
+ * The rule of the comparisons with the export is the same for both keyboards
+ * and for each encoder direction. A position where the export holds a key and
+ * the wireless keymap holds something else is a difference. A position where
+ * the export is transparent and the wireless keymap holds a key is correct,
+ * and `--print` names it as kept.
  *
  * The script compares the keymap only. It reads no timing value from either
  * side. The Sofle timing lives in the `settings` and `tap_dance` blocks of the
@@ -61,7 +70,9 @@
  * The report gives the Corne first, and then the wireless Sofle under its own
  * heading. Each line of differences on stderr names its keyboard. For the
  * wireless Sofle, an encoder direction counts as a position, with a name such
- * as `enc L cw`.
+ * as `enc L cw`. The comparison of the two `ADJ` layers comes last, under its
+ * own heading. Each of its lines of differences starts with `Sofle ADJ`, and
+ * it names the binding of the Corne and the binding of the Sofle.
  *
  * Three options change where the script looks. Each one takes the value that
  * follows it:
@@ -76,8 +87,10 @@
  *
  * The exit code is the answer, and each code means one thing:
  *
- *   0   Both wireless keymaps match the export at every compared position.
- *   1   One of them differs, or both do. The positions stand on stderr.
+ *   0   Both wireless keymaps match the export at every compared position, and
+ *       the two `ADJ` layers match at every shared position.
+ *   1   One of the comparisons differs, or more than one does. The positions
+ *       stand on stderr.
  *   2   The script could not answer, so nobody knows whether they match. Bad
  *       usage, a keymap of another shape, a missing or unreadable file, a
  *       keycode with no translation. The reason stands on stderr as one line.
@@ -1710,9 +1723,18 @@ export interface AdjComparison {
  *   does not hold 60.
  */
 export function compareAdj(corne: readonly string[], sofle: readonly string[]): AdjComparison {
-  void corne;
-  void sofle;
-  return { compared: SHARED_PER_LAYER, mismatches: [] };
+  if (corne.length !== SHARED_PER_LAYER) {
+    throw new Error(`layer ${ADJ_LAYER}, ${CORNE}: expected ${SHARED_PER_LAYER} bindings, got ${corne.length}`);
+  }
+  const shared = withContext(
+    () => sofleSharedBindings(sofle),
+    (message) => `layer ${ADJ_LAYER}, ${SOFLE}: ${message}`,
+  );
+  const mismatches: AdjDifference[] = [];
+  POSITION_NAMES.forEach((position, i) => {
+    if (corne[i] !== shared[i]) mismatches.push({ position, corne: corne[i], sofle: shared[i] });
+  });
+  return { compared: POSITION_NAMES.length, mismatches };
 }
 
 /** Every argument that names a mode or an option starts with these two marks. */
@@ -1751,8 +1773,8 @@ const NOT_AN_ERROR = "the run threw a value that is not an Error:";
 const USAGE = [
   `use ${CHECK_MODE}, ${PRINT_MODE}, or ${SELF_TEST_MODE}, ` +
     `with ${ROOT_OPTION} DIR, ${KEYMAP_OPTION} FILE, and ${SOFLE_KEYMAP_OPTION} FILE as you need`,
-  `exit ${EXIT_MATCH}: both wireless keymaps match the wired keymap. ` +
-    `exit ${EXIT_DIFFER}: one or both differ. ` +
+  `exit ${EXIT_MATCH}: both wireless keymaps match the wired keymap, and the two ${ADJ_LAYER} layers match. ` +
+    `exit ${EXIT_DIFFER}: a comparison differs. ` +
     `exit ${EXIT_BROKEN}: the script could not answer.`,
   `set ${STACK_VARIABLE} to see the stack of a failure.`,
 ].join("\n");
@@ -3592,6 +3614,12 @@ const SOFLE = "Sofle";
 /** The line that heads the part of the report about the wireless Sofle. */
 const SOFLE_HEADING = `--- wireless ${SOFLE} ---`;
 
+/**
+ * The line that heads the part of the report about the comparison of the Sofle
+ * `ADJ` layer with the Corne `ADJ` layer.
+ */
+const ADJ_HEADING = `--- wireless ${SOFLE} ${ADJ_LAYER} against the ${CORNE} ${ADJ_LAYER} ---`;
+
 /** The widths of the layer name and of the position name in a report line. */
 const LAYER_WIDTH = 4;
 const POSITION_WIDTH = 12;
@@ -3721,7 +3749,42 @@ function reportSofle(
 }
 
 /**
+ * Print what the comparison of the Sofle `ADJ` layer with the Corne `ADJ`
+ * layer found, under its own heading.
+ *
+ * Each line of differences on stderr starts with `Sofle ADJ` and names the
+ * binding of each keyboard, so a reader can tell it from a line of the two
+ * comparisons with the export.
+ *
+ * @param keymapPath The `corne.keymap` file.
+ * @param sofleKeymapPath The `sofle.keymap` file.
+ * @param adj The comparison of the two `ADJ` layers.
+ * @returns True when the two layers match at every shared position.
+ */
+function reportAdj(keymapPath: string, sofleKeymapPath: string, adj: AdjComparison): boolean {
+  console.log(`\n${ADJ_HEADING}`);
+  console.log(`${CORNE}: ${keymapPath}`);
+  console.log(`${SOFLE}: ${sofleKeymapPath}`);
+  console.log(`\ncompared ${adj.compared} shared positions on the ${ADJ_LAYER} layer`);
+  if (adj.mismatches.length === 0) {
+    console.log(`the ${SOFLE} ${ADJ_LAYER} and the ${CORNE} ${ADJ_LAYER} match at every shared position`);
+    return true;
+  }
+  console.error(
+    `\n${adj.mismatches.length} position(s) differ between the ${SOFLE} ${ADJ_LAYER} and the ${CORNE} ${ADJ_LAYER}:`,
+  );
+  for (const m of adj.mismatches) {
+    console.error(
+      `   ${SOFLE} ${ADJ_LAYER.padEnd(LAYER_WIDTH)} ${m.position.padEnd(POSITION_WIDTH)} ` +
+        `${CORNE} ${m.corne} / ${SOFLE} ${m.sofle}`,
+    );
+  }
+  return false;
+}
+
+/**
  * Read the three keymaps and compare each wireless keymap with the wired one.
+ * Then compare the Sofle `ADJ` layer with the Corne `ADJ` layer.
  *
  * The run reads and compares everything before it prints a line. So a keymap
  * that it cannot read or understand stops the run with one line and no half
@@ -3733,7 +3796,8 @@ function reportSofle(
  * @param print True to name every wireless-only binding that the comparison
  *   keeps.
  * @returns `EXIT_MATCH` when both wireless keymaps agree with the wired keymap
- *   at every compared position, and `EXIT_DIFFER` when any position differs.
+ *   at every compared position, and the two `ADJ` layers agree at every shared
+ *   position. `EXIT_DIFFER` when any position differs.
  * @throws If the comparison cannot be made: a directory with no export of this
  *   keyboard, a keymap of another shape, a keycode with no translation. The
  *   caller turns any of these into `EXIT_BROKEN`, which is never `EXIT_DIFFER`:
@@ -3771,10 +3835,12 @@ function run(root: string, keymapPath: string, sofleKeymapPath: string, print: b
       ENCODER_NAMES,
     ),
   }));
+  const adj = compareAdj(keymap[ADJ_LAYER], sofle.layers[ADJ_LAYER]);
 
   const corneMatches = reportCorne(exportPath, keymapPath, corneResults, print);
   const sofleMatches = reportSofle(exportPath, sofleKeymapPath, sofleResults, print);
-  return corneMatches && sofleMatches ? EXIT_MATCH : EXIT_DIFFER;
+  const adjMatches = reportAdj(keymapPath, sofleKeymapPath, adj);
+  return corneMatches && sofleMatches && adjMatches ? EXIT_MATCH : EXIT_DIFFER;
 }
 
 /**
