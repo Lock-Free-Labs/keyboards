@@ -346,6 +346,161 @@ const LAYER_PATTERN = /(\w+)\s*\{\s*display-name = "[^"]+";[\s\S]*?bindings = <(
 const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
 const LINE_COMMENT = /\/\/.*$/gm;
 
+/** The three kinds of value that a devicetree property can hold. */
+const CELLS = "cells";
+const STRING = "string";
+const BYTES = "bytes";
+
+/**
+ * One value of a devicetree property, as the file writes it.
+ *
+ * A cell array keeps each cell as a token of text. A parenthesized expression,
+ * such as `(GPIO_ACTIVE_HIGH | GPIO_PULL_UP)` or `LC(MINUS)`, is one token. A
+ * string keeps its escape sequences as the file writes them. A byte string
+ * holds one token of two hex digits for each byte.
+ */
+export type DevicetreeValue =
+  | { readonly kind: typeof CELLS; readonly cells: readonly string[] }
+  | { readonly kind: typeof STRING; readonly text: string }
+  | { readonly kind: typeof BYTES; readonly bytes: readonly string[] };
+
+/** One property of a devicetree node. */
+export interface DevicetreeProperty {
+  /** The name, such as `bindings` or `#binding-cells`. */
+  readonly name: string;
+  /**
+   * The values in file order. A boolean property, such as `global-quick-tap;`,
+   * holds no value.
+   */
+  readonly values: readonly DevicetreeValue[];
+  /** The line that holds the name. The first line of the file is line 1. */
+  readonly line: number;
+}
+
+/** One node of a devicetree. A top-level block is a node too. */
+export interface DevicetreeNode {
+  /**
+   * The name without its unit address. A root block has the name `/`. A
+   * reference override has the name that the file writes, such as `&sensors`.
+   */
+  readonly name: string;
+  /** The label before the name, such as `hm` in `hm: homerow_mods { ... };`. */
+  readonly label: string | undefined;
+  /** The text after the `@` of the name, such as `74` in `trackpad@74`. */
+  readonly unitAddress: string | undefined;
+  /** The properties in file order. */
+  readonly properties: readonly DevicetreeProperty[];
+  /** The child nodes in file order. */
+  readonly children: readonly DevicetreeNode[];
+  /** The line that holds the name. The first line of the file is line 1. */
+  readonly line: number;
+}
+
+/** What the reader found in one devicetree source. */
+export interface Devicetree {
+  /**
+   * Each top-level block, in file order: each root block `/ { ... };` and each
+   * reference override `&label { ... };`.
+   *
+   * The reader does not merge the blocks. The devicetree compiler merges them
+   * into one tree, and a merge must decide which of two values wins. The reader
+   * decides nothing that the file does not say. So a caller that looks for a
+   * node looks through every block.
+   */
+  readonly blocks: readonly DevicetreeNode[];
+  /** Each object-like `#define`, as its name and the text of its value. */
+  readonly defines: ReadonlyMap<string, string>;
+}
+
+/**
+ * Read devicetree source, such as a ZMK `.keymap` file or `.overlay` file.
+ *
+ * The reader works in two passes. The first pass removes the comments, the
+ * block form first and then the line form. It puts a space in place of each
+ * character of a comment and keeps each newline, so every line keeps its
+ * number. Then the first pass reads each preprocessor directive and puts an
+ * empty line in its place:
+ *
+ * - `#include` goes away. The reader does not open the file that it names.
+ * - `#define NAME VALUE` goes into `defines`. The reader puts the value in
+ *   place of the name nowhere, so a node name or a cell keeps the text that
+ *   the file writes.
+ * - `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`, and `#undef` stop
+ *   the read. The reader does not evaluate them, and a file read without them
+ *   is a file that nobody read.
+ * - Each other directive stops the read too.
+ *
+ * A directive is a line whose first non-blank character is `#`, and whose next
+ * word is the name of a directive, with no name character after it. So
+ * `#binding-cells = <2>;` is a property, not a directive, because `binding` is
+ * not the name of a directive. The C preprocessor makes the same decision when
+ * it reads devicetree source. A `\` at the end of a directive line joins the
+ * next line to it.
+ *
+ * The second pass reads the grammar:
+ *
+ * - a root block `/ { ... };` and a reference override `&label { ... };`
+ * - a node `[label:] name[@unit] { ... };`
+ * - a boolean property `name;`
+ * - a property with values `name = value[, value]*;`, where each value is a
+ *   cell array `<...>`, a string `"..."`, or a byte string `[...]`
+ *
+ * A property name or a node name holds letters, digits, and `,._+-#?@`. One
+ * node must not hold two properties with one name, or two child nodes with one
+ * name, because the devicetree compiler refuses both.
+ *
+ * @param source The whole text of the file.
+ * @returns The top-level blocks in file order, and the `#define` values.
+ * @throws If the text breaks the grammar, with the line and what the reader
+ *   expected there. The reader never skips text that it cannot read.
+ */
+export function readDevicetree(source: string): Devicetree {
+  void source;
+  return { blocks: [], defines: new Map() };
+}
+
+/**
+ * Turn a property of cell arrays into ZMK bindings.
+ *
+ * Each `&` reference starts a binding. The cells after it, up to the next
+ * reference, are its parameters. So `<&kp TAB &hm LCTRL A>` gives `kp TAB` and
+ * `hm LCTRL A`, and `<&msc SCRL_UP>, <&msc SCRL_DOWN>` gives `msc SCRL_UP` and
+ * `msc SCRL_DOWN`. A binding does not continue from one cell array into the
+ * next.
+ *
+ * @param property A property such as `bindings` or `sensor-bindings`.
+ * @returns One binding for each reference, without its `&`, with one space
+ *   between its words.
+ * @throws If the property holds no value, a value that is not a cell array, or
+ *   a cell array that does not start with a `&` reference.
+ */
+export function zmkBindings(property: DevicetreeProperty): string[] {
+  void property;
+  return [];
+}
+
+/**
+ * Read every layer of a ZMK keymap, for a keyboard of any shape.
+ *
+ * @param source The whole text of the keymap file, comments and all.
+ * @param layerNames Every layer name that the keymap must hold, in file order.
+ * @param perLayer The count of bindings that each layer must hold.
+ * @returns The bindings of each layer, by layer name, without a leading `&`.
+ * @throws If the file is not devicetree that the reader can read, or holds no
+ *   keymap node or more than one, or if a layer holds no `bindings` property,
+ *   or if the layers or the counts are not the ones given.
+ */
+function readKeymap(
+  source: string,
+  layerNames: readonly string[],
+  perLayer: number,
+): Record<string, string[]> {
+  void source;
+  void layerNames;
+  void perLayer;
+  return {};
+}
+
 /**
  * Read every layer of the ZMK keymap.
  *
@@ -621,6 +776,51 @@ function keymapFixture(
   return `/ {\n    keymap {\n        ${KEYMAP_NODE};\n\n${layers}\n    };\n};\n`;
 }
 
+/** One transparent binding, as a keymap writes it. */
+const TRANSPARENT_CELL = `&${TRANSPARENT}`;
+
+/** The given count of transparent bindings, as the cells of a cell array. */
+function transparentCells(count: number): string {
+  return Array.from({ length: count }, () => TRANSPARENT_CELL).join(" ");
+}
+
+/** A `bindings` property of the given count of transparent bindings. */
+function transparentBindings(count = SHARED_PER_LAYER): string {
+  return `bindings = <${transparentCells(count)}>;`;
+}
+
+/**
+ * A ZMK keymap fixture whose layers hold the text that `layer` gives.
+ *
+ * @param layer Gives the property text of the layer with the given name.
+ * @param before The text before the root block, such as directives.
+ * @param after The text after the root block, such as another block.
+ * @param names The layer names, in file order.
+ */
+function keymapWithLayers(
+  layer: (name: string) => string,
+  before = "",
+  after = "",
+  names: readonly string[] = CORNE_LAYERS,
+): string {
+  const layers = names.map((n) => `        ${n} {\n${layer(n)}\n        };`).join("\n\n");
+  return `${before}/ {\n    keymap {\n        ${KEYMAP_NODE};\n\n${layers}\n    };\n};\n${after}`;
+}
+
+/** The first property of the first node of the first block of the source. */
+function firstProperty(source: string): DevicetreeProperty {
+  const property = readDevicetree(source).blocks[0]?.children[0]?.properties[0];
+  if (property === undefined) throw new Error(`the test source holds no property: ${source}`);
+  return property;
+}
+
+/** The property of the node with the given name. A missing one throws. */
+function propertyNamed(node: DevicetreeNode, name: string): DevicetreeProperty {
+  const property = node.properties.find((p) => p.name === name);
+  if (property === undefined) throw new Error(`the test node ${node.name} holds no ${name}`);
+  return property;
+}
+
 /**
  * The paths this script really arrives under, measured on 2026-08-17 by
  * printing `process.argv[1]` and `fileURLToPath(import.meta.url)` from a copy
@@ -865,6 +1065,458 @@ function selfTest(): void {
       `a block comment ${what} is no binding`,
     );
   }
+
+  // The devicetree reader keeps each node and each property the file writes,
+  // in file order, with the line that holds it. One fixture holds each form of
+  // node and each kind of value.
+  const behaviors = readDevicetree(
+    [
+      "/ {",
+      "    behaviors {",
+      "        hm: homerow_mods@1 {",
+      '            compatible = "zmk,behavior-hold-tap";',
+      "            #binding-cells = <2>;",
+      "            global-quick-tap;",
+      "            bindings = <&kp>, <&kp>;",
+      "            data = [00 1f], [a0B1];",
+      '            labels = "a", "b";',
+      "        };",
+      "        second { };",
+      "        third { };",
+      "    };",
+      "};",
+    ].join("\n"),
+  );
+  assert.deepEqual(behaviors.blocks.map((b) => b.name), ["/"], "one root block, with the name /");
+  const behaviorsNode = behaviors.blocks[0].children[0];
+  assert.deepEqual(
+    behaviorsNode.children.map((c) => c.name),
+    ["homerow_mods", "second", "third"],
+    "the child nodes stand in file order",
+  );
+  const hm = behaviorsNode.children[0];
+  assert.deepEqual(
+    { name: hm.name, label: hm.label, unitAddress: hm.unitAddress, line: hm.line },
+    { name: "homerow_mods", label: "hm", unitAddress: "1", line: 3 },
+    "a node keeps its label, its name, and its unit address apart",
+  );
+  assert.deepEqual(
+    { label: behaviorsNode.label, unitAddress: behaviorsNode.unitAddress },
+    { label: undefined, unitAddress: undefined },
+    "a node with no label and no unit address holds neither",
+  );
+  assert.deepEqual(
+    hm.properties.map((p) => [p.name, p.line]),
+    [
+      ["compatible", 4],
+      ["#binding-cells", 5],
+      ["global-quick-tap", 6],
+      ["bindings", 7],
+      ["data", 8],
+      ["labels", 9],
+    ],
+    "the properties stand in file order, each with its own line",
+  );
+  assert.deepEqual(
+    hm.properties.map((p) => p.values),
+    [
+      [{ kind: STRING, text: "zmk,behavior-hold-tap" }],
+      [{ kind: CELLS, cells: ["2"] }],
+      [],
+      [
+        { kind: CELLS, cells: ["&kp"] },
+        { kind: CELLS, cells: ["&kp"] },
+      ],
+      [
+        { kind: BYTES, bytes: ["00", "1f"] },
+        { kind: BYTES, bytes: ["a0", "B1"] },
+      ],
+      [
+        { kind: STRING, text: "a" },
+        { kind: STRING, text: "b" },
+      ],
+    ],
+    "a value of each kind, a list of each kind, and a boolean property with no value",
+  );
+
+  // Every top-level block stays, in file order. A reference override is a
+  // block of its own, with the name the file writes. One fixture for each form
+  // an override arrives in: on one line, and over many lines with a child.
+  const blocks = readDevicetree(
+    [
+      "/ { a; };",
+      "&sensors { triggers-per-rotation = <30>; };",
+      "&i2c0 {",
+      '    status = "okay";',
+      "    trackpad@74 {",
+      "        reg = <0x74>;",
+      "    };",
+      "};",
+      "/ { b; };",
+    ].join("\n"),
+  ).blocks;
+  assert.deepEqual(
+    blocks.map((b) => [b.name, b.line, b.properties.map((p) => p.name), b.children.map((c) => c.name)]),
+    [
+      ["/", 1, ["a"], []],
+      ["&sensors", 2, ["triggers-per-rotation"], []],
+      ["&i2c0", 3, ["status"], ["trackpad"]],
+      ["/", 9, ["b"], []],
+    ],
+    "the root blocks and the reference overrides stay apart, in file order",
+  );
+  assert.deepEqual(
+    blocks[1].properties[0].values,
+    [{ kind: CELLS, cells: ["30"] }],
+    "a root-level override on one line keeps its value",
+  );
+  assert.equal(blocks[2].children[0].unitAddress, "74", "a node inside an override keeps its unit address");
+
+  // A cell array keeps each cell as one token. A parenthesized expression is
+  // one token, however many words and lines it spans. One fixture for each
+  // form a cell arrives in.
+  const cellForms: readonly (readonly [string, string, readonly string[]])[] = [
+    ["plain cells", "<&kp TAB>", ["&kp", "TAB"]],
+    ["cells over many lines", "<\n&kp TAB\n        &mo 1\n>", ["&kp", "TAB", "&mo", "1"]],
+    ["a call", "<&kp LC(MINUS)>", ["&kp", "LC(MINUS)"]],
+    ["a call inside a call", "<&kp LC(LG(UP))>", ["&kp", "LC(LG(UP))"]],
+    [
+      "an expression in parentheses",
+      "<&gpio0 5 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>",
+      ["&gpio0", "5", "(GPIO_ACTIVE_HIGH | GPIO_PULL_UP)"],
+    ],
+    ["an expression over two lines", "<(GPIO_ACTIVE_HIGH |\n        GPIO_PULL_UP)>", ["(GPIO_ACTIVE_HIGH | GPIO_PULL_UP)"]],
+    ["an empty cell array", "<>", []],
+  ];
+  for (const [what, value, cells] of cellForms) {
+    assert.deepEqual(
+      firstProperty(`/ { n { p = ${value}; }; };`).values,
+      [{ kind: CELLS, cells }],
+      what,
+    );
+  }
+
+  // Each object-like #define goes into the map, and each #include goes away.
+  // One fixture for each form a directive arrives in.
+  const defineForms: readonly (readonly [string, string, readonly (readonly [string, string])[]])[] = [
+    ["a plain define", "#define LOWER 1\n/ { };", [["LOWER", "1"]]],
+    ["a tab and extra blanks", "#define\tRAISE   2  \n/ { };", [["RAISE", "2"]]],
+    ["a blank between # and the word", "#  define ADJUST 3\n/ { };", [["ADJUST", "3"]]],
+    ["an indented define", "    #define DEF 0\n/ { };", [["DEF", "0"]]],
+    ["a define with no value", "#define TRACKPAD_WIN_MODE\n/ { };", [["TRACKPAD_WIN_MODE", ""]]],
+    ["a value of many words", "#define CHORD LC(LS(A))   B\n/ { };", [["CHORD", "LC(LS(A)) B"]]],
+    ["a define over two lines", "#define LONG \\\n    4\n/ { };", [["LONG", "4"]]],
+    ["a define inside a node", "/ {\n#define INSIDE 5\n    n { };\n};", [["INSIDE", "5"]]],
+    ["the same define twice, with one value", "#define X 1\n#define X 1\n/ { };", [["X", "1"]]],
+    ["a define with Windows line ends", "#define CRLF 6\r\n/ { };\r\n", [["CRLF", "6"]]],
+    ["an include of each form", '#include <a.dtsi>\n#include "b.h"\n#include<c.h>\n/ { };', []],
+  ];
+  for (const [what, source, defines] of defineForms) {
+    const read = readDevicetree(source);
+    assert.deepEqual([...read.defines], defines, `${what}: the defines`);
+    assert.deepEqual(read.blocks.map((b) => b.name), ["/"], `${what}: the directive leaves the block alone`);
+  }
+  assert.deepEqual(
+    readDevicetree("#define DEF 0\n/ {\n    DEF { };\n};").blocks[0].children.map((c) => c.name),
+    ["DEF"],
+    "a node keeps the name the file writes, even when a #define carries that name",
+  );
+
+  // MUTATION: a property whose name starts with `#` is a property, not a
+  // directive, wherever it stands. A name that starts with the word of a
+  // directive is still a property, as long as a name character follows it.
+  const hashProperties: readonly (readonly [string, string, string])[] = [
+    ["#binding-cells", "#binding-cells = <2>;", "#binding-cells"],
+    ["#sensor-binding-cells", "#sensor-binding-cells = <0>;", "#sensor-binding-cells"],
+    ["#address-cells", "#address-cells = <1>;", "#address-cells"],
+    ["a name that starts with #if", "#if-cells = <1>;", "#if-cells"],
+    ["a name that starts with #define", "#define-cells = <1>;", "#define-cells"],
+    ["a name after another property on its line", 'compatible = "x"; #binding-cells = <0>;', "#binding-cells"],
+  ];
+  for (const [what, text, name] of hashProperties) {
+    const node = readDevicetree(`/ {\n    n {\n        ${text}\n    };\n};\n`).blocks[0].children[0];
+    assert.ok(
+      node.properties.some((p) => p.name === name),
+      `${what} is a property of the node, not a directive`,
+    );
+  }
+
+  // MUTATION: the reader evaluates no conditional directive, so each one must
+  // stop the read and name its line. A keymap read past an #ifdef is a keymap
+  // that nobody read. One fixture for each directive and each form of it.
+  const unreadDirectives: readonly (readonly [string, RegExp])[] = [
+    ["#if CONFIG_X", /devicetree line 2: the reader does not evaluate #if\b/],
+    ["#ifdef TRACKPAD_WIN_MODE", /devicetree line 2: the reader does not evaluate #ifdef/],
+    ["#ifndef X", /devicetree line 2: the reader does not evaluate #ifndef/],
+    ["#elif 1", /devicetree line 2: the reader does not evaluate #elif/],
+    ["#else", /devicetree line 2: the reader does not evaluate #else/],
+    ["#endif", /devicetree line 2: the reader does not evaluate #endif/],
+    ["#undef X", /devicetree line 2: the reader does not evaluate #undef/],
+    ["#if(X)", /devicetree line 2: the reader does not evaluate #if\b/],
+    ["        #  ifdef X", /devicetree line 2: the reader does not evaluate #ifdef/],
+    ["#pragma once", /devicetree line 2: the reader does not support #pragma/],
+    ["#error stop", /devicetree line 2: the reader does not support #error/],
+    ["#define TWICE(x) x", /devicetree line 2: .*function-like #define TWICE/],
+    ["#define", /devicetree line 2: expected a macro name after #define/],
+    ["#define 3 x", /devicetree line 2: expected a macro name after #define, found "3"/],
+  ];
+  for (const [directive, message] of unreadDirectives) {
+    assert.throws(
+      () => readDevicetree(`/ {\n${directive}\n    n { };\n};`),
+      message,
+      `${directive.trim()} stops the read`,
+    );
+  }
+  assert.throws(
+    () => readDevicetree("#define X 1\n#define X 2\n/ { };"),
+    /devicetree line 2: #define X again/,
+    "a second value for one name stops the read, because nobody knows which one a use meant",
+  );
+  assert.throws(
+    () => readDevicetree("/ { };\n#define X \\"),
+    /devicetree line 2: expected a line after the "\\"/,
+    "a directive that continues past the end of the file stops the read",
+  );
+
+  // MUTATION: text that breaks the grammar must stop the read and name its
+  // line. A reader that skips what it cannot read reports "clean" for a keymap
+  // nobody read. One fixture for each form a syntax error arrives in.
+  const syntaxErrors: readonly (readonly [string, string, RegExp])[] = [
+    ["a property with no ;", "/ {\n    a = <1>\n    b = <2>;\n};", /devicetree line 3: expected "," or ";" after a value of a, found "b"/],
+    ["a node with no ; after its }", "/ {\n    n {\n    }\n    m { };\n};", /devicetree line 4: expected ";" after the "}" of the node n, found "m"/],
+    ["a block with no ; after its }", "/ {\n}\n", /devicetree line 3: expected ";" after the "}" of the node \/, found the end of the file/],
+    ["a node with no }", "/ {\n    n {\n        a;\n};\n", /devicetree line 5: expected "}" to close the node \/ from line 1, found the end of the file/],
+    ["an extra }", "/ {\n};\n};\n", /devicetree line 3: expected "\/ \{" or "&label \{" to start a block, found "}"/],
+    ["text outside every block", "nothing here", /devicetree line 1: expected "\/ \{" or "&label \{" to start a block, found "nothing"/],
+    ["a property outside every block", "#binding-cells = <2>;", /devicetree line 1: expected "\/ \{" or "&label \{"/],
+    ["a directive of the compiler", "/dts-v1/;\n/ { };", /devicetree line 1: expected "\{" after "\/", found "dts-v1"/],
+    ["an & with no label", "& { };", /devicetree line 1: expected a label after "&", found "\{"/],
+    ["an override with no {", "&sensors triggers;", /devicetree line 1: expected "\{" after "&sensors", found "triggers"/],
+    ["a cell array with no >", "/ {\n    a = <1 2;\n};", /devicetree line 2: expected ">" to close the cell array of a from line 2, found ";"/],
+    ["a cell array cut off by the end of the file", "/ {\n    a = <1", /devicetree line 2: expected ">" to close the cell array of a from line 2, found the end of the file/],
+    ["a ( with no )", "/ {\n    a = <LC(A>;\n};\n", /devicetree line 4: expected "\)" to close the parenthesis from line 2, found the end of the file/],
+    ["a ) with no (", "/ {\n    a = <A)>;\n};", /devicetree line 2: expected "\(" before "\)" in the cell array of a, found "\)"/],
+    ["a string with no end", '/ {\n    a = "open;\n};\n', /devicetree line 4: expected '"' to close the string of a from line 2, found the end of the file/],
+    ["a byte string with no ]", "/ {\n    a = [00;\n};\n", /devicetree line 4: expected "]" to close the byte string of a from line 2, found the end of the file/],
+    ["a byte string of an odd count of digits", "/ {\n    a = [0];\n};", /devicetree line 2: expected pairs of hex digits in the byte string of a, found "0"/],
+    ["a byte string that is not hex", "/ {\n    a = [zz];\n};", /devicetree line 2: expected pairs of hex digits in the byte string of a, found "zz"/],
+    ["a value of no kind", "/ {\n    a = 3;\n};", /devicetree line 2: expected "<", '"', or "\[" to start a value of a, found "3"/],
+    ["a node with no name", "/ {\n    { };\n};", /devicetree line 2: expected a property, a node, or "}" in the node \/, found "\{"/],
+    ["a name with no =, ;, or {", "/ {\n    a b;\n};", /devicetree line 2: expected "=", ";", or "\{" after a, found "b"/],
+    ["a label that starts with a digit", "/ {\n    1x: n { };\n};", /devicetree line 2: expected a label of letters, digits, and "_" before ":", found "1x"/],
+    ["a label with no node name", "/ {\n    l: { };\n};", /devicetree line 2: expected a node name after the label l, found "\{"/],
+    ["a label on a property", "/ {\n    l: p = <1>;\n};", /devicetree line 2: expected "\{" after the node name p, found "="/],
+    ["an @ with no unit address", "/ {\n    n@ { };\n};", /devicetree line 2: expected a node name and a unit address around "@", found "n@"/],
+    ["an @ with no node name", "/ {\n    @1 { };\n};", /devicetree line 2: expected a node name and a unit address around "@", found "@1"/],
+    ["one property twice in one node", "/ {\n    a;\n    a = <1>;\n};", /devicetree line 3: the node \/ holds the property a twice, on line 2 and line 3/],
+    ["one node twice in one node", "/ {\n    n@1 { };\n    n@1 { };\n};", /devicetree line 3: the node \/ holds the node n@1 twice, on line 2 and line 3/],
+    ["an error after a comment of many lines", "/*\n * one\n * two\n */\n// three\n/ {\n    a = <1>\n};", /devicetree line 8: expected "," or ";"/],
+    ["an error after a define of two lines", "#define LONG \\\n    4\n/ {\n    a = <1>\n};", /devicetree line 5: expected "," or ";"/],
+    ["an error after an include", "#include <a.h>\n/ {\n    a = <1>\n};", /devicetree line 4: expected "," or ";"/],
+  ];
+  for (const [what, source, message] of syntaxErrors) {
+    assert.throws(() => readDevicetree(source), message, `${what} stops the read and names the line`);
+  }
+
+  // Two nodes with one name but other unit addresses are two nodes.
+  assert.deepEqual(
+    readDevicetree("/ {\n    n@1 { };\n    n@2 { };\n};").blocks[0].children.map((c) => c.unitAddress),
+    ["1", "2"],
+    "a unit address tells two nodes of one name apart",
+  );
+  assert.deepEqual(
+    readDevicetree("/ {\r\n    a = <1>;\r\n};\r\n").blocks[0].properties.map((p) => [p.name, p.line]),
+    [["a", 2]],
+    "Windows line ends read the same as plain ones",
+  );
+
+  // A property of cell arrays turns into ZMK bindings, one for each `&`
+  // reference. One fixture for each form a bindings property arrives in.
+  const bindingForms: readonly (readonly [string, string, readonly string[]])[] = [
+    ["one cell array of many bindings", "<&kp TAB &hm LCTRL A &mo 1>", ["kp TAB", "hm LCTRL A", "mo 1"]],
+    ["two cell arrays", "<&msc SCRL_UP>, <&msc SCRL_DOWN>", ["msc SCRL_UP", "msc SCRL_DOWN"]],
+    ["bindings over many lines", "<\n&kp TAB     &kp Q\n        &trans\n>", ["kp TAB", "kp Q", "trans"]],
+    ["a binding with no parameter in each cell array", "<&kp>, <&kp>", ["kp", "kp"]],
+    ["a parameter in parentheses", "<&kp LC(MINUS)>, <&kp LC(LG(UP))>", ["kp LC(MINUS)", "kp LC(LG(UP))"]],
+    [
+      "two cell arrays over many lines",
+      "\n    <&inc_dec_kp LEFT_ARROW RIGHT_ARROW>,\n    <&inc_dec_kp UP_ARROW DOWN_ARROW>",
+      ["inc_dec_kp LEFT_ARROW RIGHT_ARROW", "inc_dec_kp UP_ARROW DOWN_ARROW"],
+    ],
+  ];
+  for (const [what, value, bindings] of bindingForms) {
+    assert.deepEqual(zmkBindings(firstProperty(`/ { n { p = ${value}; }; };`)), bindings, what);
+  }
+
+  // A behavior node of a sensor holds two cell arrays in its `bindings`, one for
+  // each direction. Both must read back, and the node's other properties too.
+  const scrollEncoder = readDevicetree(
+    [
+      "/ {",
+      "    behaviors {",
+      "        scroll_enc: scroll_enc {",
+      '            compatible = "zmk,behavior-sensor-rotate";',
+      "            #sensor-binding-cells = <0>;",
+      "            bindings = <&msc SCRL_UP>, <&msc SCRL_DOWN>;",
+      "            tap-ms = <30>;",
+      "        };",
+      "    };",
+      "};",
+    ].join("\n"),
+  ).blocks[0].children[0].children[0];
+  assert.equal(scrollEncoder.label, "scroll_enc", "the behavior keeps its label");
+  assert.deepEqual(
+    zmkBindings(propertyNamed(scrollEncoder, "bindings")),
+    ["msc SCRL_UP", "msc SCRL_DOWN"],
+    "a two-array bindings property of a behavior reads back as two bindings",
+  );
+  assert.deepEqual(
+    [propertyNamed(scrollEncoder, "#sensor-binding-cells").values, propertyNamed(scrollEncoder, "tap-ms").values],
+    [[{ kind: CELLS, cells: ["0"] }], [{ kind: CELLS, cells: ["30"] }]],
+    "the other properties of the behavior read back too",
+  );
+
+  // MUTATION: a bindings property that is not a list of `&` references must
+  // stop the run. A parameter with no behavior would join the binding before
+  // it, and the count would hide the damage. One fixture for each form.
+  const badBindings: readonly (readonly [string, string, RegExp])[] = [
+    ["a cell array that starts with a parameter", " = <kp TAB>", /holds a cell array that starts with "kp", not with a & reference/],
+    ["a cell array that starts with a number", " = <1 2>", /holds a cell array that starts with "1", not with a & reference/],
+    ["a second cell array that starts with a parameter", " = <&kp A>, <B>", /holds a cell array that starts with "B", not with a & reference/],
+    ["an empty cell array", " = <>", /holds a cell array that starts with nothing, not with a & reference/],
+    ["a string", ' = "kp TAB"', /holds a string, not a cell array/],
+    ["a byte string", " = [00]", /holds a byte string, not a cell array/],
+    ["a boolean property", "", /holds no value/],
+    ["an & with no label", " = <& kp TAB>", /holds the reference "&", which names no label/],
+    ["an & with a label that starts with a digit", " = <&1x TAB>", /holds the reference "&1x", which names no label/],
+  ];
+  for (const [what, value, message] of badBindings) {
+    assert.throws(
+      () => zmkBindings(firstProperty(`/ {\n    n {\n        p${value};\n    };\n};`)),
+      new RegExp(`devicetree line 3: p ${message.source}`),
+      `${what} is no list of bindings`,
+    );
+  }
+
+  // The layer properties can stand in any order, and a layer needs no name for
+  // display. A layer that holds `sensor-bindings` must still give its own 42
+  // bindings, wherever the sensor property stands. One fixture for each form.
+  const sensorOnOneLine = "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &inc_dec_kp UP DOWN>;";
+  const sensorOnManyLines =
+    "sensor-bindings =\n    <&inc_dec_kp LEFT_ARROW RIGHT_ARROW>,\n    <&inc_dec_kp UP_ARROW DOWN_ARROW>;";
+  const layerForms: readonly (readonly [string, string])[] = [
+    ["sensor-bindings before bindings", `${sensorOnOneLine}\n${transparentBindings()}`],
+    ["sensor-bindings of two cell arrays before bindings", `${sensorOnManyLines}\n${transparentBindings()}`],
+    ["sensor-bindings after bindings", `${transparentBindings()}\n${sensorOnOneLine}`],
+    ["sensor-bindings and bindings on one line", `${sensorOnOneLine} ${transparentBindings()}`],
+    ["no display-name", transparentBindings()],
+    ["display-name after bindings", `${transparentBindings()}\ndisplay-name = "Base";`],
+  ];
+  for (const [what, text] of layerForms) {
+    const layers = parseKeymap(keymapWithLayers(() => text));
+    assert.deepEqual(Object.keys(layers), [...CORNE_LAYERS], `${what}: all 5 layers`);
+    assert.deepEqual(layers.DEF, blankLayer(), `${what}: the layer gives its own 42 bindings`);
+  }
+
+  // A whole keymap file holds more than the keymap node. A behavior before it
+  // holds `bindings` of its own, a conditional layer after it holds cells, and
+  // directives and overrides stand around it. None of them is a layer.
+  const wholeFile = keymapWithLayers(
+    () => transparentBindings(),
+    [
+      "#include <behaviors.dtsi>",
+      "#define NAV 1",
+      "&sensors { triggers-per-rotation = <30>; };",
+      "/ {",
+      "    behaviors {",
+      "        hm: homerow_mods {",
+      '            compatible = "zmk,behavior-hold-tap";',
+      "            #binding-cells = <2>;",
+      "            bindings = <&kp>, <&kp>;",
+      "        };",
+      "    };",
+      "};",
+      "",
+    ].join("\n"),
+    [
+      "/ {",
+      "    conditional_layers {",
+      '        compatible = "zmk,conditional-layers";',
+      "        l3 {",
+      "            if-layers = <1 2>;",
+      "            then-layer = <3>;",
+      "        };",
+      "    };",
+      "};",
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual(Object.keys(parseKeymap(wholeFile)), [...CORNE_LAYERS], "the other nodes of the file are no layers");
+  assert.deepEqual(parseKeymap(wholeFile).NAV, blankLayer(), "a #define of a layer name leaves the layer alone");
+
+  // MUTATION: a layer that holds no bindings must stop the run and name the
+  // layer. It must never read `sensor-bindings` in place of `bindings`.
+  assert.throws(
+    () => parseKeymap(keymapWithLayers((n) => (n === "NAV" ? sensorOnOneLine : transparentBindings()))),
+    /layer NAV: no bindings property/,
+    "a layer with sensor-bindings and no bindings stops the run",
+  );
+  assert.throws(
+    () => parseKeymap(keymapWithLayers((n) => (n === "SYM" ? 'display-name = "Symbols";' : transparentBindings()))),
+    /layer SYM: no bindings property/,
+    "a layer with no property of bindings at all stops the run",
+  );
+
+  // MUTATION: two keymap nodes are two answers, and the run must not pick one.
+  const secondKeymapLine = keymapFixture().split("\n").length + 1;
+  assert.throws(
+    () => parseKeymap(keymapFixture() + keymapFixture()),
+    new RegExp(`2 nodes carry ${KEYMAP_NODE}, on lines 2 and ${secondKeymapLine}`),
+    "two keymap nodes stop the run",
+  );
+
+  // MUTATION: a keymap that the reader cannot read must stop the run with the
+  // line, and say that the format changed. One fixture for each place a break
+  // can stand: the grammar, a directive, and the bindings of a layer.
+  const unreadKeymaps: readonly (readonly [string, string, RegExp])[] = [
+    [
+      "a layer with no ; after its bindings",
+      keymapWithLayers(() => "bindings = <&trans>"),
+      /devicetree line \d+: expected "," or ";" .*did the keymap format change/,
+    ],
+    ["a conditional directive", `#ifdef X\n${keymapFixture()}`, /devicetree line 1: .*#ifdef.*did the keymap format change/],
+    [
+      "bindings that start with a parameter",
+      keymapWithLayers(() => `bindings = <${TRANSPARENT} ${transparentCells(SHARED_PER_LAYER - 1)}>;`),
+      /layer DEF: devicetree line \d+: bindings holds a cell array that starts with "trans"/,
+    ],
+  ];
+  for (const [what, source, message] of unreadKeymaps) {
+    assert.throws(() => parseKeymap(source), message, `${what} stops the run`);
+  }
+
+  // The same reader serves a keymap of another shape, with other layer names
+  // and 60 bindings on each layer. The Corne is one call of it.
+  const wideCount = 60;
+  const wide = keymapWithLayers(() => transparentBindings(wideCount), "", "", ["BASE", "LOWER"]);
+  assert.deepEqual(
+    readKeymap(wide, ["BASE", "LOWER"], wideCount),
+    {
+      BASE: Array.from({ length: wideCount }, () => TRANSPARENT),
+      LOWER: Array.from({ length: wideCount }, () => TRANSPARENT),
+    },
+    "a keymap of other layers and 60 bindings each",
+  );
+  assert.throws(
+    () => readKeymap(wide, ["BASE", "LOWER"], SHARED_PER_LAYER),
+    /layer BASE: expected 42 bindings, got 60/,
+    "the count is the caller's, not the Corne's",
+  );
+  assert.throws(
+    () => readKeymap(wide, CORNE_LAYERS, wideCount),
+    /expected the layers DEF, NAV, SYM, ADJ, EXTRA, found BASE, LOWER/,
+    "the layer names are the caller's, not the Corne's",
+  );
 
   // A new reachable Sofle layer must show up, so nobody compares half a keymap.
   assert.deepEqual(layerReferences([vilLayer("MO(2)"), vilLayer("MO(3)")]), [2, 3], "layers reached");
