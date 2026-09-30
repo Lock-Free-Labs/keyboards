@@ -1,6 +1,6 @@
 #!/usr/bin/env -S npx tsx
 /**
- * Say whether the README's claims about the wired keyboards match the tree.
+ * Say whether the README's claims about the keyboard builds match the tree.
  *
  * `README.md` names the wired keyboards that it documents, the bootloader of
  * each one, and the firmware file that each build leaves.
@@ -19,6 +19,14 @@
  * keyboard of the build script, because other claims of the README reach wider
  * than the table. The two-file count is one of them: it counts every keyboard
  * that gives a left file and a right file, with a row or without one.
+ *
+ * The two-file count also holds the wireless Corne and the wireless Sofle,
+ * which are no keyboards of the build script. Each one runs ZMK, and GitHub
+ * Actions builds it. The `build.yaml` of `zmk-config-corne` and the one of
+ * `zmk-config-sofle` give the shields of each build. A ZMK keyboard gives two
+ * files when its own `build.yaml` holds the shield of each half. The wired
+ * Sofle, `sofle` in the build script, gives one file. So each Sofle bullet
+ * says "wired" or "wireless", and a bare "Sofle" stops the run.
  *
  * One difference matters more than the rest. "Two builds" and "two files" are
  * different properties. A ChibiOS board compiles the side into the firmware, so
@@ -48,9 +56,9 @@
  * Two options change what the script reads. Each one takes the value that
  * follows it:
  *
- *   --root DIR      The directory that holds `vial-qmk/` and
- *                   `zmk-config-corne/`. It defaults to the parent directory of
- *                   this script.
+ *   --root DIR      The directory that holds `vial-qmk/`, `zmk-config-corne/`,
+ *                   and `zmk-config-sofle/`. It defaults to the parent
+ *                   directory of this script.
  *   --branch NAME   The `vial-qmk` branch that the claims describe. It defaults
  *                   to `vial`.
  *
@@ -64,10 +72,11 @@
  *   0   Every claim matches the tree.
  *   1   A claim differs. The claims stand on stderr, each with its README line.
  *   2   The script could not answer, so nobody knows whether the claims match.
- *       Bad usage, a missing repository, a branch that does not resolve, a
- *       keyboard of the build script in neither list of the scope, a bootloader
- *       with no known firmware format, a table of another shape. The reason
- *       stands on stderr as one line.
+ *       Bad usage, a missing repository, a `build.yaml` that is absent or that
+ *       cannot be read, a branch that does not resolve, a keyboard of the build
+ *       script in neither list of the scope, a bootloader with no known
+ *       firmware format, a table of another shape. The reason stands on stderr
+ *       as one line.
  *
  * A caller must be able to tell 1 from 2: a wrong README is a README to fix,
  * and a script that could not answer is a script to fix. So no failure of the
@@ -77,8 +86,10 @@
  * The script fails closed. It reports "clean" for nothing that it could not
  * read. A keyboard in neither list of the scope, a row for a keyboard that
  * nobody builds, a bootloader that maps to no firmware format, a `build.yaml`
- * with no shield, a table of another shape: each one stops the run with exit
- * code 2 and names what it could not resolve.
+ * that is absent, cannot be read, or names no shield, a table of another shape:
+ * each one stops the run with exit code 2 and names what it could not resolve.
+ * The message of a `build.yaml` failure names `--root`, because the wrong root
+ * is the usual cause.
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -98,9 +109,6 @@ const README_NAME = "README.md";
 
 /** The `vial-qmk` branch that the README describes. */
 const DEFAULT_BRANCH = "vial";
-
-/** The two shields that give the wireless Corne a file for each half. */
-const CORNE_SHIELDS = ["corne_left", "corne_right"] as const;
 
 /** The extensions that a QMK build writes, and that the README names. */
 const FIRMWARE_EXTENSIONS = ["uf2", "hex", "bin"] as const;
@@ -221,9 +229,12 @@ const TWO_FILE_ANCHOR = /^(\S+) of my keyboards give two files:$/;
 const NUMBER_WORDS = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"] as const;
 
 /**
- * The wireless Corne, which is no keyboard of `build-my-keyboard.sh`. It runs
- * ZMK, and GitHub Actions builds it. `zmk-config-corne/build.yaml` holds the
- * shields that give it a file for each half.
+ * The wireless Corne and the wireless Sofle, which are no keyboards of
+ * `build-my-keyboard.sh`. Each one runs ZMK, and GitHub Actions builds it.
+ *
+ * Neither name is the name of a keyboard of the build script. The wired Sofle
+ * is `sofle` there, so the wireless Sofle takes `zmk-sofle` here, and the two
+ * never share a bullet or a difference. The self-test proves it.
  */
 const ZMK_CORNE = "zmk-corne";
 const ZMK_SOFLE = "zmk-sofle";
@@ -238,7 +249,18 @@ export interface ZmkKeyboard {
   readonly halves: readonly [string, string];
 }
 
-const ZMK_KEYBOARDS: readonly ZmkKeyboard[] = [{ name: ZMK_CORNE, repository: ZMK_CORNE_DIR, halves: CORNE_SHIELDS }];
+/**
+ * Every ZMK keyboard, in the order that the two-file count gives them.
+ *
+ * The `build.yaml` of each repository holds the shields that GitHub Actions
+ * builds. A keyboard gives a file for each half when its own matrix holds both
+ * of its halves. A shield in the matrix of another repository counts for
+ * nothing.
+ */
+const ZMK_KEYBOARDS: readonly ZmkKeyboard[] = [
+  { name: ZMK_CORNE, repository: ZMK_CORNE_DIR, halves: ["corne_left", "corne_right"] },
+  { name: ZMK_SOFLE, repository: ZMK_SOFLE_DIR, halves: ["sofle_left", "sofle_right"] },
+];
 
 /** The build matrix of one ZMK keyboard, as its `build.yaml` gives it. */
 export interface ZmkMatrix {
@@ -252,12 +274,17 @@ export interface ZmkMatrix {
  * The name that each bullet of the two-file section writes in bold, mapped onto
  * the keyboard that it names. A bold name outside this table stops the run,
  * because a bullet that nobody can resolve is a bullet that nobody checked.
+ *
+ * I own two Cornes and two Sofles. So each of those names carries "wired" or
+ * "wireless", and a bare "Corne" or "Sofle" stops the run. The wired Sofle
+ * gives one file, and the wireless Sofle gives two.
  */
 const BULLET_NAMES: Record<string, string> = {
   "wireless Corne": ZMK_CORNE,
+  "wireless Sofle": ZMK_SOFLE,
   Totem: "totem",
   "wired Corne": "crkbd",
-  Sofle: "sofle",
+  "wired Sofle": "sofle",
   Lotus58: "lotus58",
   Lily58: "lily58",
 };
@@ -538,12 +565,14 @@ export function qmkField(source: string, field: string): string | undefined {
 }
 
 /**
- * Read every shield name of the ZMK build matrix.
+ * Read every shield name of one ZMK build matrix.
  *
- * @param source The whole text of `zmk-config-corne/build.yaml`.
+ * @param source The whole text of a `build.yaml`, such as
+ *   `zmk-config-sofle/build.yaml`.
+ * @param file The path of that `build.yaml`, for the message of a failure.
  * @returns Every word of every `shield:` line, with no repeats.
  * @throws If the file names no shield. A build matrix that nobody read gives
- *   the wireless Corne no place in the two-file count.
+ *   its keyboard no place in the two-file count.
  */
 export function shieldNames(source: string, file: string): string[] {
   const found = new Set<string>();
@@ -552,34 +581,55 @@ export function shieldNames(source: string, file: string): string[] {
       if (word.length > 0) found.add(word);
     }
   }
-  if (found.size === 0) throw new Error(`${join(ZMK_CORNE_DIR, BUILD_YAML)} names no shield — did it change shape?`);
+  if (found.size === 0) throw new Error(`${file} names no shield — did it change shape?`);
   return [...found];
 }
 
 /**
- * Say whether the ZMK build matrix gives the Corne a file for each half.
+ * Say whether a ZMK build matrix gives its keyboard a file for each half.
  *
  * @param matrix The build matrix of one ZMK keyboard.
- * @returns True when the matrix holds both the left shield and the right one.
+ * @returns True when the matrix holds both halves of its own keyboard.
  */
 export function zmkGivesTwoFiles(matrix: ZmkMatrix): boolean {
-  return CORNE_SHIELDS.every((shield) => matrix.shields.includes(shield));
+  return matrix.keyboard.halves.every((shield) => matrix.shields.includes(shield));
 }
+
+/** The error codes of a read that finds no file at the path. */
+const ABSENT_CODES = ["ENOENT", "ENOTDIR"];
 
 /**
  * Read the build matrix of every ZMK keyboard.
  *
- * @param root The directory that holds the ZMK repositories.
- * @returns One build matrix for each ZMK keyboard.
- * @throws If a `build.yaml` is absent.
+ * The wrong `--root` is the usual cause of a failure here. A worktree of this
+ * repository holds no child repository, so a run from a worktree without
+ * `--root` finds no `build.yaml`. So each message names `--root`.
+ *
+ * @param root The directory that holds `zmk-config-corne/` and
+ *   `zmk-config-sofle/`.
+ * @returns One build matrix for each keyboard of `ZMK_KEYBOARDS`, in that
+ *   order.
+ * @throws If a `build.yaml` is absent, if it cannot be read, or if it names no
+ *   shield. A matrix that nobody read gives its keyboard no place in the count,
+ *   and the check then reports clean for the wrong reason.
  */
 export function readZmkMatrices(root: string): ZmkMatrix[] {
   return ZMK_KEYBOARDS.map((keyboard) => {
     const path = join(root, keyboard.repository, BUILD_YAML);
-    if (!existsSync(path)) {
-      throw new Error(`${path} is absent — give the directory that holds ${keyboard.repository} with ${ROOT_OPTION}`);
+    let source: string;
+    try {
+      source = readFileSync(path, "utf8");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "an unknown error";
+      if (ABSENT_CODES.includes(code)) {
+        throw new Error(`${path} is absent — give the directory that holds ${keyboard.repository} with ${ROOT_OPTION}`);
+      }
+      throw new Error(
+        `${path} cannot be read (${code}) — give the directory that holds a readable ${keyboard.repository} ` +
+          `with ${ROOT_OPTION}`,
+      );
     }
-    return { keyboard, shields: shieldNames(readFileSync(path, "utf8"), join(keyboard.repository, BUILD_YAML)) };
+    return { keyboard, shields: shieldNames(source, join(keyboard.repository, BUILD_YAML)) };
   });
 }
 
@@ -779,16 +829,19 @@ export function hasSidedName(firmware: readonly string[]): boolean {
 /**
  * Give every keyboard that leaves a file for each half.
  *
- * The wireless Corne comes from the ZMK build matrix, and each wired keyboard
- * comes from its own build. Every keyboard of `build-my-keyboard.sh` reaches
- * this list, because the count sentence of the README counts the keyboards that
- * give two files. A keyboard with no row in the keyboard table gives two files
- * all the same, and the reader who remembers two files needs its name.
+ * Each ZMK keyboard comes from the build matrix of its own repository, and each
+ * wired keyboard comes from its own build. Every keyboard of
+ * `build-my-keyboard.sh` reaches this list, because the count sentence of the
+ * README counts the keyboards that give two files. A keyboard with no row in
+ * the keyboard table gives two files all the same, and the reader who
+ * remembers two files needs its name.
  *
- * @param shields Every shield of `zmk-config-corne/build.yaml`.
+ * @param matrices The build matrix of each ZMK keyboard, as `readZmkMatrices`
+ *   gives them.
  * @param truths What the build really does, for each keyboard that ran.
- * @returns The wireless Corne first, then each keyboard whose build renames the
- *   firmware per side.
+ * @returns Each ZMK keyboard whose matrix holds both of its halves, in the
+ *   order of the matrices, then each keyboard whose build renames the firmware
+ *   per side.
  */
 export function keyboardsWithTwoFiles(matrices: readonly ZmkMatrix[], truths: readonly Truth[]): string[] {
   return [
@@ -984,8 +1037,8 @@ function bulletNameOf(keyboard: string): string {
  * with a row in the table or without one.
  *
  * @param section The count sentence, and the bullets below it.
- * @param twoFileKeyboards Every keyboard that gives a file for each half, and
- *   the wireless Corne.
+ * @param twoFileKeyboards Every keyboard that gives a file for each half, the
+ *   ZMK keyboards too.
  * @returns The count and the bullets that differ, each with its line. A bullet
  *   belongs to the keyboard that it names, and the count belongs to the
  *   section, so the count carries no keyboard.
@@ -1254,14 +1307,19 @@ export interface Tree {
  * leaves a file for each half. The run stops when a name stands outside both
  * lists of the scope.
  *
- * @param root The directory that holds `vial-qmk/` and `zmk-config-corne/`.
+ * The run reads the build matrix of each ZMK keyboard before it makes the
+ * worktree and before any build. So a wrong `--root` stops the run at once.
+ *
+ * @param root The directory that holds `vial-qmk/`, `zmk-config-corne/`, and
+ *   `zmk-config-sofle/`.
  * @param branch The `vial-qmk` branch that the claims describe.
  * @param scope The keyboards that the keyboard table documents, and the ones it
  *   leaves out.
  * @returns What each build does, and which keyboards give two files.
- * @throws If a repository is absent, or the branch does not resolve, or a
- *   keyboard of the build script stands in neither list of the scope, or a
- *   bootloader maps to no format, or a build gives an answer nobody can read.
+ * @throws If a repository is absent, or a `build.yaml` is absent, cannot be
+ *   read, or names no shield, or the branch does not resolve, or a keyboard of
+ *   the build script stands in neither list of the scope, or a bootloader maps
+ *   to no format, or a build gives an answer nobody can read.
  */
 export function readTree(root: string, branch: string, scope: Scope): Tree {
   const vialQmk = join(root, VIAL_QMK_DIR);
@@ -2466,7 +2524,8 @@ function selfTest(): void {
 /**
  * Read the tree and the README, and compare every claim.
  *
- * @param root The directory that holds `vial-qmk/` and `zmk-config-corne/`.
+ * @param root The directory that holds `vial-qmk/`, `zmk-config-corne/`, and
+ *   `zmk-config-sofle/`.
  * @param readmePath The `README.md` to check.
  * @param branch The `vial-qmk` branch that the claims describe.
  * @param scope The keyboards that the keyboard table documents, and the ones it
