@@ -349,6 +349,9 @@ The script fails closed. Each of these stops the run with exit code 2:
 - A Sofle export whose name does not start with its ISO date.
 - A wired keymap that reaches a layer the script does not know.
 - An option that carries no value, such as `--root` with nothing after it.
+- An argument that the script does not read: an unknown option, a second mode,
+  a word that follows no option, or an option that stands twice. A misspelled
+  `--sofle-keymaps` thus stops the run and does not skip the Sofle.
 
 A comparison that quietly skips a key reports "clean" for the wrong reason.
 
@@ -400,6 +403,10 @@ code 2, and the message names `--root`. Each bullet of the two-file section
 names its keyboard in bold. A Corne bullet or a Sofle bullet must say "wired"
 or "wireless", because I own two of each. A bare "Corne" or "Sofle" stops the
 run.
+
+An argument that the script does not read stops the run with exit code 2, as
+in `keymap-parity.ts`. A misspelled `--branchh main` thus stops the run and
+does not check the `vial` branch in its place.
 
 ## The upstream mirror — `qmk_firmware/`
 
