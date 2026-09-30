@@ -465,6 +465,66 @@ const ENCODER_LAYOUT_BLOCK = "encoder_layout";
 /** The name of a block of a Vial export that this script reads. */
 type VialBlockName = typeof LAYOUT_BLOCK | typeof ENCODER_LAYOUT_BLOCK;
 
+/** A JSON object: a value of unknown type for each name. */
+type JsonObject = { readonly [name: string]: unknown };
+
+/** One layer of the `layout` block, after `checkVialLayer`: rows of keycodes. */
+type VialLayer = readonly (readonly string[])[];
+
+/**
+ * Say whether a value is a list.
+ *
+ * `Array.isArray` narrows an `unknown` value to `any[]`, so each item of the
+ * list is `any`. This guard narrows it to `readonly unknown[]`, so the compiler
+ * makes the reader check each item before it uses the item.
+ *
+ * @param value A value from `JSON.parse`.
+ * @returns True when the value is a list.
+ */
+function isList(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
+/**
+ * Say whether a value is a JSON object: not null, and not a list.
+ *
+ * @param value A value from `JSON.parse`.
+ * @returns True when the value is a JSON object.
+ */
+function isJsonObject(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !isList(value);
+}
+
+/**
+ * Name the kind of a JSON value, for an error message.
+ *
+ * `typeof` gives `object` for null, for a list, and for a JSON object. This
+ * function tells the three apart.
+ *
+ * @param value A value from `JSON.parse`.
+ * @returns `null`, `array`, or the `typeof` of the value.
+ */
+function jsonKind(value: unknown): string {
+  if (value === null) return "null";
+  if (isList(value)) return "array";
+  return typeof value;
+}
+
+/**
+ * Stop the run unless one key of a Vial export holds its keycode as a string.
+ *
+ * A list such as `["KC_A"]` turns into the text `KC_A` when it is used as a
+ * name. So without this check, such a key reads as the keycode that it holds.
+ *
+ * @param code One key of the export.
+ * @throws If the key is not a string.
+ */
+function checkKeycode(code: unknown): asserts code is string {
+  if (typeof code !== "string") {
+    throw new Error(`expected a QMK keycode string, got ${jsonKind(code)}`);
+  }
+}
+
 /**
  * Give the layers of one block of a parsed Vial export.
  *
@@ -480,21 +540,36 @@ type VialBlockName = typeof LAYOUT_BLOCK | typeof ENCODER_LAYOUT_BLOCK;
  *   not a list.
  */
 export function vialBlock(exported: unknown, block: VialBlockName): readonly unknown[] {
-  return [];
+  if (!isJsonObject(exported)) {
+    throw new Error(`expected the Vial export to be a JSON object, got ${jsonKind(exported)}`);
+  }
+  const layers = exported[block];
+  if (!isList(layers)) {
+    throw new Error(
+      `expected the ${block} block of the Vial export to be a list of layers, got ${jsonKind(layers)}`,
+    );
+  }
+  return layers;
 }
 
 /** Every QMK keycode that names a layer, in the form the Vial export writes. */
-const LAYER_SWITCH =/^(?:MO|TO|TG|TT|DF|OSL)\((\d+)\)$|^(?:LT|LM)\((\d+),/;
+const LAYER_SWITCH = /^(?:MO|TO|TG|TT|DF|OSL)\((\d+)\)$|^(?:LT|LM)\((\d+),/;
 
 /**
  * Find every Sofle layer that a Sofle key reaches.
  *
- * @param layout The `layout` block of the Vial export.
+ * This function checks the shape of each layer, not only of the layers that
+ * `LAYER_PAIRS` names, because a key on any layer can turn on a layer.
+ *
+ * @param layout The layers of the `layout` block, as `vialBlock` gives them.
  * @returns The layer numbers, sorted, with no repeats.
+ * @throws If a layer is not the shape a Sofle export has, or if a key does not
+ *   hold its keycode as a string.
  */
-export function layerReferences(layout: readonly (readonly (readonly string[])[])[]): number[] {
+export function layerReferences(layout: readonly unknown[]): number[] {
   const found = new Set<number>();
   for (const layer of layout) {
+    checkVialLayer(layer);
     for (const row of layer) {
       for (const code of row) {
         const match = LAYER_SWITCH.exec(code);
@@ -508,13 +583,18 @@ export function layerReferences(layout: readonly (readonly (readonly string[])[]
 /**
  * Stop the run unless one Vial layer has the shape that a Sofle export has.
  *
- * @param layer One layer of the `layout` block: 10 rows of 6 keycodes.
- * @throws If the layer is missing, or is not the shape a Sofle export has. An
- *   export that holds fewer layers than `LAYER_PAIRS` names arrives here with
- *   nothing, and a layer nobody read is a comparison nobody made.
+ * A row must be a list, not only a value with a length: a string of 6
+ * characters has a length of 6 too.
+ *
+ * @param layer One layer of the `layout` block, not yet checked: it must be 10
+ *   rows of 6 keycodes.
+ * @throws If the layer is missing, or is not the shape a Sofle export has, or
+ *   if a key does not hold its keycode as a string. An export that holds fewer
+ *   layers than `LAYER_PAIRS` names arrives here with nothing, and a layer
+ *   nobody read is a comparison nobody made.
  */
-function checkVialLayer(layer: readonly (readonly string[])[]): void {
-  if (!Array.isArray(layer)) {
+function checkVialLayer(layer: unknown): asserts layer is VialLayer {
+  if (!isList(layer)) {
     throw new Error(
       `expected ${SOFLE_ROWS * 2} matrix rows, got ${typeof layer} — the export holds no such layer`,
     );
@@ -523,9 +603,13 @@ function checkVialLayer(layer: readonly (readonly string[])[]): void {
     throw new Error(`expected ${SOFLE_ROWS * 2} matrix rows, got ${layer.length}`);
   }
   for (const row of layer) {
+    if (!isList(row)) {
+      throw new Error(`expected ${SOFLE_COLUMNS} columns in every row, got ${jsonKind(row)}`);
+    }
     if (row.length !== SOFLE_COLUMNS) {
       throw new Error(`expected ${SOFLE_COLUMNS} columns in every row, got ${row.length}`);
     }
+    for (const code of row) checkKeycode(code);
   }
 }
 
@@ -535,13 +619,14 @@ function checkVialLayer(layer: readonly (readonly string[])[]): void {
  * The export holds the left half in matrix order and the right half in the
  * mirror of it, so the right half arrives from the outer column inward.
  *
- * @param layer One layer of the `layout` block: 10 rows of 6 keycodes.
+ * @param layer One layer of the `layout` block, not yet checked: it must be 10
+ *   rows of 6 keycodes.
  * @returns 5 rows of 12 keycodes, left outer column first.
  * @throws If the layer is missing, or is not the shape a Sofle export has. An
  *   export that holds fewer layers than `LAYER_PAIRS` names arrives here with
  *   nothing, and a layer nobody read is a comparison nobody made.
  */
-export function physicalRows(layer: readonly (readonly string[])[]): string[][] {
+export function physicalRows(layer: unknown): string[][] {
   checkVialLayer(layer);
   return Array.from({ length: SOFLE_ROWS }, (_, r) => [
     ...layer[r],
@@ -553,11 +638,11 @@ export function physicalRows(layer: readonly (readonly string[])[]): string[][] 
  * Take the 42 keycodes of one Vial layer that the Corne also has, before any
  * translation.
  *
- * @param layer One layer of the `layout` block.
+ * @param layer One layer of the `layout` block, not yet checked.
  * @returns 42 QMK keycodes, in the order the Corne keymap writes them.
  * @throws If the layer is missing or is not the shape a Sofle export has.
  */
-function sharedCodes(layer: readonly (readonly string[])[]): string[] {
+function sharedCodes(layer: unknown): string[] {
   const rows = physicalRows(layer);
   const codes = [
     ...ALPHA_ROWS.flatMap((r) => rows[r]),
@@ -573,12 +658,12 @@ function sharedCodes(layer: readonly (readonly string[])[]): string[] {
 /**
  * Take the 42 keys of one Vial layer that the Corne also has.
  *
- * @param layer One layer of the `layout` block.
+ * @param layer One layer of the `layout` block, not yet checked.
  * @returns 42 ZMK bindings, in the order the Corne keymap writes them.
  * @throws If the layer is missing or is not the shape a Sofle export has, or if
  *   a keycode has no translation.
  */
-export function sharedBindings(layer: readonly (readonly string[])[]): string[] {
+export function sharedBindings(layer: unknown): string[] {
   return sharedCodes(layer).map(translate);
 }
 
@@ -598,12 +683,12 @@ const SOFLE_SHARED_POSITIONS: readonly number[] = sharedCodes(cellKeyLayer()).ma
  * `SOFLE_MATRIX_ORDER` gives the matrix cell of each position. The encoder
  * pushes are keys too, at position 42 and position 43.
  *
- * @param layer One layer of the `layout` block.
+ * @param layer One layer of the `layout` block, not yet checked.
  * @returns 60 ZMK bindings, in the order the wireless Sofle keymap writes them.
  * @throws If the layer is missing or is not the shape a Sofle export has, or if
  *   a keycode has no translation.
  */
-export function sofleBindings(layer: readonly (readonly string[])[]): string[] {
+export function sofleBindings(layer: unknown): string[] {
   checkVialLayer(layer);
   return SOFLE_MATRIX_ORDER.map(([row, column]) => translate(layer[row][column]));
 }
@@ -632,17 +717,17 @@ export function sofleSharedBindings(layer: readonly string[]): string[] {
  * first, and the third parameter of that function is `bool clockwise`. Encoder
  * 0 is the left encoder.
  *
- * @param layer One layer of the `encoder_layout` block: 2 encoders of 2
- *   keycodes.
+ * @param layer One layer of the `encoder_layout` block, not yet checked: it
+ *   must be 2 encoders of 2 keycodes.
  * @returns 4 ZMK bindings, in the order of `ENCODER_NAMES`: each encoder,
  *   left first, clockwise first.
  * @throws If the layer is missing, or is not 2 encoders of 2 keycodes, or if a
- *   keycode has no translation. An export that holds no `encoder_layout` block
- *   arrives here with nothing, and an encoder nobody read is a comparison
- *   nobody made.
+ *   keycode is not a string or has no translation. An `encoder_layout` block
+ *   that holds fewer layers than `LAYER_PAIRS` names sends nothing here, and an
+ *   encoder nobody read is a comparison nobody made.
  */
-export function vialEncoders(layer: readonly (readonly string[])[]): string[] {
-  if (!Array.isArray(layer)) {
+export function vialEncoders(layer: unknown): string[] {
+  if (!isList(layer)) {
     throw new Error(
       `expected ${SOFLE_ENCODERS} encoders, got ${typeof layer} — the export holds no such encoder layer`,
     );
@@ -651,11 +736,13 @@ export function vialEncoders(layer: readonly (readonly string[])[]): string[] {
     throw new Error(`expected ${SOFLE_ENCODERS} encoders, got ${layer.length}`);
   }
   return layer.flatMap((encoder) => {
-    if (!Array.isArray(encoder) || encoder.length !== ENCODER_DIRECTIONS.length) {
-      const found = Array.isArray(encoder) ? encoder.length : typeof encoder;
+    if (!isList(encoder) || encoder.length !== ENCODER_DIRECTIONS.length) {
+      const found = isList(encoder) ? encoder.length : typeof encoder;
       throw new Error(`expected ${ENCODER_DIRECTIONS.length} directions for each encoder, got ${found}`);
     }
     const [counterclockwise, clockwise] = encoder;
+    checkKeycode(counterclockwise);
+    checkKeycode(clockwise);
     return [translate(clockwise), translate(counterclockwise)];
   });
 }
@@ -3139,14 +3226,10 @@ function selfTest(): void {
     ["a layer past the end of the export", undefined],
     ["a layer the export writes as null", null],
   ] as const) {
-    assert.throws(
-      () => physicalRows(missing as unknown as string[][]),
-      /the export holds no such layer/,
-      `${what} stops the run`,
-    );
+    assert.throws(() => physicalRows(missing), /the export holds no such layer/, `${what} stops the run`);
   }
   assert.throws(
-    () => sharedBindings(undefined as unknown as string[][]),
+    () => sharedBindings(undefined),
     /the export holds no such layer/,
     "the missing layer is named through sharedBindings too",
   );
@@ -3214,8 +3297,10 @@ function selfTest(): void {
 
   // The uid must come from the text. A parse rounds it to another number.
   assert.equal(uidOf(`{"version": 1, "uid": ${SOFLE_UID}, "layout": []}`), SOFLE_UID, "uid as text");
+  const parsedUid: unknown = JSON.parse(`{"uid": ${SOFLE_UID}}`);
+  assert.ok(isJsonObject(parsedUid), "the uid fixture parses to a JSON object");
   assert.notEqual(
-    String(JSON.parse(`{"uid": ${SOFLE_UID}}`).uid),
+    String(parsedUid.uid),
     SOFLE_UID,
     "JSON.parse loses the uid, so this script must read it as text",
   );
@@ -4006,7 +4091,7 @@ function selfTest(): void {
   // MUTATION: a Vial layer that the Sofle order cannot read must stop the run,
   // and so must a code with no translation, also outside the shared keys.
   assert.throws(
-    () => sofleBindings(undefined as unknown as string[][]),
+    () => sofleBindings(undefined),
     /the export holds no such layer/,
     "a missing layer stops the Sofle order too",
   );
@@ -4291,7 +4376,7 @@ function selfTest(): void {
     ["a code that is null", [["KC_VOLD", "KC_VOLU"], [null, "KC_WH_U"]], /expected a QMK keycode string, got null/],
   ];
   for (const [what, layer, message] of badVialEncoders) {
-    assert.throws(() => vialEncoders(layer as string[][]), message, `${what} stops the run`);
+    assert.throws(() => vialEncoders(layer), message, `${what} stops the run`);
   }
 
   // A Vial export gives each block by its name, as a list of layers.
@@ -5473,14 +5558,18 @@ function reportAdj(
 function run(root: string, keymapPath: string, sofleKeymapPath: string, print: boolean): number {
   const read = (path: string): string => readFileSync(path, "utf8");
   const exportPath = sofleExport(join(root, VIAL_DIR), read);
-  const exported = JSON.parse(read(exportPath));
+  // `JSON.parse` gives `any`. Keep it as `unknown`, so that each read of the
+  // export goes through a reader that checks its shape.
+  const exported: unknown = JSON.parse(read(exportPath));
+  const layout = vialBlock(exported, LAYOUT_BLOCK);
+  const encoderLayout = vialBlock(exported, ENCODER_LAYOUT_BLOCK);
   const keymap = parseKeymap(read(keymapPath));
   const sofle = withContext(
     () => parseSofleKeymap(read(sofleKeymapPath)),
     (message) => `the wireless ${SOFLE} keymap: ${message}`,
   );
 
-  const reached = layerReferences(exported.layout);
+  const reached = layerReferences(layout);
   if (reached.join(",") !== SOFLE_REACHABLE_LAYERS.join(",")) {
     throw new Error(
       `the wired keymap reaches layers ${reached.join(", ")}, not ${SOFLE_REACHABLE_LAYERS.join(", ")} — ` +
@@ -5490,14 +5579,14 @@ function run(root: string, keymapPath: string, sofleKeymapPath: string, print: b
 
   const corneResults: LayerResult[] = LAYER_PAIRS.map(([sofleLayer, name]) => ({
     layer: name,
-    keys: compare(name, sharedBindings(exported.layout[sofleLayer]), keymap[name]),
+    keys: compare(name, sharedBindings(layout[sofleLayer]), keymap[name]),
   }));
   const sofleResults: SofleLayerResult[] = LAYER_PAIRS.map(([sofleLayer, name]) => ({
     layer: name,
-    keys: compare(name, sofleBindings(exported.layout[sofleLayer]), sofle.layers[name], SOFLE_POSITION_NAMES),
+    keys: compare(name, sofleBindings(layout[sofleLayer]), sofle.layers[name], SOFLE_POSITION_NAMES),
     encoders: compare(
       name,
-      vialEncoders(exported.encoder_layout?.[sofleLayer]),
+      vialEncoders(encoderLayout[sofleLayer]),
       sofle.encoders[name],
       ENCODER_NAMES,
     ),
