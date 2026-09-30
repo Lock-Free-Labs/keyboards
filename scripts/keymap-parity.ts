@@ -2682,6 +2682,36 @@ function firstProperty(source: string): DevicetreeProperty {
   return property;
 }
 
+/** One value of a property, as the source writes it. */
+function valueText(value: DevicetreeValue): string {
+  if (value.kind === CELLS) return `<${value.cells.join(" ")}>`;
+  if (value.kind === STRING) return `"${value.text}"`;
+  return `[${value.bytes.join(" ")}]`;
+}
+
+/**
+ * What a read of the source holds, one entry for each item, so that a test can
+ * compare it with the output of the C preprocessor.
+ *
+ * @param source The whole text of a devicetree file.
+ * @returns Each `#define` first, as `#define NAME VALUE`. Then each node as
+ *   `LINE NAME` and each property as `LINE NAME = VALUES`, depth first, with
+ *   the properties of a node before its child nodes.
+ */
+function outline(source: string): string[] {
+  const read = readDevicetree(source);
+  const entries = [...read.defines].map(([name, value]) => `#define ${name} ${value}`);
+  const visit = (node: DevicetreeNode): void => {
+    entries.push(`${node.line} ${node.name}`);
+    for (const property of node.properties) {
+      entries.push(`${property.line} ${property.name} = ${property.values.map(valueText).join(", ")}`);
+    }
+    node.children.forEach(visit);
+  };
+  read.blocks.forEach(visit);
+  return entries;
+}
+
 /** The property of the node with the given name. A missing one throws. */
 function propertyNamed(node: DevicetreeNode, name: string): DevicetreeProperty {
   const property = node.properties.find((p) => p.name === name);
@@ -3302,6 +3332,105 @@ function selfTest(): void {
     () => readDevicetree("/ { };\n#define X \\"),
     /devicetree line 2: expected a line after the "\\"/,
     "a directive that continues past the end of the file stops the read",
+  );
+
+  // MUTATION: the reader must remove the comments as the C preprocessor does.
+  // It joins each line that ends in a "\" to the next line, and then it reads
+  // the text from left to right. A comment marker in a string, in a character
+  // literal, or in a comment starts no comment. A reader that finds the
+  // comments with a pattern drops or keeps text in silence. One fixture for each
+  // form. The comment above each fixture gives the output of
+  // `clang -E -P -x assembler-with-cpp`, the preprocessor that Zephyr runs on
+  // devicetree, with `-dM` for a #define.
+  const cppForms: readonly (readonly [string, string, readonly string[]])[] = [
+    // clang: `/ { a { }; b { }; };`
+    [
+      "a line comment that holds a block comment marker",
+      "// KP_SLASH/*: the keypad keys\n/ { a { }; b { }; };\n/* a note */\n",
+      ["2 /", "2 a", "2 b"],
+    ],
+    // clang: `/ {` `    c { };` `};` — the "\" puts `b { };` into the comment.
+    [
+      'a line comment that ends in a "\\"',
+      "/ {\n// art that ends in a backslash \\\n    b { };\n    c { };\n};\n",
+      ["1 /", "4 c"],
+    ],
+    // clang: `/ {` `    url = "http://x";` `    n { };` `};`
+    [
+      "a line comment marker in a string",
+      '/ {\n    url = "http://x";\n    n { };\n};\n',
+      ["1 /", '2 url = "http://x"', "3 n"],
+    ],
+    // clang: `/ {` `    s = "a /* b";` `    t = "c */ d";` `    n { };` `};`
+    [
+      "a block comment marker in a string",
+      '/ {\n    s = "a /* b";\n    t = "c */ d";\n    n { };\n};\n',
+      ["1 /", '2 s = "a /* b"', '3 t = "c */ d"', "4 n"],
+    ],
+    // clang: `/ {` `                    n { };` `    m { };` `};`
+    [
+      'a line comment marker and a " in a block comment',
+      '/ {\n    /* a // b "c */ n { };\n    m { };\n};\n',
+      ["1 /", "2 n", "3 m"],
+    ],
+    // clang: `/ {` `    p = <1 2>;` `    n { };` `};`
+    [
+      'a value that a "\\" splits over two lines',
+      "/ {\n    p = <1 \\\n        2>;\n    n { };\n};\n",
+      ["1 /", "2 p = <1 2>", "4 n"],
+    ],
+    // clang: `/ {` `    p = <1 2>;` `    n { };` `};`, with the warning
+    // "backslash and newline separated by space".
+    [
+      'a "\\" with blanks after it',
+      "/ {\n    p = <1 \\  \n        2>;\n    n { };\n};\n",
+      ["1 /", "2 p = <1 2>", "4 n"],
+    ],
+    // clang -dM: `#define X ab`. The splice joins the two parts of one word.
+    ["a #define that a \"\\\" splits inside a word", "#define X a\\\nb\n/ { };\n", ["#define X ab", "3 /"]],
+    // clang: `/ {` `    p = <'/*'>;` `    q = <1>;` `    n { };` `};`
+    [
+      "a block comment marker in a character literal",
+      "/ {\n    p = <'/*'>;\n    q = <1>; /* a note */\n    n { };\n};\n",
+      ["1 /", "2 p = <'/*'>", "3 q = <1>", "4 n"],
+    ],
+    // clang -dM: `#define TITLE it's /* kept */ x`. A ' with no partner runs to
+    // the end of its line, and the comment on the next line goes.
+    [
+      "a ' with no partner",
+      "#define TITLE it's /* kept */ x\n/* gone */ / { };\n",
+      ["#define TITLE it's /* kept */ x", "2 /"],
+    ],
+    // clang -dM: `#define S "open /* kept */ x`. A string with no end runs to
+    // the end of its line too.
+    [
+      'a " with no partner',
+      '#define S "open /* kept */ x\n/* gone */ / { };\n',
+      ['#define S "open /* kept */ x', "2 /"],
+    ],
+    // clang -dM: `#define X 1 n { };`, and clang: `/ {` `    m { };` `};`. A
+    // block comment over two lines carries the #define on to the next line.
+    [
+      "a block comment over two lines in a #define",
+      "/ {\n#define X 1 /* a\n b */ n { };\n    m { };\n};\n",
+      ["#define X 1 n { };", "1 /", "4 m"],
+    ],
+  ];
+  for (const [what, source, expected] of cppForms) {
+    assert.deepEqual(outline(source), expected, `${what}: the reader reads what the C preprocessor gives`);
+  }
+  // clang: "3:5: error: unterminated /* comment", and exit code 1.
+  assert.throws(
+    () => readDevicetree("/ {\n    n { };\n    /* open\n    m { };\n};\n"),
+    /devicetree line 3: expected "\*\/" to close the comment that starts on this line, found the end of the file/,
+    "a block comment with no end stops the read and names the line where it starts",
+  );
+  // clang writes `/ { };` with no error, but a file that ends in a "\" lost
+  // the line that the "\" joins, so the reader stops.
+  assert.throws(
+    () => readDevicetree("/ { };\n// art \\"),
+    /devicetree line 2: expected a line after the "\\" at the end of line 2, found the end of the file/,
+    'a line comment that ends the file with a "\\" stops the read',
   );
 
   // MUTATION: text that breaks the grammar must stop the read and name its
