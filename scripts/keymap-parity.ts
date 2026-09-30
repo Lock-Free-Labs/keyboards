@@ -26,10 +26,19 @@
  * `NAV`, and `SYM`, from the export layers 0, 2, and 3. The wireless Sofle
  * keymap must hold a fourth layer, `ADJ`, which has no layer in the export.
  *
- * The rule is the same for both keyboards. A position where the export holds a
- * key and the wireless keymap holds something else is a difference. A position
- * where the export is transparent and the wireless keymap holds a key is
- * correct, and `--print` names it as kept.
+ * The script also compares 12 encoder directions of the wireless Sofle, which
+ * is 2 directions of 2 encoders on each of the 3 layers. Vial writes each
+ * encoder as `[counterclockwise, clockwise]`, the left encoder first. ZMK
+ * writes one `sensor-bindings` binding for each encoder, the left encoder
+ * first. A layer with no `sensor-bindings`, and a binding of `&trans`, pass
+ * both directions to the next layer down, so they read as transparent.
+ * `vialEncoders` and `layerEncoders` give the details.
+ *
+ * The rule is the same for both keyboards and for each encoder direction. A
+ * position where the export holds a key and the wireless keymap holds
+ * something else is a difference. A position where the export is transparent
+ * and the wireless keymap holds a key is correct, and `--print` names it as
+ * kept.
  *
  * The script compares the keymap only. It reads no timing value from either
  * side. The Sofle timing lives in the `settings` and `tap_dance` blocks of the
@@ -50,7 +59,9 @@
  *   scripts/keymap-parity.ts --self-test  Run the tests for this script.
  *
  * The report gives the Corne first, and then the wireless Sofle under its own
- * heading. Each line of differences on stderr names its keyboard.
+ * heading. Each line of differences on stderr names its keyboard. For the
+ * wireless Sofle, an encoder direction counts as a position, with a name such
+ * as `enc L cw`.
  *
  * Three options change where the script looks. Each one takes the value that
  * follows it:
@@ -210,6 +221,9 @@ const KEYMAP_NODE = `${COMPATIBLE} = "${KEYMAP_COMPATIBLE}"`;
 /** The property of a layer that holds its key bindings. */
 const BINDINGS = "bindings";
 
+/** The property of a layer that holds one binding for each encoder. */
+const SENSOR_BINDINGS = "sensor-bindings";
+
 /** The two kinds of sensor behavior that a keymap can define. */
 const SENSOR_ROTATE = "zmk,behavior-sensor-rotate";
 const SENSOR_ROTATE_VAR = "zmk,behavior-sensor-rotate-var";
@@ -238,8 +252,22 @@ const LOW_LEGENDS = ["GRAVE", "Z", "X", "C", "V", "B", "N", "M", "COMMA", "DOT",
  */
 const ENCODER_SIDES = ["L", "R"] as const;
 
-/** The name of each encoder direction of the wireless Sofle. */
-const ENCODER_NAMES: readonly string[] = [];
+/** The count of encoders on the Sofle. */
+const SOFLE_ENCODERS = ENCODER_SIDES.length;
+
+/** The two directions of an encoder, clockwise first, as their names write them. */
+const CLOCKWISE = "cw";
+const COUNTERCLOCKWISE = "ccw";
+const ENCODER_DIRECTIONS = [CLOCKWISE, COUNTERCLOCKWISE] as const;
+
+/**
+ * The name of each encoder direction of the wireless Sofle: the left encoder
+ * first, and clockwise first. `vialEncoders` and `parseSofleKeymap` give the
+ * directions in this order.
+ */
+const ENCODER_NAMES: readonly string[] = ENCODER_SIDES.flatMap((side) =>
+  ENCODER_DIRECTIONS.map((direction) => `${ENCODER} ${side} ${direction}`),
+);
 
 /** One position name for each legend, such as `top TAB`. */
 function positionNames(row: string, legends: readonly string[]): string[] {
@@ -305,6 +333,12 @@ const TRANSLATIONS: Record<string, string> = {
   // sets `CONFIG_ZMK_POINTING=y`, which `mkp` needs.
   KC_BTN1: "mkp LCLK",
   KC_BTN2: "mkp RCLK",
+  // The encoder codes of the Sofle: the volume on the left encoder, and the
+  // scroll wheel on the right one.
+  KC_VOLU: "kp C_VOL_UP",
+  KC_VOLD: "kp C_VOL_DN",
+  KC_WH_U: "msc SCRL_UP",
+  KC_WH_D: "msc SCRL_DOWN",
   KC_HOME: "kp HOME",
   KC_END: "kp END",
   KC_UP: "kp UP_ARROW",
@@ -506,11 +540,37 @@ export function sofleSharedBindings(layer: readonly string[]): string[] {
 /**
  * Read the two encoders of one layer of the Vial `encoder_layout` block.
  *
- * @param layer One layer of the `encoder_layout` block.
- * @returns 4 ZMK bindings, in the order of `ENCODER_NAMES`.
+ * Vial writes each encoder as `[counterclockwise, clockwise]`: `vial_get_encoder`
+ * in `vial-qmk/quantum/vial.c` reads `dynamic_keymap_get_encoder(layer, idx, 0)`
+ * first, and the third parameter of that function is `bool clockwise`. Encoder
+ * 0 is the left encoder.
+ *
+ * @param layer One layer of the `encoder_layout` block: 2 encoders of 2
+ *   keycodes.
+ * @returns 4 ZMK bindings, in the order of `ENCODER_NAMES`: each encoder,
+ *   left first, clockwise first.
+ * @throws If the layer is missing, or is not 2 encoders of 2 keycodes, or if a
+ *   keycode has no translation. An export that holds no `encoder_layout` block
+ *   arrives here with nothing, and an encoder nobody read is a comparison
+ *   nobody made.
  */
 export function vialEncoders(layer: readonly (readonly string[])[]): string[] {
-  return [];
+  if (!Array.isArray(layer)) {
+    throw new Error(
+      `expected ${SOFLE_ENCODERS} encoders, got ${typeof layer} — the export holds no such encoder layer`,
+    );
+  }
+  if (layer.length !== SOFLE_ENCODERS) {
+    throw new Error(`expected ${SOFLE_ENCODERS} encoders, got ${layer.length}`);
+  }
+  return layer.flatMap((encoder) => {
+    if (!Array.isArray(encoder) || encoder.length !== ENCODER_DIRECTIONS.length) {
+      const found = Array.isArray(encoder) ? encoder.length : typeof encoder;
+      throw new Error(`expected ${ENCODER_DIRECTIONS.length} directions for each encoder, got ${found}`);
+    }
+    const [counterclockwise, clockwise] = encoder;
+    return [translate(clockwise), translate(counterclockwise)];
+  });
 }
 
 /**
@@ -1130,6 +1190,22 @@ const VALUE_NAMES: Readonly<Record<DevicetreeValue["kind"], string>> = {
  *   a cell array that does not start with a `&` reference.
  */
 export function zmkBindings(property: DevicetreeProperty): string[] {
+  return zmkBindingWords(property).map((words) => words.join(" "));
+}
+
+/**
+ * Turn a property of cell arrays into ZMK bindings, each one as its words.
+ *
+ * `zmkBindings` gives the same bindings as text. A caller that must tell the
+ * label from the parameters uses this, because a parameter in parentheses can
+ * hold a space.
+ *
+ * @param property A property such as `bindings` or `sensor-bindings`.
+ * @returns One list of words for each reference: the label without its `&`,
+ *   and then each parameter.
+ * @throws As `zmkBindings` throws.
+ */
+function zmkBindingWords(property: DevicetreeProperty): string[][] {
   const where = `${atLine(property.line)}: ${property.name}`;
   if (property.values.length === 0) throw new Error(`${where} holds no value, not a cell array of bindings`);
   const bindings: string[][] = [];
@@ -1152,7 +1228,7 @@ export function zmkBindings(property: DevicetreeProperty): string[] {
       }
     }
   }
-  return bindings.map((words) => words.join(" "));
+  return bindings;
 }
 
 /** Each node of the blocks and of every node under them, in file order. */
@@ -1186,6 +1262,16 @@ function withContext<T>(action: () => T, context: (message: string) => string): 
   }
 }
 
+/** What `readKeymapTree` found in one keymap file. */
+interface KeymapTree {
+  /** The whole file, where a label finds its node. */
+  readonly tree: Devicetree;
+  /** The layer nodes, in file order. */
+  readonly layers: readonly DevicetreeNode[];
+  /** The bindings of each layer, by layer name, without a leading `&`. */
+  readonly bindings: Record<string, string[]>;
+}
+
 /**
  * Read every layer of a ZMK keymap, for a keyboard of any shape.
  *
@@ -1199,22 +1285,19 @@ function withContext<T>(action: () => T, context: (message: string) => string): 
  * The Corne keymap defines `DEF` and names a layer `DEF`, and the layer stays
  * `DEF`.
  *
- * `parseKeymap` is the call for the Corne. A keymap of another keyboard gives
- * its own layer names and its own count.
+ * `parseKeymap` reads the Corne through `readKeymap`, and `parseSofleKeymap`
+ * reads the wireless Sofle through this function. A keymap of another keyboard
+ * gives its own layer names and its own count.
  *
  * @param source The whole text of the keymap file, comments and all.
  * @param layerNames Every layer name that the keymap must hold, in file order.
  * @param perLayer The count of bindings that each layer must hold.
- * @returns The bindings of each layer, by layer name, without a leading `&`.
+ * @returns The whole tree, the layer nodes, and the bindings of each layer.
  * @throws If the file is not devicetree that the reader can read, or holds no
  *   keymap node or more than one, or if a layer holds no `bindings` property,
  *   or if the layers or the counts are not the ones given.
  */
-function readKeymap(
-  source: string,
-  layerNames: readonly string[],
-  perLayer: number,
-): Record<string, string[]> {
+function readKeymapTree(source: string, layerNames: readonly string[], perLayer: number): KeymapTree {
   const tree = withContext(
     () => readDevicetree(source),
     (message) => `${message} — ${FORMAT_CHANGED}`,
@@ -1246,7 +1329,20 @@ function readKeymap(
   if (names.join(",") !== layerNames.join(",")) {
     throw new Error(`expected the layers ${layerNames.join(", ")}, found ${names.join(", ") || "none"}`);
   }
-  return layers;
+  return { tree, layers: keymaps[0].children, bindings: layers };
+}
+
+/**
+ * Read the bindings of every layer of a ZMK keymap. `readKeymapTree` gives the
+ * rules and the errors.
+ *
+ * @param source The whole text of the keymap file, comments and all.
+ * @param layerNames Every layer name that the keymap must hold, in file order.
+ * @param perLayer The count of bindings that each layer must hold.
+ * @returns The bindings of each layer, by layer name, without a leading `&`.
+ */
+function readKeymap(source: string, layerNames: readonly string[], perLayer: number): Record<string, string[]> {
+  return readKeymapTree(source, layerNames, perLayer).bindings;
 }
 
 /**
@@ -1266,29 +1362,238 @@ export function parseKeymap(source: string): Record<string, string[]> {
   return readKeymap(source, CORNE_LAYERS, SHARED_PER_LAYER);
 }
 
+/** One sensor behavior, as a node of the keymap or ZMK itself defines it. */
+interface SensorBehavior {
+  /** The `compatible` value: `SENSOR_ROTATE` or `SENSOR_ROTATE_VAR`. */
+  readonly compatible: string;
+  /** The count of parameters that a sensor binding gives to the behavior. */
+  readonly parameters: number;
+  /** The words of each binding of its `bindings` property, clockwise first. */
+  readonly bindings: readonly (readonly string[])[];
+  /** Where the behavior stands, for each message about it. */
+  readonly where: string;
+}
+
+/**
+ * The count of parameters that a sensor binding gives to each kind of sensor
+ * behavior. A `zmk,behavior-sensor-rotate` node holds the whole binding of each
+ * direction, so it takes none. A `zmk,behavior-sensor-rotate-var` node holds
+ * one behavior for each direction, and takes the parameter of each one from the
+ * sensor binding.
+ */
+const SENSOR_PARAMETERS: ReadonlyMap<string, number> = new Map([
+  [SENSOR_ROTATE, 0],
+  [SENSOR_ROTATE_VAR, ENCODER_DIRECTIONS.length],
+]);
+
+/**
+ * The sensor behaviors that ZMK builds in, in the form that a keymap node
+ * writes them.
+ *
+ * `inc_dec_kp` comes from `app/dts/behaviors/sensor_rotate_key_press.dtsi` at
+ * ZMK `v0.3`: a `zmk,behavior-sensor-rotate-var` node with
+ * `bindings = <&kp>, <&kp>`. So `&inc_dec_kp A B` sends `kp A` clockwise and
+ * `kp B` counterclockwise.
+ */
+const BUILT_IN_SENSOR_BEHAVIORS: ReadonlyMap<string, SensorBehavior> = new Map([
+  [
+    "inc_dec_kp",
+    {
+      compatible: SENSOR_ROTATE_VAR,
+      parameters: ENCODER_DIRECTIONS.length,
+      bindings: [["kp"], ["kp"]],
+      where: "the ZMK behavior inc_dec_kp",
+    },
+  ],
+]);
+
+/** The words that a message uses for the `compatible` property of a node. */
+function compatibleText(node: DevicetreeNode): string {
+  const property = node.properties.find((p) => p.name === COMPATIBLE);
+  if (property === undefined) return `no ${COMPATIBLE}`;
+  const values = property.values.map((v) => (v.kind === STRING ? `"${v.text}"` : VALUE_NAMES[v.kind]));
+  return `${COMPATIBLE} = ${values.join(", ") || "nothing"}`;
+}
+
+/**
+ * Find the sensor behavior that a label names.
+ *
+ * The label names a node of the keymap file, in any block, or a behavior that
+ * ZMK builds in. The node must carry one `compatible` string that names a
+ * sensor behavior, and a `bindings` property.
+ *
+ * @param label The label of the sensor binding, without its `&`.
+ * @param tree The whole keymap file.
+ * @returns The behavior.
+ * @throws If the label names no behavior, or more than one. If a reference
+ *   override changes the `bindings` or the `compatible` of the behavior, because
+ *   the reader merges no blocks and cannot read the result. If the node is not
+ *   a sensor behavior, or holds no `bindings` property.
+ */
+function sensorBehaviorOf(label: string, tree: Devicetree): SensorBehavior {
+  for (const block of tree.blocks) {
+    if (block.name !== `${REFERENCE}${label}`) continue;
+    const changed = block.properties.find((p) => p.name === BINDINGS || p.name === COMPATIBLE);
+    if (changed !== undefined) {
+      throw new Error(
+        `${atLine(changed.line)}: an override of ${REFERENCE}${label} changes its ${changed.name}, ` +
+          "and the reader merges no blocks, so it cannot read the result",
+      );
+    }
+  }
+
+  const nodes = [...eachNode(tree.blocks)].filter((node) => node.label === label);
+  const builtIn = BUILT_IN_SENSOR_BEHAVIORS.get(label);
+  const places = [...(builtIn === undefined ? [] : ["in ZMK itself"]), ...nodes.map((n) => `on line ${n.line}`)];
+  if (places.length > 1) {
+    throw new Error(
+      `the label ${label} names ${places.length} behaviors, ${places.join(" and ")} — ` +
+        "the devicetree compiler refuses a label twice, and the run must not pick one",
+    );
+  }
+  if (builtIn !== undefined) return builtIn;
+
+  const [node] = nodes;
+  if (node === undefined) {
+    throw new Error(
+      `the sensor binding ${REFERENCE}${label} names no behavior of the keymap and no sensor behavior that ZMK builds in`,
+    );
+  }
+  const where = `${atLine(node.line)}: the behavior ${label}`;
+  const compatible = node.properties.find((p) => p.name === COMPATIBLE);
+  const [value] = compatible?.values ?? [];
+  const kind = compatible?.values.length === 1 && value.kind === STRING ? value.text : undefined;
+  const parameters = kind === undefined ? undefined : SENSOR_PARAMETERS.get(kind);
+  if (kind === undefined || parameters === undefined) {
+    throw new Error(
+      `${where} carries ${compatibleText(node)}, and a sensor binding needs "${SENSOR_ROTATE}" or "${SENSOR_ROTATE_VAR}"`,
+    );
+  }
+  const property = node.properties.find((p) => p.name === BINDINGS);
+  if (property === undefined) throw new Error(`${where}: no ${BINDINGS} property`);
+  return { compatible: kind, parameters, bindings: zmkBindingWords(property), where };
+}
+
+/**
+ * Resolve one sensor binding into what each direction of its encoder sends.
+ *
+ * - `&trans` passes both directions to the next layer down. ZMK logs a warning
+ *   and goes on, so it reads as transparent.
+ * - A label that names a `zmk,behavior-sensor-rotate` node sends the first
+ *   binding of the node clockwise, and the second one counterclockwise.
+ * - A label that names a `zmk,behavior-sensor-rotate-var` node, such as the
+ *   built-in `inc_dec_kp`, puts the first parameter of the sensor binding after
+ *   the first behavior of the node, clockwise. It puts the second parameter
+ *   after the second behavior, counterclockwise.
+ *
+ * @param words The label and the parameters of the sensor binding.
+ * @param tree The whole keymap file, where a label finds its node.
+ * @returns The clockwise binding and the counterclockwise binding.
+ * @throws If the label names no sensor behavior, if the sensor binding holds
+ *   the wrong count of parameters, or if the behavior does not hold one binding
+ *   for each direction.
+ */
+function rotation(words: readonly string[], tree: Devicetree): string[] {
+  const [label, ...parameters] = words;
+  const expectParameters = (count: number, what: string): void => {
+    if (parameters.length !== count) {
+      throw new Error(
+        `the sensor binding ${REFERENCE}${words.join(" ")} holds ${parameters.length} parameter(s), and ${what} takes ${count}`,
+      );
+    }
+  };
+  if (label === TRANSPARENT) {
+    expectParameters(0, `${REFERENCE}${TRANSPARENT}`);
+    return ENCODER_DIRECTIONS.map(() => TRANSPARENT);
+  }
+
+  const behavior = sensorBehaviorOf(label, tree);
+  expectParameters(behavior.parameters, `a ${behavior.compatible}`);
+  if (behavior.bindings.length !== ENCODER_DIRECTIONS.length) {
+    throw new Error(
+      `${behavior.where}: ${BINDINGS} holds ${behavior.bindings.length} binding(s), ` +
+        `and a sensor behavior holds ${ENCODER_DIRECTIONS.length}, clockwise first`,
+    );
+  }
+  if (behavior.compatible === SENSOR_ROTATE) return behavior.bindings.map((binding) => binding.join(" "));
+  return behavior.bindings.map((binding, i) => {
+    if (binding.length !== 1) {
+      throw new Error(
+        `${behavior.where}: the binding ${REFERENCE}${binding.join(" ")} holds a parameter, ` +
+          `and a ${SENSOR_ROTATE_VAR} takes each parameter from the sensor binding`,
+      );
+    }
+    return `${binding[0]} ${parameters[i]}`;
+  });
+}
+
+/**
+ * Read the two encoders of one layer of a wireless Sofle keymap.
+ *
+ * The `sensor-bindings` property holds one binding for each encoder, the left
+ * encoder first, as the shield lists them in `sensors`. A layer with no such
+ * property is transparent for both encoders: `app/src/keymap.c` of ZMK `v0.3`
+ * skips a layer whose sensor binding has no behavior.
+ *
+ * @param layer The layer node.
+ * @param tree The whole keymap file, where a label finds its node.
+ * @returns 4 bindings, in the order of `ENCODER_NAMES`.
+ * @throws If the property does not hold one binding for each encoder, or if a
+ *   sensor binding does not resolve.
+ */
+function layerEncoders(layer: DevicetreeNode, tree: Devicetree): string[] {
+  const property = layer.properties.find((p) => p.name === SENSOR_BINDINGS);
+  if (property === undefined) return ENCODER_NAMES.map(() => TRANSPARENT);
+  const sensors = zmkBindingWords(property);
+  if (sensors.length !== SOFLE_ENCODERS) {
+    throw new Error(
+      `${atLine(property.line)}: ${SENSOR_BINDINGS} holds ${sensors.length} binding(s), ` +
+        `and the Sofle has ${SOFLE_ENCODERS} encoders, left first`,
+    );
+  }
+  return sensors.flatMap((binding) => rotation(binding, tree));
+}
+
 /** What the wireless Sofle keymap holds. */
 export interface SofleKeymap {
   /** The 60 bindings of each layer, by layer name, without a leading `&`. */
   readonly layers: Readonly<Record<string, readonly string[]>>;
-  /** The 4 encoder directions of each layer, by layer name. */
+  /**
+   * The 4 encoder directions of each layer, by layer name, in the order of
+   * `ENCODER_NAMES`.
+   */
   readonly encoders: Readonly<Record<string, readonly string[]>>;
 }
 
 /**
- * Read every layer of the wireless Sofle keymap.
+ * Read every layer of the wireless Sofle keymap, with its encoders.
  *
  * The layers are `DEF`, `NAV`, `SYM`, and `ADJ`, in that order, with 60
  * bindings each, in the order of `SOFLE_MATRIX_ORDER`. The keymap of the vendor
  * names its layers `default_layer`, `lower_layer`, and so on, so it stops the
  * run until the port gives the layers these names.
  *
+ * The encoders of every layer must resolve, also on `ADJ`, which the export
+ * does not compare. A keymap that the script cannot read in full is a keymap
+ * that nobody read. `layerEncoders` gives the rules.
+ *
  * @param source The whole text of `sofle.keymap`, comments and all.
- * @returns The bindings of each layer.
+ * @returns The bindings and the encoder directions of each layer.
  * @throws If the layers are not the 4 layers this keyboard has, with 60
- *   bindings each, or if the file is not devicetree that the reader can read.
+ *   bindings each, if the file is not devicetree that the reader can read, or
+ *   if an encoder of a layer does not resolve. Each error about one layer
+ *   names it.
  */
 export function parseSofleKeymap(source: string): SofleKeymap {
-  return { layers: readKeymap(source, SOFLE_LAYERS, SOFLE_KEYS), encoders: {} };
+  const { tree, layers, bindings } = readKeymapTree(source, SOFLE_LAYERS, SOFLE_KEYS);
+  const encoders: Record<string, string[]> = {};
+  for (const layer of layers) {
+    encoders[layer.name] = withContext(
+      () => layerEncoders(layer, tree),
+      (message) => `layer ${layer.name}: ${message}`,
+    );
+  }
+  return { layers: bindings, encoders };
 }
 
 /** One position where the two keyboards hold different keys. */
@@ -3121,6 +3426,12 @@ interface LayerResult {
   readonly keys: Comparison;
 }
 
+/** What the comparison of one layer of the wireless Sofle found. */
+interface SofleLayerResult extends LayerResult {
+  /** The comparison of the 4 encoder directions. */
+  readonly encoders: Comparison;
+}
+
 /** Print each extra of a comparison as a line that `--print` keeps. */
 function printExtras(extras: readonly Difference[]): void {
   for (const e of extras) console.log(`   keep ${e.position.padEnd(POSITION_WIDTH)} ${e.wireless}`);
@@ -3184,36 +3495,47 @@ function reportCorne(
 /**
  * Print what the wireless Sofle comparison found, under its own heading.
  *
+ * In the lines of differences, an encoder direction counts as a position, and
+ * its name, such as `enc L cw`, says so.
+ *
  * @param exportPath The Vial export.
  * @param sofleKeymapPath The `sofle.keymap` file.
  * @param results The comparison of each layer, in `LAYER_PAIRS` order.
  * @param print True to name every wireless-only binding that the comparison
- *   keeps.
- * @returns True when the wireless Sofle matches at every position.
+ *   keeps, the encoder directions too.
+ * @returns True when the wireless Sofle matches at every position and every
+ *   encoder direction.
  */
 function reportSofle(
   exportPath: string,
   sofleKeymapPath: string,
-  results: readonly LayerResult[],
+  results: readonly SofleLayerResult[],
   print: boolean,
 ): boolean {
+  const mismatchesOf = (r: SofleLayerResult): Difference[] => [...r.keys.mismatches, ...r.encoders.mismatches];
+  const extrasOf = (r: SofleLayerResult): Difference[] => [...r.keys.extras, ...r.encoders.extras];
+
   console.log(`\n${SOFLE_HEADING}`);
   console.log(`wired:    ${exportPath}`);
   console.log(`wireless: ${sofleKeymapPath}`);
   if (print) {
-    for (const { layer, keys } of results) {
-      console.log(`\n${layer}: ${keys.compared} positions compared, ${keys.mismatches.length} differ, ${keys.extras.length} kept`);
-      printExtras(keys.extras);
+    for (const r of results) {
+      console.log(
+        `\n${r.layer}: ${r.keys.compared} positions and ${r.encoders.compared} encoder directions compared, ` +
+          `${mismatchesOf(r).length} differ, ${extrasOf(r).length} kept`,
+      );
+      printExtras(extrasOf(r));
     }
   }
 
-  const compared = results.reduce((sum, r) => sum + r.keys.compared, 0);
-  const mismatches = results.flatMap((r) => r.keys.mismatches);
-  const extras = results.flatMap((r) => r.keys.extras);
-  console.log(`\ncompared ${compared} positions on ${results.length} layers`);
+  const positions = results.reduce((sum, r) => sum + r.keys.compared, 0);
+  const directions = results.reduce((sum, r) => sum + r.encoders.compared, 0);
+  const mismatches = results.flatMap(mismatchesOf);
+  const extras = results.flatMap(extrasOf);
+  console.log(`\ncompared ${positions} positions and ${directions} encoder directions on ${results.length} layers`);
   console.log(`${extras.length} wireless-only bindings kept, where the wired keymap is transparent`);
   if (mismatches.length === 0) {
-    console.log(`the wired and the wireless ${SOFLE} match at every position`);
+    console.log(`the wired and the wireless ${SOFLE} match at every position and every encoder direction`);
     return true;
   }
   printMismatches(SOFLE, mismatches);
@@ -3261,9 +3583,15 @@ function run(root: string, keymapPath: string, sofleKeymapPath: string, print: b
     layer: name,
     keys: compare(name, sharedBindings(exported.layout[sofleLayer]), keymap[name]),
   }));
-  const sofleResults: LayerResult[] = LAYER_PAIRS.map(([sofleLayer, name]) => ({
+  const sofleResults: SofleLayerResult[] = LAYER_PAIRS.map(([sofleLayer, name]) => ({
     layer: name,
     keys: compare(name, sofleBindings(exported.layout[sofleLayer]), sofle.layers[name], SOFLE_POSITION_NAMES),
+    encoders: compare(
+      name,
+      vialEncoders(exported.encoder_layout?.[sofleLayer]),
+      sofle.encoders[name],
+      ENCODER_NAMES,
+    ),
   }));
 
   const corneMatches = reportCorne(exportPath, keymapPath, corneResults, print);
