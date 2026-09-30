@@ -5226,11 +5226,32 @@ function selfTest(): void {
     ["the Sofle option and its value stand before the mode", PRINT_MODE, [SOFLE_KEYMAP_OPTION, "/s", PRINT_MODE]],
     ["the mode stands before an option", CHECK_MODE, [CHECK_MODE, ROOT_OPTION, "/r"]],
     ["an option alone still means a check", CHECK_MODE, [ROOT_OPTION, "/r"]],
-    ["a value that names no option is no mode", CHECK_MODE, [ROOT_OPTION, "/r", "extra"]],
     ["an unknown mode comes back for main to name", "--wat", ["--wat"]],
   ];
   for (const [what, mode, args] of modes) {
     assert.equal(parseArguments(args).mode, mode, what);
+  }
+
+  // MUTATION: every argument must mean something, or the run stops. An
+  // argument that the script skips is a request that nobody carries out. On
+  // `main` before the wireless Sofle, `--check --sofle-keymap FILE` compared the
+  // Corne alone, skipped the Sofle option, and exited 0. That is a green check
+  // of a keymap that nobody read. One fixture for each form a skipped argument
+  // takes.
+  const unreadArguments: readonly (readonly [string, RegExp, readonly string[]])[] = [
+    ["an unknown option follows the mode", /--no-such-option is no option of this script/, [CHECK_MODE, "--no-such-option", "x"]],
+    ["an unknown option follows a value", /--bogus is no option of this script/, [CHECK_MODE, ROOT_OPTION, "/r", "--bogus"]],
+    ["a misspelled option follows the mode", /--sofle-keymaps is no option of this script/, [CHECK_MODE, "--sofle-keymaps", "/s"]],
+    ["an unknown option stands before the mode", /--check is no option of this script/, ["--bogus", CHECK_MODE]],
+    ["a second mode follows the first", /--print is no option of this script/, [CHECK_MODE, PRINT_MODE]],
+    ["a word follows the mode", /extra follows no option that takes a value/, [CHECK_MODE, "extra"]],
+    ["a word follows a value", /extra follows no option that takes a value/, [ROOT_OPTION, "/r", "extra"]],
+    ["a word stands alone", /extra follows no option that takes a value/, ["extra"]],
+    ["an option stands twice", /--root stands twice/, [ROOT_OPTION, "/a", CHECK_MODE, ROOT_OPTION, "/b"]],
+    ["the Sofle option stands twice", /--sofle-keymap stands twice/, [SOFLE_KEYMAP_OPTION, "/a", SOFLE_KEYMAP_OPTION, "/b"]],
+  ];
+  for (const [what, message, args] of unreadArguments) {
+    assert.throws(() => parseArguments(args), message, `the run stops when ${what}`);
   }
 
   // The values come back as the command line writes them. Nothing here touches
