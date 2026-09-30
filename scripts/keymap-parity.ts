@@ -3258,12 +3258,13 @@ function selfTest(): void {
 
   // MUTATION: an export that holds fewer layers than LAYER_PAIRS names must
   // stop the run with the message the rest of this script gives, not die on a
-  // property of undefined. One fixture for each form a missing layer takes.
-  for (const [what, missing] of [
-    ["a layer past the end of the export", undefined],
-    ["a layer the export writes as null", null],
+  // property of undefined. One fixture for each form a missing layer takes. The
+  // message names the form: `typeof` gives `object` for null.
+  for (const [what, missing, message] of [
+    ["a layer past the end of the export", undefined, /expected 10 matrix rows, got undefined — the export holds no such layer/],
+    ["a layer the export writes as null", null, /expected 10 matrix rows, got null — the export holds no such layer/],
   ] as const) {
-    assert.throws(() => physicalRows(missing), /the export holds no such layer/, `${what} stops the run`);
+    assert.throws(() => physicalRows(missing), message, `${what} stops the run`);
   }
   assert.throws(
     () => sharedBindings(undefined),
@@ -4398,15 +4399,16 @@ function selfTest(): void {
 
   // MUTATION: an encoder layer of the export that is not 2 encoders of 2
   // directions must stop the run, not compare half of it. One fixture for each
-  // form.
+  // form. The message names the form: `typeof` gives `object` for null.
   const badVialEncoders: readonly (readonly [string, unknown, RegExp])[] = [
     ["a layer past the end of the block", undefined, /expected 2 encoders, got undefined — the export holds no such encoder layer/],
-    ["a layer the export writes as null", null, /the export holds no such encoder layer/],
+    ["a layer the export writes as null", null, /expected 2 encoders, got null — the export holds no such encoder layer/],
     ["one encoder", [["KC_VOLD", "KC_VOLU"]], /expected 2 encoders, got 1/],
     ["three encoders", [...vialDefEncoders, ["KC_VOLD", "KC_VOLU"]], /expected 2 encoders, got 3/],
     ["an encoder of one direction", [["KC_VOLU"], ["KC_WH_D", "KC_WH_U"]], /expected 2 directions for each encoder, got 1/],
     ["an encoder of three directions", [["KC_VOLD", "KC_VOLU", "KC_MUTE"], ["KC_WH_D", "KC_WH_U"]], /expected 2 directions for each encoder, got 3/],
     ["an encoder that is no list", ["KC_VOLU", ["KC_WH_D", "KC_WH_U"]], /expected 2 directions for each encoder, got string/],
+    ["an encoder that is null", [null, ["KC_WH_D", "KC_WH_U"]], /expected 2 directions for each encoder, got null/],
     ["a code with no translation", [["KC_MUTE", "KC_VOLU"], ["KC_WH_D", "KC_WH_U"]], /no translation for the QMK keycode KC_MUTE/],
     ["a counterclockwise code that is a number", [[5, "KC_VOLU"], ["KC_WH_D", "KC_WH_U"]], /expected a QMK keycode string, got number/],
     ["a clockwise code that is a list", [["KC_VOLD", ["KC_VOLU"]], ["KC_WH_D", "KC_WH_U"]], /expected a QMK keycode string, got array/],
