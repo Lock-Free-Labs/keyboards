@@ -26,15 +26,6 @@
  * `NAV`, and `SYM`, from the export layers 0, 2, and 3. The wireless Sofle
  * keymap must hold a fourth layer, `ADJ`, which has no layer in the export.
  *
- * The `ADJ` layer holds the Bluetooth keys, and they must stand at the same
- * positions on both wireless keyboards. So the script compares the Sofle `ADJ`
- * layer with the Corne `ADJ` layer, at the 42 positions that the two share.
- * This comparison is strict. Both sides are wireless keymaps that must be the
- * same, so each position where they hold different bindings is a difference.
- * This includes a position where the Corne holds `&trans` and the Sofle holds
- * a key. The script does not compare the 18 positions that only the Sofle has.
- * `compareAdj` gives the details.
- *
  * The script also compares 12 encoder directions of the wireless Sofle, which
  * is 2 directions of 2 encoders on each of the 3 layers. Vial writes each
  * encoder as `[counterclockwise, clockwise]`, the left encoder first. ZMK
@@ -48,6 +39,27 @@
  * the wireless keymap holds something else is a difference. A position where
  * the export is transparent and the wireless keymap holds a key is correct,
  * and `--print` names it as kept.
+ *
+ * The `ADJ` layer holds the Bluetooth keys, and they must stand at the same
+ * positions on both wireless keyboards. So the script compares the Sofle `ADJ`
+ * layer with the Corne `ADJ` layer, at the 42 positions that the two share.
+ * This comparison is strict. Both sides are wireless keymaps that must be the
+ * same, so each position where they hold different bindings is a difference.
+ * This includes a position where the Corne holds `&trans` and the Sofle holds
+ * a key. The script does not compare the 18 positions that only the Sofle has.
+ * `compareAdj` gives the details.
+ *
+ * The Bluetooth keys are of no use when nothing turns `ADJ` on. So the script
+ * also looks for a route to the Sofle `ADJ`, from `DEF`, the base layer. A
+ * layer is on the route when a binding of a layer on the route names it
+ * through a layer behavior of ZMK: `&mo`, `&lt`, `&tog`, `&to`, or `&sl`. A
+ * layer is on the route too when a conditional layer turns it on, and each
+ * layer of its `if-layers` is on the route. The wireless Sofle has no `&mo 3`
+ * key. A conditional layer turns `ADJ` on when `NAV` and `SYM` are both on, so
+ * the gesture is the same as on the Corne. No route is a difference. A layer
+ * key inside a behavior or a combo of the keymap is no route, so the search
+ * can give a false "no route", but never a false route. `routeTo` gives the
+ * details.
  *
  * The script compares the keymap only. It reads no timing value from either
  * side. The Sofle timing lives in the `settings` and `tap_dance` blocks of the
@@ -72,7 +84,9 @@
  * wireless Sofle, an encoder direction counts as a position, with a name such
  * as `enc L cw`. The comparison of the two `ADJ` layers comes last, under its
  * own heading. Each of its lines of differences starts with `Sofle ADJ`, and
- * it names the binding of the Corne and the binding of the Sofle.
+ * it names the binding of the Corne and the binding of the Sofle. The route to
+ * the Sofle `ADJ` follows on stdout, as the key or the conditional layer that
+ * turns `ADJ` on. When no route exists, one line on stderr says so.
  *
  * Three options change where the script looks. Each one takes the value that
  * follows it:
@@ -87,13 +101,17 @@
  *
  * The exit code is the answer, and each code means one thing:
  *
- *   0   Both wireless keymaps match the export at every compared position, and
- *       the two `ADJ` layers match at every shared position.
- *   1   One of the comparisons differs, or more than one does. The positions
- *       stand on stderr.
+ *   0   Both wireless keymaps match the export at every compared position, the
+ *       two `ADJ` layers match at every shared position, and a route reaches
+ *       the Sofle `ADJ`.
+ *   1   One of the comparisons differs, or more than one does, or no route
+ *       reaches the Sofle `ADJ`. The positions and the missing route stand on
+ *       stderr.
  *   2   The script could not answer, so nobody knows whether they match. Bad
  *       usage, a keymap of another shape, a missing or unreadable file, a
- *       keycode with no translation. The reason stands on stderr as one line.
+ *       keycode with no translation, a layer name that no `#define` gives a
+ *       number, a layer number past the last layer, a conditional layer that
+ *       the script cannot read. The reason stands on stderr as one line.
  *       The script reads and compares all three keymaps before it prints a
  *       line, so this code never comes after half a report.
  *
@@ -122,6 +140,10 @@ const VIAL_DIR = "vial";
 const KEYMAP_PATH = join("zmk-config-corne", "config", "corne.keymap");
 const SOFLE_KEYMAP_PATH = join("zmk-config-sofle", "config", "sofle.keymap");
 const VIL_SUFFIX = ".vil";
+
+/** The keyboard names that each mismatch line on stderr starts with. */
+const CORNE = "Corne";
+const SOFLE = "Sofle";
 
 /**
  * The Sofle's `VIAL_KEYBOARD_UID`, as the digits that stand in the file.
@@ -1270,11 +1292,16 @@ function* eachNode(nodes: readonly DevicetreeNode[]): Generator<DevicetreeNode> 
   }
 }
 
+/** Say whether a node carries the given `compatible` string, alone or in a list. */
+function carriesCompatible(node: DevicetreeNode, compatible: string): boolean {
+  return node.properties.some(
+    (p) => p.name === COMPATIBLE && p.values.some((v) => v.kind === STRING && v.text === compatible),
+  );
+}
+
 /** Say whether a node carries `compatible = "zmk,keymap"`, alone or in a list. */
 function isKeymapNode(node: DevicetreeNode): boolean {
-  return node.properties.some(
-    (p) => p.name === COMPATIBLE && p.values.some((v) => v.kind === STRING && v.text === KEYMAP_COMPATIBLE),
-  );
+  return carriesCompatible(node, KEYMAP_COMPATIBLE);
 }
 
 /**
@@ -1301,6 +1328,11 @@ interface KeymapTree {
   readonly layers: readonly DevicetreeNode[];
   /** The bindings of each layer, by layer name, without a leading `&`. */
   readonly bindings: Record<string, string[]>;
+  /**
+   * The same bindings, each one as its words: the label without its `&`, and
+   * then each parameter.
+   */
+  readonly words: Record<string, string[][]>;
 }
 
 /**
@@ -1343,24 +1375,26 @@ function readKeymapTree(source: string, layerNames: readonly string[], perLayer:
   }
 
   const layers: Record<string, string[]> = {};
+  const words: Record<string, string[][]> = {};
   const names: string[] = [];
   for (const layer of keymaps[0].children) {
     const property = layer.properties.find((p) => p.name === BINDINGS);
     if (property === undefined) throw new Error(`layer ${layer.name}: no ${BINDINGS} property`);
-    const bindings = withContext(
-      () => zmkBindings(property),
+    const layerWords = withContext(
+      () => zmkBindingWords(property),
       (message) => `layer ${layer.name}: ${message}`,
     );
-    if (bindings.length !== perLayer) {
-      throw new Error(`layer ${layer.name}: expected ${perLayer} bindings, got ${bindings.length}`);
+    if (layerWords.length !== perLayer) {
+      throw new Error(`layer ${layer.name}: expected ${perLayer} bindings, got ${layerWords.length}`);
     }
     names.push(layer.name);
-    layers[layer.name] = bindings;
+    layers[layer.name] = layerWords.map((binding) => binding.join(" "));
+    words[layer.name] = layerWords;
   }
   if (names.join(",") !== layerNames.join(",")) {
     throw new Error(`expected the layers ${layerNames.join(", ")}, found ${names.join(", ") || "none"}`);
   }
-  return { tree, layers: keymaps[0].children, bindings: layers };
+  return { tree, layers: keymaps[0].children, bindings: layers, words };
 }
 
 /**
@@ -1604,6 +1638,219 @@ export type LayerRoute =
       readonly ifLayers: readonly string[];
     };
 
+/**
+ * The layer behaviors of ZMK, by label, with the count of parameters that
+ * each one takes. The first parameter of each one is the layer. ZMK `v0.3`
+ * defines them in `app/dts/behaviors/`: `&mo` (momentary layer), `&lt` (layer
+ * tap), `&tog` (toggle layer), `&to` (to layer), and `&sl` (sticky layer).
+ */
+const LAYER_BEHAVIORS: ReadonlyMap<string, number> = new Map([
+  ["mo", 1],
+  ["lt", 2],
+  ["tog", 1],
+  ["to", 1],
+  ["sl", 1],
+]);
+
+/** A layer number, as a cell writes it: decimal digits. */
+const LAYER_NUMBER = /^\d+$/;
+
+/**
+ * Gives the index of the layer that one cell names. The text of `where`
+ * starts each message.
+ */
+type LayerResolver = (cell: string, where: string) => number;
+
+/** One conditional layer, as `readConditionalLayers` reads it. */
+interface ConditionalLayer {
+  /** The name of its node. */
+  readonly node: string;
+  /** The index of each layer of its `if-layers`, in file order. */
+  readonly ifLayers: readonly number[];
+  /** The index of the one layer that it turns on. */
+  readonly thenLayer: number;
+}
+
+/**
+ * Read the conditional layers of a keymap file.
+ *
+ * They are the children of the node that carries
+ * `compatible = "zmk,conditional-layers"`, in any block of the file. Each one
+ * holds `if-layers`, the layers that must all be on, and `then-layer`, the one
+ * layer that it turns on. A property can hold more than one cell array, as in
+ * `<1>, <2>`, because the devicetree compiler joins them into one.
+ *
+ * @param tree The whole keymap file.
+ * @param layerOf Gives the index of the layer that a cell names.
+ * @returns Each conditional layer, in file order. None when no node carries
+ *   the conditional layers.
+ * @throws If two nodes carry the conditional layers, because the run must not
+ *   pick one. If a reference override names the node or one of its
+ *   conditional layers, because the reader merges no blocks. If a conditional
+ *   layer holds no `if-layers` or no `then-layer`, a value that is not a cell
+ *   array, no if-layer, or a count of then-layers other than 1. If `layerOf`
+ *   throws.
+ */
+function readConditionalLayers(tree: Devicetree, layerOf: LayerResolver): ConditionalLayer[] {
+  const holders = [...eachNode(tree.blocks)].filter((node) => carriesCompatible(node, CONDITIONAL_LAYERS));
+  if (holders.length > 1) {
+    throw new Error(
+      `${holders.length} nodes carry ${COMPATIBLE} = "${CONDITIONAL_LAYERS}", ` +
+        `on lines ${holders.map((h) => h.line).join(" and ")} — a keymap holds one, and the run must not pick one`,
+    );
+  }
+  const [holder] = holders;
+  if (holder === undefined) return [];
+
+  const labels = [holder, ...holder.children].flatMap((node) => (node.label === undefined ? [] : [node.label]));
+  for (const block of tree.blocks) {
+    if (labels.some((label) => block.name === `${REFERENCE}${label}`)) {
+      throw new Error(
+        `${atLine(block.line)}: an override of ${block.name} changes a conditional layer, ` +
+          "and the reader merges no blocks, so it cannot read the result",
+      );
+    }
+  }
+
+  return holder.children.map((child) => {
+    const where = `the conditional layer ${child.name}`;
+    /** The layers of one property, and the words that start each message about it. */
+    const layersOf = (name: string): [number[], string] => {
+      const property = child.properties.find((p) => p.name === name);
+      if (property === undefined) throw new Error(`${atLine(child.line)}: ${where}: no ${name} property`);
+      const at = `${atLine(property.line)}: ${where}: ${name}`;
+      if (property.values.length === 0) throw new Error(`${at} holds no value, not a cell array of layers`);
+      const found = property.values.flatMap((value) => {
+        if (value.kind !== CELLS) throw new Error(`${at} holds ${VALUE_NAMES[value.kind]}, not a cell array`);
+        return value.cells.map((cell) => layerOf(cell, at));
+      });
+      return [found, at];
+    };
+    const [ifLayers, ifAt] = layersOf(IF_LAYERS);
+    const [thenLayers, thenAt] = layersOf(THEN_LAYER);
+    if (ifLayers.length === 0) throw new Error(`${ifAt} holds no layer`);
+    if (thenLayers.length !== 1) {
+      throw new Error(`${thenAt} holds ${thenLayers.length} layer(s), and a conditional layer turns on 1`);
+    }
+    return { node: child.name, ifLayers, thenLayer: thenLayers[0] };
+  });
+}
+
+/** One step that turns a layer on, and the layers that must be on first. */
+interface RouteStep {
+  /** The layers that must all be on before the step can turn its layer on. */
+  readonly from: readonly number[];
+  /** The index of the layer that the step turns on. */
+  readonly to: number;
+  /** The step, as the report names it. */
+  readonly route: LayerRoute;
+}
+
+/**
+ * Find a route from the base layer of a keymap to one of its layers.
+ *
+ * The base layer, layer 0, is always on. Another layer is on the route when:
+ *
+ * - a binding of a layer on the route names it through a layer behavior of
+ *   ZMK: `&mo N`, `&lt N KEY`, `&tog N`, `&to N`, or `&sl N`, or
+ * - a conditional layer turns it on, and each layer of its `if-layers` is on
+ *   the route. `readConditionalLayers` gives the rules.
+ *
+ * The search repeats until no new layer comes on the route. So a layer does
+ * not reach itself: a `&mo 3` that stands only on layer 3 is no route to it.
+ *
+ * A layer argument is a number, or a name that a `#define` of the file gives a
+ * number. The search reads each layer key and each conditional layer before it
+ * starts, also on a layer that no key reaches. So an argument that it cannot
+ * resolve stops the run wherever it stands.
+ *
+ * Only the `bindings` of a layer and the conditional layers count. A layer key
+ * inside a behavior of the keymap, such as a hold-tap whose `bindings` holds
+ * `<&mo>`, or inside a combo or a macro, is no route, because the search does
+ * not read those nodes. This choice can only give a false "no route", which
+ * stops the check loudly. It can never give a false route, which would pass a
+ * keymap whose Bluetooth keys are out of reach.
+ *
+ * @param keymap The keymap that `readKeymapTree` read.
+ * @param target The name of the layer to reach.
+ * @param names The name of each binding position, for the route.
+ * @returns The step that turns the target on first, or undefined when no route
+ *   reaches it.
+ * @throws If a layer argument is a name that no `#define` gives a number, or a
+ *   number past the last layer. If a layer behavior holds the wrong count of
+ *   parameters. If `readConditionalLayers` throws.
+ */
+function routeTo(keymap: KeymapTree, target: string, names: readonly string[]): LayerRoute | undefined {
+  const layerNames = keymap.layers.map((layer) => layer.name);
+
+  const layerOf: LayerResolver = (cell, where) => {
+    let digits = cell;
+    if (!LAYER_NUMBER.test(cell)) {
+      const value = keymap.tree.defines.get(cell);
+      if (value === undefined) {
+        throw new Error(
+          `${where} names the layer ${cell}, which is no number, and no #${DEFINE_DIRECTIVE} gives it a value`,
+        );
+      }
+      if (!LAYER_NUMBER.test(value)) {
+        throw new Error(
+          `${where} names the layer ${cell}, and #${DEFINE_DIRECTIVE} ${cell} gives "${value}", which is no layer number`,
+        );
+      }
+      digits = value;
+    }
+    const index = Number(digits);
+    if (index >= layerNames.length) {
+      const last = layerNames.length - 1;
+      const named = digits === cell ? cell : `${cell} (${digits})`;
+      throw new Error(`${where} names layer ${named}, and the last layer is ${last} (${layerNames[last]})`);
+    }
+    return index;
+  };
+
+  const steps: RouteStep[] = [];
+  keymap.layers.forEach((layer, from) => {
+    keymap.words[layer.name].forEach((words, position) => {
+      const [label, ...parameters] = words;
+      const count = LAYER_BEHAVIORS.get(label);
+      if (count === undefined) return;
+      const binding = words.join(" ");
+      const where = `layer ${layer.name}, ${names[position]}: the binding ${REFERENCE}${binding}`;
+      if (parameters.length !== count) {
+        throw new Error(`${where} holds ${parameters.length} parameter(s), and ${REFERENCE}${label} takes ${count}`);
+      }
+      steps.push({
+        from: [from],
+        to: layerOf(parameters[0], where),
+        route: { kind: KEY_ROUTE, layer: layer.name, position: names[position], binding },
+      });
+    });
+  });
+  for (const conditional of readConditionalLayers(keymap.tree, layerOf)) {
+    steps.push({
+      from: conditional.ifLayers,
+      to: conditional.thenLayer,
+      route: {
+        kind: CONDITIONAL_ROUTE,
+        node: conditional.node,
+        ifLayers: conditional.ifLayers.map((index) => layerNames[index]),
+      },
+    });
+  }
+
+  // Layer 0 is on from the start, and no step turns it on.
+  const reached = new Map<number, LayerRoute | undefined>([[0, undefined]]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const step of steps) {
+      if (reached.has(step.to) || !step.from.every((layer) => reached.has(layer))) continue;
+      reached.set(step.to, step.route);
+      grew = true;
+    }
+  }
+  return reached.get(layerNames.indexOf(target));
+}
+
 /** What the wireless Sofle keymap holds. */
 export interface SofleKeymap {
   /** The 60 bindings of each layer, by layer name, without a leading `&`. */
@@ -1633,23 +1880,32 @@ export interface SofleKeymap {
  * does not compare. A keymap that the script cannot read in full is a keymap
  * that nobody read. `layerEncoders` gives the rules.
  *
+ * The reader also finds a route from `DEF` to `ADJ`, the layer of the
+ * Bluetooth keys. `routeTo` gives the rules.
+ *
  * @param source The whole text of `sofle.keymap`, comments and all.
- * @returns The bindings and the encoder directions of each layer.
+ * @returns The bindings and the encoder directions of each layer, and the step
+ *   that turns `ADJ` on.
  * @throws If the layers are not the 4 layers this keyboard has, with 60
  *   bindings each, if the file is not devicetree that the reader can read, or
  *   if an encoder of a layer does not resolve. Each error about one layer
- *   names it.
+ *   names it. If the route search cannot resolve a layer argument or read a
+ *   conditional layer. No route is no error: it gives an undefined `adjRoute`.
  */
 export function parseSofleKeymap(source: string): SofleKeymap {
-  const { tree, layers, bindings } = readKeymapTree(source, SOFLE_LAYERS, SOFLE_KEYS);
+  const keymap = readKeymapTree(source, SOFLE_LAYERS, SOFLE_KEYS);
   const encoders: Record<string, string[]> = {};
-  for (const layer of layers) {
+  for (const layer of keymap.layers) {
     encoders[layer.name] = withContext(
-      () => layerEncoders(layer, tree),
+      () => layerEncoders(layer, keymap.tree),
       (message) => `layer ${layer.name}: ${message}`,
     );
   }
-  return { layers: bindings, encoders, adjRoute: undefined };
+  return {
+    layers: keymap.bindings,
+    encoders,
+    adjRoute: routeTo(keymap, ADJ_LAYER, SOFLE_POSITION_NAMES),
+  };
 }
 
 /** One position where the two keyboards hold different keys. */
@@ -1810,8 +2066,9 @@ const NOT_AN_ERROR = "the run threw a value that is not an Error:";
 const USAGE = [
   `use ${CHECK_MODE}, ${PRINT_MODE}, or ${SELF_TEST_MODE}, ` +
     `with ${ROOT_OPTION} DIR, ${KEYMAP_OPTION} FILE, and ${SOFLE_KEYMAP_OPTION} FILE as you need`,
-  `exit ${EXIT_MATCH}: both wireless keymaps match the wired keymap, and the two ${ADJ_LAYER} layers match. ` +
-    `exit ${EXIT_DIFFER}: a comparison differs. ` +
+  `exit ${EXIT_MATCH}: both wireless keymaps match the wired keymap, the two ${ADJ_LAYER} layers match, ` +
+    `and a route reaches the ${SOFLE} ${ADJ_LAYER}. ` +
+    `exit ${EXIT_DIFFER}: a comparison differs, or no route reaches ${ADJ_LAYER}. ` +
     `exit ${EXIT_BROKEN}: the script could not answer.`,
   `set ${STACK_VARIABLE} to see the stack of a failure.`,
 ].join("\n");
@@ -3942,10 +4199,6 @@ function selfTest(): void {
 // Entry point
 // ---------------------------------------------------------------------------
 
-/** The keyboard names that each mismatch line on stderr starts with. */
-const CORNE = "Corne";
-const SOFLE = "Sofle";
-
 /** The line that heads the part of the report about the wireless Sofle. */
 const SOFLE_HEADING = `--- wireless ${SOFLE} ---`;
 
@@ -4084,42 +4337,72 @@ function reportSofle(
 }
 
 /**
+ * The words that name one step that turns a layer on, such as
+ * `&mo 3 at thumb SYM on NAV` or
+ * `the conditional layer adj_layer, when NAV and SYM are on`.
+ */
+function routeText(route: LayerRoute): string {
+  if (route.kind === KEY_ROUTE) return `${REFERENCE}${route.binding} at ${route.position} on ${route.layer}`;
+  const verb = route.ifLayers.length === 1 ? "is" : "are";
+  return `the conditional layer ${route.node}, when ${route.ifLayers.join(" and ")} ${verb} on`;
+}
+
+/**
  * Print what the comparison of the Sofle `ADJ` layer with the Corne `ADJ`
- * layer found, under its own heading.
+ * layer found, and the route to the Sofle `ADJ`, under their own heading.
  *
  * Each line of differences on stderr starts with `Sofle ADJ` and names the
  * binding of each keyboard, so a reader can tell it from a line of the two
- * comparisons with the export.
+ * comparisons with the export. A route that exists stands on stdout. A route
+ * that does not exist stands on stderr, because it leaves the Bluetooth keys
+ * out of reach.
  *
  * @param keymapPath The `corne.keymap` file.
  * @param sofleKeymapPath The `sofle.keymap` file.
  * @param adj The comparison of the two `ADJ` layers.
- * @returns True when the two layers match at every shared position.
+ * @param route The step that turns the Sofle `ADJ` on, or undefined when no
+ *   route reaches it.
+ * @returns True when the two layers match at every shared position, and a
+ *   route reaches the Sofle `ADJ`.
  */
-function reportAdj(keymapPath: string, sofleKeymapPath: string, adj: AdjComparison): boolean {
+function reportAdj(
+  keymapPath: string,
+  sofleKeymapPath: string,
+  adj: AdjComparison,
+  route: LayerRoute | undefined,
+): boolean {
+  const matches = adj.mismatches.length === 0;
   console.log(`\n${ADJ_HEADING}`);
   console.log(`${CORNE}: ${keymapPath}`);
   console.log(`${SOFLE}: ${sofleKeymapPath}`);
   console.log(`\ncompared ${adj.compared} shared positions on the ${ADJ_LAYER} layer`);
-  if (adj.mismatches.length === 0) {
-    console.log(`the ${SOFLE} ${ADJ_LAYER} and the ${CORNE} ${ADJ_LAYER} match at every shared position`);
-    return true;
-  }
-  console.error(
-    `\n${adj.mismatches.length} position(s) differ between the ${SOFLE} ${ADJ_LAYER} and the ${CORNE} ${ADJ_LAYER}:`,
-  );
-  for (const m of adj.mismatches) {
+  if (matches) console.log(`the ${SOFLE} ${ADJ_LAYER} and the ${CORNE} ${ADJ_LAYER} match at every shared position`);
+  if (route !== undefined) console.log(`route to the ${SOFLE} ${ADJ_LAYER}: ${routeText(route)}`);
+
+  if (!matches) {
     console.error(
-      `   ${SOFLE} ${ADJ_LAYER.padEnd(LAYER_WIDTH)} ${m.position.padEnd(POSITION_WIDTH)} ` +
-        `${CORNE} ${m.corne} / ${SOFLE} ${m.sofle}`,
+      `\n${adj.mismatches.length} position(s) differ between the ${SOFLE} ${ADJ_LAYER} and the ${CORNE} ${ADJ_LAYER}:`,
+    );
+    for (const m of adj.mismatches) {
+      console.error(
+        `   ${SOFLE} ${ADJ_LAYER.padEnd(LAYER_WIDTH)} ${m.position.padEnd(POSITION_WIDTH)} ` +
+          `${CORNE} ${m.corne} / ${SOFLE} ${m.sofle}`,
+      );
+    }
+  }
+  if (route === undefined) {
+    console.error(
+      `\nno key and no conditional layer reaches the ${SOFLE} ${ADJ_LAYER} layer, ` +
+        "so the Bluetooth keys are out of reach",
     );
   }
-  return false;
+  return matches && route !== undefined;
 }
 
 /**
  * Read the three keymaps and compare each wireless keymap with the wired one.
- * Then compare the Sofle `ADJ` layer with the Corne `ADJ` layer.
+ * Then compare the Sofle `ADJ` layer with the Corne `ADJ` layer, and look for
+ * a route to the Sofle `ADJ`.
  *
  * The run reads and compares everything before it prints a line. So a keymap
  * that it cannot read or understand stops the run with one line and no half
@@ -4131,8 +4414,9 @@ function reportAdj(keymapPath: string, sofleKeymapPath: string, adj: AdjComparis
  * @param print True to name every wireless-only binding that the comparison
  *   keeps.
  * @returns `EXIT_MATCH` when both wireless keymaps agree with the wired keymap
- *   at every compared position, and the two `ADJ` layers agree at every shared
- *   position. `EXIT_DIFFER` when any position differs.
+ *   at every compared position, the two `ADJ` layers agree at every shared
+ *   position, and a route reaches the Sofle `ADJ`. `EXIT_DIFFER` when any
+ *   position differs, or when no route reaches the Sofle `ADJ`.
  * @throws If the comparison cannot be made: a directory with no export of this
  *   keyboard, a keymap of another shape, a keycode with no translation. The
  *   caller turns any of these into `EXIT_BROKEN`, which is never `EXIT_DIFFER`:
@@ -4174,7 +4458,7 @@ function run(root: string, keymapPath: string, sofleKeymapPath: string, print: b
 
   const corneMatches = reportCorne(exportPath, keymapPath, corneResults, print);
   const sofleMatches = reportSofle(exportPath, sofleKeymapPath, sofleResults, print);
-  const adjMatches = reportAdj(keymapPath, sofleKeymapPath, adj);
+  const adjMatches = reportAdj(keymapPath, sofleKeymapPath, adj, sofle.adjRoute);
   return corneMatches && sofleMatches && adjMatches ? EXIT_MATCH : EXIT_DIFFER;
 }
 
