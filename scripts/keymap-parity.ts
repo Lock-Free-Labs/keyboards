@@ -456,8 +456,35 @@ export function translate(code: string): string {
   return known;
 }
 
+/** The block of a Vial export that holds the keycodes of each layer. */
+const LAYOUT_BLOCK = "layout";
+
+/** The block of a Vial export that holds the two encoders of each layer. */
+const ENCODER_LAYOUT_BLOCK = "encoder_layout";
+
+/** The name of a block of a Vial export that this script reads. */
+type VialBlockName = typeof LAYOUT_BLOCK | typeof ENCODER_LAYOUT_BLOCK;
+
+/**
+ * Give the layers of one block of a parsed Vial export.
+ *
+ * `JSON.parse` gives `any`, which the compiler does not check. The caller keeps
+ * the parse result as `unknown`, and this function narrows it. It checks only
+ * the export and the block, and the reader of each layer checks that layer.
+ *
+ * @param exported The parsed text of the `.vil` file. It can be any JSON value.
+ * @param block The name of the block, such as `layout`.
+ * @returns Each layer of the block, in the order of the export. A layer past
+ *   the end of the list is undefined, and its reader names it.
+ * @throws If the export is not a JSON object, or if the block is missing or is
+ *   not a list.
+ */
+export function vialBlock(exported: unknown, block: VialBlockName): readonly unknown[] {
+  return [];
+}
+
 /** Every QMK keycode that names a layer, in the form the Vial export writes. */
-const LAYER_SWITCH = /^(?:MO|TO|TG|TT|DF|OSL)\((\d+)\)$|^(?:LT|LM)\((\d+),/;
+const LAYER_SWITCH =/^(?:MO|TO|TG|TT|DF|OSL)\((\d+)\)$|^(?:LT|LM)\((\d+),/;
 
 /**
  * Find every Sofle layer that a Sofle key reaches.
@@ -2754,6 +2781,20 @@ function vilLayer(fill = "KC_TRNS"): string[][] {
   );
 }
 
+/** A Vial layer of 10 rows of 6 whose first row is the given value. */
+function vilLayerWithRow(row: unknown): unknown[] {
+  const layer: unknown[] = vilLayer();
+  layer[0] = row;
+  return layer;
+}
+
+/** A Vial layer of 10 rows of 6 whose first key is the given value. */
+function vilLayerWithKey(code: unknown): unknown[][] {
+  const layer: unknown[][] = vilLayer();
+  layer[0][0] = code;
+  return layer;
+}
+
 /**
  * A ZMK keymap fixture with the given layer names and 42 bindings each.
  *
@@ -3109,6 +3150,31 @@ function selfTest(): void {
     /the export holds no such layer/,
     "the missing layer is named through sharedBindings too",
   );
+
+  // MUTATION: a row that is not a list, or a key that is not a string, must
+  // stop the run with a named error. A string of 6 characters has a length of
+  // 6, and a list such as ["KC_A"] turns into the text KC_A as a name. So
+  // without the check, each one can read as a match. One fixture for each
+  // form, through each reader of a Vial layer.
+  const badVialLayers: readonly (readonly [string, unknown, RegExp])[] = [
+    ["a row that is a string of 6 characters", vilLayerWithRow("KC_ABC"), /expected 6 columns in every row, got string/],
+    ["a row that is null", vilLayerWithRow(null), /expected 6 columns in every row, got null/],
+    ["a row that is an object with a length", vilLayerWithRow({ length: SOFLE_COLUMNS }), /expected 6 columns in every row, got object/],
+    ["a key that is a number", vilLayerWithKey(5), /expected a QMK keycode string, got number/],
+    ["a key that is a list", vilLayerWithKey(["KC_A"]), /expected a QMK keycode string, got array/],
+    ["a key that is null", vilLayerWithKey(null), /expected a QMK keycode string, got null/],
+  ];
+  const vialLayerReaders: readonly (readonly [string, (layer: unknown) => unknown])[] = [
+    ["physicalRows", physicalRows],
+    ["sharedBindings", sharedBindings],
+    ["sofleBindings", sofleBindings],
+    ["layerReferences", (layer) => layerReferences([layer])],
+  ];
+  for (const [what, layer, message] of badVialLayers) {
+    for (const [reader, readLayer] of vialLayerReaders) {
+      assert.throws(() => readLayer(layer), message, `${what} stops ${reader}`);
+    }
+  }
 
   // The shared keys are the 3 alpha rows and the inner 3 thumbs of each half.
   const thumbs = vilLayer();
@@ -4220,9 +4286,55 @@ function selfTest(): void {
     ["an encoder of three directions", [["KC_VOLD", "KC_VOLU", "KC_MUTE"], ["KC_WH_D", "KC_WH_U"]], /expected 2 directions for each encoder, got 3/],
     ["an encoder that is no list", ["KC_VOLU", ["KC_WH_D", "KC_WH_U"]], /expected 2 directions for each encoder, got string/],
     ["a code with no translation", [["KC_MUTE", "KC_VOLU"], ["KC_WH_D", "KC_WH_U"]], /no translation for the QMK keycode KC_MUTE/],
+    ["a counterclockwise code that is a number", [[5, "KC_VOLU"], ["KC_WH_D", "KC_WH_U"]], /expected a QMK keycode string, got number/],
+    ["a clockwise code that is a list", [["KC_VOLD", ["KC_VOLU"]], ["KC_WH_D", "KC_WH_U"]], /expected a QMK keycode string, got array/],
+    ["a code that is null", [["KC_VOLD", "KC_VOLU"], [null, "KC_WH_U"]], /expected a QMK keycode string, got null/],
   ];
   for (const [what, layer, message] of badVialEncoders) {
     assert.throws(() => vialEncoders(layer as string[][]), message, `${what} stops the run`);
+  }
+
+  // A Vial export gives each block by its name, as a list of layers.
+  const layoutBlock = [vilLayer(), vilLayer("MO(2)")];
+  const encoderBlock = [vialDefEncoders, vialBlankEncoders];
+  const vialExport = { version: 1, [LAYOUT_BLOCK]: layoutBlock, [ENCODER_LAYOUT_BLOCK]: encoderBlock };
+  assert.deepEqual(vialBlock(vialExport, LAYOUT_BLOCK), layoutBlock, "the layout block");
+  assert.deepEqual(vialBlock(vialExport, ENCODER_LAYOUT_BLOCK), encoderBlock, "the encoder_layout block");
+
+  // MUTATION: an export that is not a JSON object, or a block that is missing
+  // or is not a list, must stop the run with a named error. Without the check,
+  // the run dies on a TypeError such as "Cannot read properties of null". One
+  // fixture for each form that JSON can give.
+  const badExports: readonly (readonly [string, unknown, VialBlockName, RegExp])[] = [
+    ["an export that is null", null, LAYOUT_BLOCK, /expected the Vial export to be a JSON object, got null/],
+    ["an export that is a list", [layoutBlock], LAYOUT_BLOCK, /expected the Vial export to be a JSON object, got array/],
+    ["an export that is a number", 1, LAYOUT_BLOCK, /expected the Vial export to be a JSON object, got number/],
+    ["an export that is a string", LAYOUT_BLOCK, LAYOUT_BLOCK, /expected the Vial export to be a JSON object, got string/],
+    ["an export that is a boolean", true, LAYOUT_BLOCK, /expected the Vial export to be a JSON object, got boolean/],
+    [
+      "an export with no layout block",
+      { version: 1 },
+      LAYOUT_BLOCK,
+      /expected the layout block of the Vial export to be a list of layers, got undefined/,
+    ],
+    ["a layout block that is null", { [LAYOUT_BLOCK]: null }, LAYOUT_BLOCK, /the layout block .* got null/],
+    ["a layout block that is an object", { [LAYOUT_BLOCK]: { 0: vilLayer() } }, LAYOUT_BLOCK, /the layout block .* got object/],
+    ["a layout block that is a string", { [LAYOUT_BLOCK]: "MO(2)" }, LAYOUT_BLOCK, /the layout block .* got string/],
+    [
+      "an export with no encoder_layout block",
+      { [LAYOUT_BLOCK]: layoutBlock },
+      ENCODER_LAYOUT_BLOCK,
+      /expected the encoder_layout block of the Vial export to be a list of layers, got undefined/,
+    ],
+    [
+      "an encoder_layout block that is an object",
+      { [LAYOUT_BLOCK]: layoutBlock, [ENCODER_LAYOUT_BLOCK]: {} },
+      ENCODER_LAYOUT_BLOCK,
+      /the encoder_layout block .* got object/,
+    ],
+  ];
+  for (const [what, exported, block, message] of badExports) {
+    assert.throws(() => vialBlock(exported, block), message, `${what} stops the run`);
   }
 
   // A layer of the wireless Sofle gives its two encoders, left first, each one
