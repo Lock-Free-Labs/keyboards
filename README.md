@@ -266,13 +266,13 @@ app.
 
 | Layer | Position | The keymaps now agree on | It came from |
 | --- | --- | --- | --- |
-| NAV | top TAB | `kp GRAVE` | The wired Sofle. The Corne was transparent. |
-| NAV | top BSLH | `kp F12` | The wired Sofle. The Corne was transparent. |
-| NAV | home S | `kp HOME` | The wired Sofle. The Corne was transparent. |
-| NAV | home F | `kp END` | The wired Sofle. The Corne was transparent. |
-| NAV | low N | `kp N0` | The wired Sofle. The Corne was transparent. |
-| SYM | home J | `kp PLUS` | The wired Sofle. The Corne held `kp EQUAL`. |
-| SYM | low M | `kp EQUAL` | The wired Sofle. The Corne held `kp PLUS`. |
+| NAV | top TAB | `kp GRAVE` | The wired Sofle. The wireless Corne was transparent. |
+| NAV | top BSLH | `kp F12` | The wired Sofle. The wireless Corne was transparent. |
+| NAV | home S | `kp HOME` | The wired Sofle. The wireless Corne was transparent. |
+| NAV | home F | `kp END` | The wired Sofle. The wireless Corne was transparent. |
+| NAV | low N | `kp N0` | The wired Sofle. The wireless Corne was transparent. |
+| SYM | home J | `kp PLUS` | The wired Sofle. The wireless Corne held `kp EQUAL`. |
+| SYM | low M | `kp EQUAL` | The wired Sofle. The wireless Corne held `kp PLUS`. |
 
 `HOME` and `END` take the places of the Alt and Shift home row mods on the Corne
 NAV layer. The wired Sofle already behaves that way. Ctrl on `A` survives on
