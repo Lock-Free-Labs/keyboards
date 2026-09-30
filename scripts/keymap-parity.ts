@@ -602,7 +602,7 @@ export function layerReferences(layout: readonly unknown[]): number[] {
 function checkVialLayer(layer: unknown): asserts layer is VialLayer {
   if (!isList(layer)) {
     throw new Error(
-      `expected ${SOFLE_ROWS * 2} matrix rows, got ${typeof layer} — the export holds no such layer`,
+      `expected ${SOFLE_ROWS * 2} matrix rows, got ${jsonKind(layer)} — the export holds no such layer`,
     );
   }
   if (layer.length !== SOFLE_ROWS * 2) {
@@ -735,7 +735,7 @@ export function sofleSharedBindings(layer: readonly string[]): string[] {
 export function vialEncoders(layer: unknown): string[] {
   if (!isList(layer)) {
     throw new Error(
-      `expected ${SOFLE_ENCODERS} encoders, got ${typeof layer} — the export holds no such encoder layer`,
+      `expected ${SOFLE_ENCODERS} encoders, got ${jsonKind(layer)} — the export holds no such encoder layer`,
     );
   }
   if (layer.length !== SOFLE_ENCODERS) {
@@ -743,7 +743,7 @@ export function vialEncoders(layer: unknown): string[] {
   }
   return layer.flatMap((encoder) => {
     if (!isList(encoder) || encoder.length !== ENCODER_DIRECTIONS.length) {
-      const found = isList(encoder) ? encoder.length : typeof encoder;
+      const found = isList(encoder) ? encoder.length : jsonKind(encoder);
       throw new Error(`expected ${ENCODER_DIRECTIONS.length} directions for each encoder, got ${found}`);
     }
     const [counterclockwise, clockwise] = encoder;
