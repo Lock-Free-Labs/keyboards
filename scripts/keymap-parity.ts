@@ -4496,7 +4496,6 @@ function selfTest(): void {
       "",
       [TRANSPARENT, TRANSPARENT, "msc SCRL_UP", "msc SCRL_DOWN"],
     ],
-    ["an override that leaves the bindings alone", volumeAndScroll, scroll(), "&scroll { tap-ms = <10>; };\n", defEncoders],
   ];
   for (const [what, sensor, before, after, encoders] of sensorForms) {
     const read = sensorKeymap(sensor, before, after);
@@ -4725,6 +4724,27 @@ function selfTest(): void {
       `&scroll { compatible = ${quoted(SENSOR_ROTATE_VAR)}; };\n`,
       /an override of &scroll changes its compatible/,
     ],
+    [
+      "an override that leaves the bindings alone",
+      volumeAndScroll,
+      scroll(),
+      "&scroll { tap-ms = <10>; };\n",
+      /devicetree line \d+: an override of &scroll changes the behavior scroll, and the reader merges no blocks/,
+    ],
+    [
+      "a second root block that changes the bindings of a behavior",
+      volumeAndScroll,
+      scroll(),
+      "/ { behaviors { scroll_behavior { bindings = <&msc SCRL_DOWN>, <&msc SCRL_UP>; }; }; };\n",
+      /devicetree line \d+: another root block holds the behavior scroll node \/behaviors\/scroll_behavior, and the reader merges no blocks, so it cannot read the result/,
+    ],
+    [
+      "a behavior inside a reference override",
+      volumeAndScroll,
+      scroll().replace(ROOT_NAME, "&wrap"),
+      "",
+      /devicetree line 1: the behavior scroll node is in the override &wrap, and the reader merges no blocks, so it cannot tell which blocks change the behavior scroll/,
+    ],
   ];
   for (const [what, sensor, before, after, message] of badSensors) {
     assert.throws(() => sensorKeymap(sensor, before, after), message, `${what} stops the run`);
@@ -4878,8 +4898,10 @@ function selfTest(): void {
   const defKeys: Readonly<Record<number, string>> = { [navThumb]: "mo 1", [symThumb]: "mo 2" };
   const navOnly: Readonly<Record<number, string>> = { [navThumb]: "mo 1" };
   type RouteLayers = Readonly<Record<string, Readonly<Record<number, string>>>>;
+  const routeSource = (layers: RouteLayers, before = "", after = ""): string =>
+    sofleKeymap((n) => sofleLayer(layers[n] ?? {}), before, after);
   const routeOf = (layers: RouteLayers, before = "", after = ""): LayerRoute | undefined =>
-    parseSofleKeymap(sofleKeymap((n) => sofleLayer(layers[n] ?? {}), before, after)).adjRoute;
+    parseSofleKeymap(routeSource(layers, before, after)).adjRoute;
   const byConditional: LayerRoute = { kind: CONDITIONAL_ROUTE, node: "adj_layer", ifLayers: ["NAV", "SYM"] };
   const byKey = (layer: string, position: string, binding: string): LayerRoute => ({
     kind: KEY_ROUTE,
@@ -5113,6 +5135,15 @@ function selfTest(): void {
     assert.throws(() => routeOf(layers, before, after), message, `${what} stops the run`);
   }
 
+  // A second root block of conditional layers. The devicetree compiler merges
+  // it into the first block. In one block, sym_gate turns SYM off after each
+  // press of &mo 2, so no route reaches ADJ. Without the check, the reader
+  // gives the false route adj_layer.
+  const symGate = `/ { conditional_layers { sym_gate { ${conditionalLayer("0", "2")} }; }; };\n`;
+  const gatedLayers = conditionalBlock(conditionalLayer("1 2", "3")) + symGate;
+  const symGateLine = routeSource({ DEF: defKeys }, "", gatedLayers).split("\n").indexOf(symGate.trimEnd()) + 1;
+  assert.notEqual(symGateLine, 0, "the fixture holds the second root block on a line of its own");
+
   // MUTATION: a layer that the script cannot resolve, and a conditional layer
   // that it cannot read, must stop the run. The script cannot reason about a
   // route through them. The script reads each layer key, also on a layer that
@@ -5248,6 +5279,30 @@ function selfTest(): void {
       "",
       `${conditionalBlock(conditionalLayer("1 2", "3"), "adj_layer", "cl: conditional_layers")}&cl { status = "disabled"; };\n`,
       /an override of &cl changes a conditional layer/,
+    ],
+    [
+      "an override of a node under a conditional layer",
+      { DEF: defKeys },
+      "",
+      `${conditionalBlock(`${conditionalLayer("1 2", "3")} deep: extra { };`)}&deep { status = "disabled"; };\n`,
+      /devicetree line \d+: an override of &deep changes the conditional layer adj_layer, and the reader merges no blocks/,
+    ],
+    [
+      "a second root block that adds a conditional layer",
+      { DEF: defKeys },
+      "",
+      gatedLayers,
+      new RegExp(
+        `devicetree line ${symGateLine}: another root block holds the conditional layers node /conditional_layers, ` +
+          "and the reader merges no blocks, so it cannot read the result",
+      ),
+    ],
+    [
+      "a second root block that changes the if-layers of a conditional layer",
+      { DEF: defKeys },
+      "",
+      `${conditionalBlock(conditionalLayer("1 2", "3"))}/ { conditional_layers { adj_layer { ${IF_LAYERS} = <1>; }; }; };\n`,
+      /devicetree line \d+: another root block holds the conditional layers node \/conditional_layers,/,
     ],
   ];
   for (const [what, layers, before, after, message] of badRoutes) {
