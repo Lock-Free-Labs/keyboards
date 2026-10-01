@@ -13,9 +13,10 @@
 #include <dt-bindings/zmk/keys.h>
 #include <behaviors.dtsi>
 
-// Comment out for macOS-style shortcuts (Cmd), leave defined for
-// Windows/Linux-style shortcuts (Ctrl).
-#define TRACKPAD_WIN_MODE
+// This define is off for macOS. Thus swipe and zoom send the macOS
+// shortcuts in the #else branches below. When the define is on, swipe and
+// zoom send Ctrl shortcuts for Windows and Linux.
+// #define TRACKPAD_WIN_MODE
 
 / {
     split_inputs {
@@ -52,7 +53,10 @@
 #ifdef TRACKPAD_WIN_MODE
             bindings = <&kp LG(TAB)>, <&kp LC(PG_DN)>, <&kp LG(D)>, <&kp LC(PG_UP)>;
 #else
-            bindings = <&kp LC(LG(UP))>, <&kp LC(LG(RIGHT))>, <&kp LC(LG(DOWN))>, <&kp LC(LG(LEFT))>;
+            // The default macOS shortcuts, in the order of codes: Mission
+            // Control, move right a Space, application windows, and move
+            // left a Space. See "The tests after the flash" in NOTES.md.
+            bindings = <&kp LC(UP)>, <&kp LC(RIGHT)>, <&kp LC(DOWN)>, <&kp LC(LEFT)>;
 #endif
         };
     };
