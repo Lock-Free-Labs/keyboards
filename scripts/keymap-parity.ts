@@ -74,9 +74,10 @@
  * a conditional directive such as `#ifdef`, because it evaluates none, and on
  * any text that breaks the grammar, with the line. `readDevicetree` gives the
  * details, and `zmkBindings` turns a property into bindings. The reader merges
- * no blocks, but the devicetree compiler does. So a block that changes the
- * keymap or a layer from outside the block of the keymap stops the run too.
- * `refuseKeymapMerges` gives the forms of such a block.
+ * no blocks, but the devicetree compiler does. So a block that changes a node
+ * that the script reads, from outside the block of that node, stops the run
+ * too. The script reads the keymap, the conditional layers, and each sensor
+ * behavior of an encoder. `refuseMerges` gives the forms of such a block.
  *
  * Usage:
  *   scripts/keymap-parity.ts --check      Compare, and say only what differs.
@@ -113,14 +114,14 @@
  *       stderr.
  *   2   The script could not answer, so nobody knows whether they match. Bad
  *       usage, a keymap of another shape, a missing or unreadable file, a
- *       block that changes the keymap or a layer from outside the block of the
- *       keymap, a keycode with no translation, a layer name that no `#define`
- *       gives a number, a layer number past the last layer, a conditional
- *       layer that the script cannot read, conditional layers that never
- *       settle, a route search that does not finish. The reason stands on
- *       stderr as one line. The script reads and compares all three keymaps
- *       before it prints a line, so this code never comes after half a
- *       report.
+ *       block that changes the keymap, the conditional layers, or a sensor
+ *       behavior from outside the block that holds it, a keycode with no
+ *       translation, a layer name that no `#define` gives a number, a layer
+ *       number past the last layer, a conditional layer that the script cannot
+ *       read, conditional layers that never settle, a route search that does
+ *       not finish. The reason stands on stderr as one line. The script reads
+ *       and compares all three keymaps before it prints a line, so this code
+ *       never comes after half a report.
  *
  * A caller must be able to tell 1 from 2: parted keymaps are a keyboard to fix,
  * and a script that could not answer is a script to fix. So no failure of the
@@ -1608,11 +1609,6 @@ function carriesCompatible(node: DevicetreeNode, compatible: string): boolean {
   );
 }
 
-/** Say whether a node carries `compatible = "zmk,keymap"`, alone or in a list. */
-function isKeymapNode(node: DevicetreeNode): boolean {
-  return carriesCompatible(node, KEYMAP_COMPATIBLE);
-}
-
 /**
  * Run an action, and put more words around the message of each error it
  * throws. The first error stays on the new one as its `cause`.
@@ -1635,39 +1631,56 @@ function withContext<T>(action: () => T, context: (message: string) => string): 
  */
 const NO_MERGE = "and the reader merges no blocks, so it cannot read the result";
 
+/** The words that the messages of `refuseMerges` use for the node that it checks. */
+interface NodeWords {
+  /** The node, such as "keymap". A message puts "the" before it. */
+  readonly node: string;
+  /**
+   * A child of the node, such as "layer". A message puts "the" before it and
+   * the name of the child after it, such as "the layer DEF". Without it, a
+   * message says "a node under the" node, such as "a node under the behavior
+   * scroll".
+   */
+  readonly child?: string;
+}
+
 /**
- * Stop the run when a block other than the block of the keymap node can change
- * the keymap or a layer.
+ * Stop the run when a block other than the block of a node can change the node
+ * or a node under it.
  *
  * The devicetree compiler merges the blocks into one tree, and the later value
- * wins. The reader merges no blocks, so it reads each layer from the one block
- * that holds the keymap node. Each of these blocks can change what that block
- * says, so each one stops the run:
+ * wins. The reader merges no blocks, so it reads the node from the one block
+ * that holds it. Each of these blocks can change what that block says, so each
+ * one stops the run:
  *
- * - A reference override `&label { ... };` whose label is on the keymap node,
- *   on one of its layers, or on a node that holds the keymap node, in any root
- *   block. An override of a node that holds the keymap node can hold a
- *   `keymap { ... }` node, and the compiler merges it into the keymap.
- * - Another root block that holds a node at the path of the keymap node, before
- *   or after the block of the keymap. The path is the name of each node from
- *   the root down, with its unit address, such as `/keymap`.
+ * - A reference override `&label { ... };` whose label is on the node, on a
+ *   node under it, or on a node that holds it, in any root block. An override
+ *   of a node that holds the node can hold a node of the same name, and the
+ *   compiler merges it into the node.
+ * - Another root block that holds a node at the path of the node, before or
+ *   after the block of the node. The path is the name of each node from the
+ *   root down, with its unit address, such as `/keymap`.
  *
- * The keymap node must be in a root block. The reader cannot tell which node
- * the label of a reference override names, so it cannot tell which blocks
- * change a keymap node in it. Both keymaps put the keymap node under `/`.
+ * The node must be in a root block. The reader cannot tell which node the label
+ * of a reference override names, so it cannot tell which blocks change a node
+ * in it. Both keymaps put each node that the script reads under `/`.
+ *
+ * Each reader of a node calls this check, through `soleNode` or directly. The
+ * keymap, the conditional layers, and each sensor behavior go through it.
  *
  * @param tree The whole keymap file.
- * @param keymap The one node that carries `compatible = "zmk,keymap"`, with its
- *   place.
- * @throws If the keymap node is in a reference override, or if another block
- *   can change the keymap or a layer. The message names the line of the block.
+ * @param placed The node that the reader reads, with its place.
+ * @param words The words that the messages use for the node.
+ * @throws If the node is in a reference override, or if another block can
+ *   change the node or a node under it. The message names the line of the
+ *   block.
  */
-function refuseKeymapMerges(tree: Devicetree, keymap: PlacedNode): void {
-  const { node, block: home, lineage } = keymap;
+function refuseMerges(tree: Devicetree, placed: PlacedNode, words: NodeWords): void {
+  const { node, block: home, lineage } = placed;
   if (home.name !== ROOT_NAME) {
     throw new Error(
-      `${atLine(home.line)}: the keymap node is in the override ${home.name}, ` +
-        "and the reader merges no blocks, so it cannot tell which blocks change the keymap",
+      `${atLine(home.line)}: the ${words.node} node is in the override ${home.name}, ` +
+        `and the reader merges no blocks, so it cannot tell which blocks change the ${words.node}`,
     );
   }
 
@@ -1679,16 +1692,19 @@ function refuseKeymapMerges(tree: Devicetree, keymap: PlacedNode): void {
     if (target.label !== undefined) refused.set(`${REFERENCE}${target.label}`, what);
   };
   for (const holder of roots.flatMap((root) => nodesAlong(root, path.slice(0, -1)))) {
-    refuse(holder, "a node that holds the keymap");
+    refuse(holder, `a node that holds the ${words.node}`);
   }
-  refuse(node, "the keymap");
-  for (const layer of node.children) refuse(layer, `the layer ${layer.name}`);
+  refuse(node, `the ${words.node}`);
+  for (const child of node.children) {
+    const what = words.child === undefined ? `a node under the ${words.node}` : `the ${words.child} ${child.name}`;
+    for (const under of eachNode([child])) refuse(under, what);
+  }
 
   for (const block of tree.blocks) {
     if (block === home) continue;
     if (block.name === ROOT_NAME && nodesAlong(block, path).length === path.length) {
       throw new Error(
-        `${atLine(block.line)}: another root block holds the keymap node ` +
+        `${atLine(block.line)}: another root block holds the ${words.node} node ` +
           `${ROOT_NAME}${path.join(PATH_SEPARATOR)}, ${NO_MERGE}`,
       );
     }
@@ -1697,6 +1713,37 @@ function refuseKeymapMerges(tree: Devicetree, keymap: PlacedNode): void {
       throw new Error(`${atLine(block.line)}: an override of ${block.name} changes ${what}, ${NO_MERGE}`);
     }
   }
+}
+
+/**
+ * Find the one node that carries a `compatible` string, in any block, and stop
+ * the run when another block can change it.
+ *
+ * This is the entrance for each reader of such a node. It finds the node in
+ * each block, also in a reference override, so `refuseMerges` can refuse it
+ * there.
+ *
+ * @param tree The whole keymap file.
+ * @param compatible The `compatible` string, such as "zmk,keymap".
+ * @param words The words that the messages of `refuseMerges` use for the node.
+ * @param reason The end of the message when two or more nodes carry the
+ *   string. It says why the run must not pick one.
+ * @returns The node, with its place. `undefined` when no node carries the
+ *   string.
+ * @throws If two or more nodes carry the string. The message names the line of
+ *   each one. If `refuseMerges` throws.
+ */
+function soleNode(tree: Devicetree, compatible: string, words: NodeWords, reason: string): PlacedNode | undefined {
+  const found = [...eachPlacedNode(tree.blocks)].filter((placed) => carriesCompatible(placed.node, compatible));
+  if (found.length > 1) {
+    throw new Error(
+      `${found.length} nodes carry ${COMPATIBLE} = "${compatible}", ` +
+        `on lines ${found.map((placed) => placed.node.line).join(" and ")} — ${reason}`,
+    );
+  }
+  const [sole] = found;
+  if (sole !== undefined) refuseMerges(tree, sole, words);
+  return sole;
 }
 
 /** What `readKeymapTree` found in one keymap file. */
@@ -1725,8 +1772,8 @@ interface KeymapTree {
  *
  * The reader merges no blocks, so it reads the keymap from the one block that
  * holds it. Another block that can change the keymap or a layer stops the run,
- * because the devicetree compiler merges it. `refuseKeymapMerges` gives the
- * forms of such a block.
+ * because the devicetree compiler merges it. `refuseMerges` gives the forms of
+ * such a block.
  *
  * The reader expands no macro, so a layer keeps the name that the file writes.
  * The Corne keymap defines `DEF` and names a layer `DEF`, and the layer stays
@@ -1751,16 +1798,13 @@ function readKeymapTree(source: string, layerNames: readonly string[], perLayer:
     () => readDevicetree(source),
     (message) => `${message} — ${FORMAT_CHANGED}`,
   );
-  const keymaps = [...eachPlacedNode(tree.blocks)].filter((placed) => isKeymapNode(placed.node));
-  if (keymaps.length === 0) throw new Error(`no ${KEYMAP_NODE} node — ${FORMAT_CHANGED}`);
-  if (keymaps.length > 1) {
-    throw new Error(
-      `${keymaps.length} nodes carry ${KEYMAP_NODE}, on lines ${keymaps.map((k) => k.node.line).join(" and ")} — ` +
-        "a keyboard has one keymap, and the run must not pick one",
-    );
-  }
-  refuseKeymapMerges(tree, keymaps[0]);
-  const keymap = keymaps[0].node;
+  const keymap = soleNode(
+    tree,
+    KEYMAP_COMPATIBLE,
+    { node: "keymap", child: "layer" },
+    "a keyboard has one keymap, and the run must not pick one",
+  )?.node;
+  if (keymap === undefined) throw new Error(`no ${KEYMAP_NODE} node — ${FORMAT_CHANGED}`);
 
   const layers: Record<string, string[]> = {};
   const words: Record<string, string[][]> = {};
@@ -1877,42 +1921,51 @@ function compatibleText(node: DevicetreeNode): string {
  * ZMK builds in. The node must carry one `compatible` string that names a
  * sensor behavior, and a `bindings` property.
  *
+ * The reader merges no blocks, so another block that can change the node stops
+ * the run. `refuseMerges` gives the forms of such a block. A behavior that ZMK
+ * builds in has no node in the file, so each reference override of its label
+ * stops the run.
+ *
  * @param label The label of the sensor binding, without its `&`.
  * @param tree The whole keymap file.
  * @returns The behavior.
- * @throws If the label names no behavior, or more than one. If a reference
- *   override changes the `bindings` or the `compatible` of the behavior, because
- *   the reader merges no blocks and cannot read the result. If the node is not
- *   a sensor behavior, or holds no `bindings` property.
+ * @throws If the label names no behavior, or more than one. If the node is in a
+ *   reference override, or if another block can change the node or a node
+ *   under it, because the reader merges no blocks and cannot read the result.
+ *   If a reference override names a behavior that ZMK builds in. If the node is
+ *   not a sensor behavior, or holds no `bindings` property.
  */
 function sensorBehaviorOf(label: string, tree: Devicetree): SensorBehavior {
-  for (const block of tree.blocks) {
-    if (block.name !== `${REFERENCE}${label}`) continue;
-    const changed = block.properties.find((p) => p.name === BINDINGS || p.name === COMPATIBLE);
-    if (changed !== undefined) {
-      throw new Error(
-        `${atLine(changed.line)}: an override of ${REFERENCE}${label} changes its ${changed.name}, ${NO_MERGE}`,
-      );
-    }
-  }
-
-  const nodes = [...eachNode(tree.blocks)].filter((node) => node.label === label);
+  const nodes = [...eachPlacedNode(tree.blocks)].filter((placed) => placed.node.label === label);
   const builtIn = BUILT_IN_SENSOR_BEHAVIORS.get(label);
-  const places = [...(builtIn === undefined ? [] : ["in ZMK itself"]), ...nodes.map((n) => `on line ${n.line}`)];
+  const places = [
+    ...(builtIn === undefined ? [] : ["in ZMK itself"]),
+    ...nodes.map((placed) => `on line ${placed.node.line}`),
+  ];
   if (places.length > 1) {
     throw new Error(
       `the label ${label} names ${places.length} behaviors, ${places.join(" and ")} — ` +
         "the devicetree compiler refuses a label twice, and the run must not pick one",
     );
   }
-  if (builtIn !== undefined) return builtIn;
+  if (builtIn !== undefined) {
+    const override = tree.blocks.find((block) => block.name === `${REFERENCE}${label}`);
+    if (override !== undefined) {
+      throw new Error(
+        `${atLine(override.line)}: an override of ${override.name} changes ${builtIn.where}, ${NO_MERGE}`,
+      );
+    }
+    return builtIn;
+  }
 
-  const [node] = nodes;
-  if (node === undefined) {
+  const [placed] = nodes;
+  if (placed === undefined) {
     throw new Error(
       `the sensor binding ${REFERENCE}${label} names no behavior of the keymap and no sensor behavior that ZMK builds in`,
     );
   }
+  refuseMerges(tree, placed, { node: `behavior ${label}` });
+  const { node } = placed;
   const where = `${atLine(node.line)}: the behavior ${label}`;
   const compatible = node.properties.find((p) => p.name === COMPATIBLE);
   const [value] = compatible?.values ?? [];
@@ -2082,39 +2135,35 @@ interface ConditionalLayer {
  * Read the conditional layers of a keymap file.
  *
  * They are the children of the node that carries
- * `compatible = "zmk,conditional-layers"`, in any block of the file. Each one
- * holds `if-layers`, the layers that must all be on, and `then-layer`, the one
- * layer that it turns on. A property can hold more than one cell array, as in
- * `<1>, <2>`, because the devicetree compiler joins them into one.
+ * `compatible = "zmk,conditional-layers"`, in a root block of the file. Each
+ * one holds `if-layers`, the layers that must all be on, and `then-layer`, the
+ * one layer that it turns on. A property can hold more than one cell array, as
+ * in `<1>, <2>`, because the devicetree compiler joins them into one.
+ *
+ * The reader merges no blocks, so another block that can change the node or a
+ * conditional layer stops the run. A missed conditional layer can give a false
+ * route, because a conditional layer can turn its then-layer off. `refuseMerges`
+ * gives the forms of such a block.
  *
  * @param tree The whole keymap file.
  * @param layerOf Gives the index of the layer that a cell names.
  * @returns Each conditional layer, in file order. None when no node carries
  *   the conditional layers.
  * @throws If two nodes carry the conditional layers, because the run must not
- *   pick one. If a reference override names the node or one of its
- *   conditional layers, because the reader merges no blocks. If a conditional
- *   layer holds no `if-layers` or no `then-layer`, a value that is not a cell
- *   array, no if-layer, or a count of then-layers other than 1. If `layerOf`
- *   throws.
+ *   pick one. If the node is in a reference override, or if another block can
+ *   change the node or a node under it, because the reader merges no blocks.
+ *   If a conditional layer holds no `if-layers` or no `then-layer`, a value
+ *   that is not a cell array, no if-layer, or a count of then-layers other than
+ *   1. If `layerOf` throws.
  */
 function readConditionalLayers(tree: Devicetree, layerOf: LayerResolver): ConditionalLayer[] {
-  const holders = [...eachNode(tree.blocks)].filter((node) => carriesCompatible(node, CONDITIONAL_LAYERS));
-  if (holders.length > 1) {
-    throw new Error(
-      `${holders.length} nodes carry ${COMPATIBLE} = "${CONDITIONAL_LAYERS}", ` +
-        `on lines ${holders.map((h) => h.line).join(" and ")} — a keymap holds one, and the run must not pick one`,
-    );
-  }
-  const [holder] = holders;
+  const holder = soleNode(
+    tree,
+    CONDITIONAL_LAYERS,
+    { node: "conditional layers", child: "conditional layer" },
+    "a keymap holds one, and the run must not pick one",
+  )?.node;
   if (holder === undefined) return [];
-
-  const labels = [holder, ...holder.children].flatMap((node) => (node.label === undefined ? [] : [node.label]));
-  for (const block of tree.blocks) {
-    if (labels.some((label) => block.name === `${REFERENCE}${label}`)) {
-      throw new Error(`${atLine(block.line)}: an override of ${block.name} changes a conditional layer, ${NO_MERGE}`);
-    }
-  }
 
   return holder.children.map((child) => {
     const where = `the conditional layer ${child.name}`;
@@ -2564,12 +2613,12 @@ export interface SofleKeymap {
  *   step of the route that turns `ADJ` on.
  * @throws If the layers are not the 4 layers this keyboard has, with 60
  *   bindings each, if the file is not devicetree that the reader can read, if
- *   another block can change the keymap or a layer, or if an encoder of a
- *   layer does not resolve. Each error about one layer
- *   names it. If the route search cannot resolve a layer argument or read a
- *   conditional layer, if the conditional layers never settle, or if the
- *   search does not finish. No route is no error: it gives an undefined
- *   `adjRoute`.
+ *   another block can change the keymap, a layer, a sensor behavior, or the
+ *   conditional layers, or if an encoder of a layer does not resolve. Each
+ *   error about one layer names it. If the route search cannot resolve a layer
+ *   argument or read a conditional layer, if the conditional layers never
+ *   settle, or if the search does not finish. No route is no error: it gives an
+ *   undefined `adjRoute`.
  */
 export function parseSofleKeymap(source: string): SofleKeymap {
   const keymap = readKeymapTree(source, SOFLE_LAYERS, SOFLE_KEYS);
@@ -4708,21 +4757,21 @@ function selfTest(): void {
       volumeAndScroll,
       scroll(),
       "&scroll { bindings = <&msc SCRL_DOWN>, <&msc SCRL_UP>; };\n",
-      /devicetree line \d+: an override of &scroll changes its bindings, and the reader merges no blocks/,
+      /devicetree line \d+: an override of &scroll changes the behavior scroll, and the reader merges no blocks/,
     ],
     [
       "an override that changes a built-in",
       "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &trans>;",
       "",
       "&inc_dec_kp { bindings = <&kp>, <&mkp>; };\n",
-      /an override of &inc_dec_kp changes its bindings/,
+      /an override of &inc_dec_kp changes the ZMK behavior inc_dec_kp,/,
     ],
     [
       "an override that changes the compatible of a behavior",
       volumeAndScroll,
       scroll(),
       `&scroll { compatible = ${quoted(SENSOR_ROTATE_VAR)}; };\n`,
-      /an override of &scroll changes its compatible/,
+      /an override of &scroll changes the behavior scroll,/,
     ],
     [
       "an override that leaves the bindings alone",
@@ -5271,14 +5320,14 @@ function selfTest(): void {
       { DEF: defKeys },
       "",
       `${conditionalBlock(conditionalLayer("1 2", "3"), "adj: adj_layer")}&adj { ${THEN_LAYER} = <2>; };\n`,
-      /devicetree line \d+: an override of &adj changes a conditional layer, and the reader merges no blocks/,
+      /devicetree line \d+: an override of &adj changes the conditional layer adj_layer, and the reader merges no blocks/,
     ],
     [
       "an override of the node that holds the conditional layers",
       { DEF: defKeys },
       "",
       `${conditionalBlock(conditionalLayer("1 2", "3"), "adj_layer", "cl: conditional_layers")}&cl { status = "disabled"; };\n`,
-      /an override of &cl changes a conditional layer/,
+      /an override of &cl changes the conditional layers,/,
     ],
     [
       "an override of a node under a conditional layer",
