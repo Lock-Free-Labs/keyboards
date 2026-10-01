@@ -1666,7 +1666,9 @@ interface NodeWords {
  * in it. Both keymaps put each node that the script reads under `/`.
  *
  * Each reader of a node calls this check, through `soleNode` or directly. The
- * keymap, the conditional layers, and each sensor behavior go through it.
+ * keymap, the conditional layers, and each sensor behavior go through it. A
+ * sensor behavior that ZMK builds in goes through it with the place that
+ * `builtInPlaces` gives, in the root block of ZMK.
  *
  * @param tree The whole keymap file.
  * @param placed The node that the reader reads, with its place.
@@ -1885,26 +1887,77 @@ const SENSOR_PARAMETERS: ReadonlyMap<string, number> = new Map([
   [SENSOR_ROTATE_VAR, ENCODER_DIRECTIONS.length],
 ]);
 
+/** One sensor behavior that ZMK builds in, with the labels and the path of its node. */
+interface BuiltInSensorBehavior extends Omit<SensorBehavior, "where"> {
+  /**
+   * Each label of the node, the main label first. A sensor binding can name
+   * the behavior by each label, and each message names it by the first.
+   */
+  readonly labels: readonly string[];
+  /**
+   * The name of each node from the root down to the node, such as `behaviors`
+   * and then `enc_key_press`.
+   */
+  readonly path: readonly string[];
+}
+
 /**
  * The sensor behaviors that ZMK builds in, in the form that a keymap node
  * writes them.
  *
  * `inc_dec_kp` comes from `app/dts/behaviors/sensor_rotate_key_press.dtsi` at
- * ZMK `v0.3`: a `zmk,behavior-sensor-rotate-var` node with
- * `bindings = <&kp>, <&kp>`. So `&inc_dec_kp A B` sends `kp A` clockwise and
- * `kp B` counterclockwise.
+ * ZMK `v0.3`: the node `/behaviors/enc_key_press`, with the labels
+ * `inc_dec_kp` and `inc_dec_cp`. It is a `zmk,behavior-sensor-rotate-var` node
+ * with `bindings = <&kp>, <&kp>`. So `&inc_dec_kp A B` sends `kp A` clockwise
+ * and `kp B` counterclockwise. ZMK keeps `inc_dec_cp` as an old label of the
+ * same node, so `&inc_dec_cp A B` sends the same.
  */
-const BUILT_IN_SENSOR_BEHAVIORS: ReadonlyMap<string, SensorBehavior> = new Map([
-  [
-    "inc_dec_kp",
-    {
-      compatible: SENSOR_ROTATE_VAR,
-      parameters: ENCODER_DIRECTIONS.length,
-      bindings: [["kp"], ["kp"]],
-      where: "the ZMK behavior inc_dec_kp",
-    },
-  ],
-]);
+const BUILT_IN_SENSOR_BEHAVIORS: readonly BuiltInSensorBehavior[] = [
+  {
+    labels: ["inc_dec_kp", "inc_dec_cp"],
+    path: ["behaviors", "enc_key_press"],
+    compatible: SENSOR_ROTATE_VAR,
+    parameters: ENCODER_DIRECTIONS.length,
+    bindings: [["kp"], ["kp"]],
+  },
+];
+
+/**
+ * The line of a node that ZMK holds. ZMK holds the node in a file of its own,
+ * so the node has no line in the keymap file.
+ */
+const ZMK_LINE = 0;
+
+/**
+ * The node of a behavior that ZMK builds in, with its place, once for each of
+ * its labels.
+ *
+ * ZMK holds the node in a root block of its own, which no keymap file holds.
+ * The reader holds one label on a node, so each place carries one label. With
+ * these places, `refuseMerges` refuses each block of the keymap file that can
+ * change the node: an override of a label, and a root block at the path.
+ *
+ * @param builtIn The behavior that ZMK builds in.
+ * @returns One place for each label, in the order of the labels.
+ */
+function builtInPlaces(builtIn: BuiltInSensorBehavior): PlacedNode[] {
+  const zmkNode = (name: string, label: string | undefined, children: DevicetreeNode[]): DevicetreeNode => ({
+    name,
+    label,
+    unitAddress: undefined,
+    properties: [],
+    children,
+    line: ZMK_LINE,
+  });
+  const last = builtIn.path.length - 1;
+  return builtIn.labels.map((label) => {
+    const lineage = builtIn.path.reduceRight<DevicetreeNode[]>(
+      (below, name, i) => [zmkNode(name, i === last ? label : undefined, below.slice(0, 1)), ...below],
+      [],
+    );
+    return { node: lineage[last], block: zmkNode(ROOT_NAME, undefined, lineage.slice(0, 1)), lineage };
+  });
+}
 
 /** The words that a message uses for the `compatible` property of a node. */
 function compatibleText(node: DevicetreeNode): string {
@@ -1918,29 +1971,32 @@ function compatibleText(node: DevicetreeNode): string {
  * Find the sensor behavior that a label names.
  *
  * The label names a node of the keymap file, in any block, or a behavior that
- * ZMK builds in. The node must carry one `compatible` string that names a
- * sensor behavior, and a `bindings` property.
+ * ZMK builds in, by any of its labels. The node must carry one `compatible`
+ * string that names a sensor behavior, and a `bindings` property.
  *
  * The reader merges no blocks, so another block that can change the node stops
  * the run. `refuseMerges` gives the forms of such a block. A behavior that ZMK
- * builds in has no node in the file, so each reference override of its label
- * stops the run.
+ * builds in has its node in ZMK, so `builtInPlaces` gives that node to the same
+ * check. Then an override of each of its labels, and a root block at its path,
+ * stop the run.
  *
  * @param label The label of the sensor binding, without its `&`.
  * @param tree The whole keymap file.
  * @returns The behavior.
- * @throws If the label names no behavior, or more than one. If the node is in a
- *   reference override, or if another block can change the node or a node
- *   under it, because the reader merges no blocks and cannot read the result.
- *   If a reference override names a behavior that ZMK builds in. If the node is
- *   not a sensor behavior, or holds no `bindings` property.
+ * @throws If the label names no behavior, or more than one. A node of the file
+ *   with any label of a behavior that ZMK builds in is one more. If the node is
+ *   in a reference override, or if another block can change the node or a
+ *   node under it, because the reader merges no blocks and cannot read the
+ *   result. This includes the node of a behavior that ZMK builds in. If the
+ *   node is not a sensor behavior, or holds no `bindings` property.
  */
 function sensorBehaviorOf(label: string, tree: Devicetree): SensorBehavior {
-  const nodes = [...eachPlacedNode(tree.blocks)].filter((placed) => placed.node.label === label);
-  const builtIn = BUILT_IN_SENSOR_BEHAVIORS.get(label);
+  const builtIn = BUILT_IN_SENSOR_BEHAVIORS.find((behavior) => behavior.labels.includes(label));
+  const labels = builtIn?.labels ?? [label];
+  const nodes = [...eachPlacedNode(tree.blocks)].filter((placed) => labels.some((l) => l === placed.node.label));
   const places = [
     ...(builtIn === undefined ? [] : ["in ZMK itself"]),
-    ...nodes.map((placed) => `on line ${placed.node.line}`),
+    ...nodes.map(({ node }) => `on line ${node.line}${node.label === label ? "" : ` as ${node.label}`}`),
   ];
   if (places.length > 1) {
     throw new Error(
@@ -1949,13 +2005,10 @@ function sensorBehaviorOf(label: string, tree: Devicetree): SensorBehavior {
     );
   }
   if (builtIn !== undefined) {
-    const override = tree.blocks.find((block) => block.name === `${REFERENCE}${label}`);
-    if (override !== undefined) {
-      throw new Error(
-        `${atLine(override.line)}: an override of ${override.name} changes ${builtIn.where}, ${NO_MERGE}`,
-      );
-    }
-    return builtIn;
+    const name = `ZMK behavior ${builtIn.labels[0]}`;
+    for (const place of builtInPlaces(builtIn)) refuseMerges(tree, place, { node: name });
+    const { compatible, parameters, bindings } = builtIn;
+    return { compatible, parameters, bindings, where: `the ${name}` };
   }
 
   const [placed] = nodes;
