@@ -57,10 +57,11 @@
  * settle after each change. The layer keys are `&mo`, `&lt`, `&tog`, `&to`,
  * and `&sl`. The wireless Sofle has no `&mo 3` key. A conditional layer turns
  * `ADJ` on when `NAV` and `SYM` are both on, so the gesture is the same as on
- * the Corne. No route is a difference. The keyboard can do each sequence that
- * the search tries, so the search never gives a false route. It can give a
- * false "no route", for example when a layer key stands inside a behavior or
- * a combo of the keymap. `routeTo` gives the details.
+ * the Corne. No route is a difference. The search waits after each step, which
+ * defeats each combo of two or more positions. It never presses a position
+ * that a combo of one position takes. So it never gives a false route. It can
+ * give a false "no route", for example when a layer key stands inside a
+ * behavior or in the bindings of a combo. `routeTo` gives the details.
  *
  * The script compares the keymap only. It reads no timing value from either
  * side. The Sofle timing lives in the `settings` and `tap_dance` blocks of the
@@ -76,8 +77,9 @@
  * details, and `zmkBindings` turns a property into bindings. The reader merges
  * no blocks, but the devicetree compiler does. So a block that changes a node
  * that the script reads, from outside the block of that node, stops the run
- * too. The script reads the keymap, the conditional layers, and each sensor
- * behavior of an encoder. `refuseMerges` gives the forms of such a block.
+ * too. The script reads the keymap, the conditional layers, the combos, and
+ * each sensor behavior of an encoder. `refuseMerges` gives the forms of such a
+ * block.
  *
  * Usage:
  *   scripts/keymap-parity.ts --check      Compare, and say only what differs.
@@ -114,14 +116,14 @@
  *       stderr.
  *   2   The script could not answer, so nobody knows whether they match. Bad
  *       usage, a keymap of another shape, a missing or unreadable file, a
- *       block that changes the keymap, the conditional layers, or a sensor
- *       behavior from outside the block that holds it, a keycode with no
- *       translation, a layer name that no `#define` gives a number, a layer
- *       number past the last layer, a conditional layer that the script cannot
- *       read, conditional layers that never settle, a route search that does
- *       not finish. The reason stands on stderr as one line. The script reads
- *       and compares all three keymaps before it prints a line, so this code
- *       never comes after half a report.
+ *       block that changes the keymap, the conditional layers, the combos, or
+ *       a sensor behavior from outside the block that holds it, a keycode with
+ *       no translation, a layer name that no `#define` gives a number, a layer
+ *       number past the last layer, a conditional layer or a combo that the
+ *       script cannot read, conditional layers that never settle, a route
+ *       search that does not finish. The reason stands on stderr as one line.
+ *       The script reads and compares all three keymaps before it prints a
+ *       line, so this code never comes after half a report.
  *
  * A caller must be able to tell 1 from 2: parted keymaps are a keyboard to fix,
  * and a script that could not answer is a script to fix. So no failure of the
@@ -1673,9 +1675,9 @@ interface NodeWords {
  * in it. Both keymaps put each node that the script reads under `/`.
  *
  * Each reader of a node calls this check, through `soleNode` or directly. The
- * keymap, the conditional layers, and each sensor behavior go through it. A
- * sensor behavior that ZMK builds in goes through it with the place that
- * `builtInPlaces` gives, in the root block of ZMK.
+ * keymap, the conditional layers, the combos, and each sensor behavior go
+ * through it. A sensor behavior that ZMK builds in goes through it with the
+ * place that `builtInPlaces` gives, in the root block of ZMK.
  *
  * @param tree The whole keymap file.
  * @param placed The node that the reader reads, with its place.
@@ -2172,14 +2174,90 @@ const LAYER_BEHAVIORS: ReadonlyMap<string, LayerBehavior> = new Map<string, Laye
   ["sl", { parameters: 1, action: MOMENTARY }],
 ]);
 
-/** A layer number, as a cell writes it: decimal digits. */
-const LAYER_NUMBER = /^\d+$/;
+/** A layer number or a key position, as a cell writes it: decimal digits. */
+const CELL_NUMBER = /^\d+$/;
 
 /**
- * Gives the index of the layer that one cell names. The text of `where`
- * starts each message.
+ * Gives the index that one cell names: a layer, or a key position. The text
+ * of `where` starts each message.
  */
-type LayerResolver = (cell: string, where: string) => number;
+type IndexResolver = (cell: string, where: string) => number;
+
+/**
+ * Make the resolver of the cells that name one kind of index.
+ *
+ * A cell is a number, or a name that a `#define` of the file gives a number.
+ * The number must be less than the count of names.
+ *
+ * @param defines Each `#define` of the file, as its name and its value.
+ * @param kind The kind of index, such as "layer". Each message names it.
+ * @param names The name of each index, in order. The last one names the last
+ *   index in a message.
+ * @returns The resolver. It throws if a cell is a name that no `#define` gives
+ *   a number, or a number past the last index.
+ */
+function indexResolver(defines: ReadonlyMap<string, string>, kind: string, names: readonly string[]): IndexResolver {
+  return (cell, where) => {
+    let digits = cell;
+    if (!CELL_NUMBER.test(cell)) {
+      const value = defines.get(cell);
+      if (value === undefined) {
+        throw new Error(
+          `${where} names the ${kind} ${cell}, which is no number, and no #${DEFINE_DIRECTIVE} gives it a value`,
+        );
+      }
+      if (!CELL_NUMBER.test(value)) {
+        throw new Error(
+          `${where} names the ${kind} ${cell}, and #${DEFINE_DIRECTIVE} ${cell} gives "${value}", ` +
+            `which is no ${kind} number`,
+        );
+      }
+      digits = value;
+    }
+    const index = Number(digits);
+    if (index >= names.length) {
+      const last = names.length - 1;
+      const named = digits === cell ? cell : `${cell} (${digits})`;
+      throw new Error(`${where} names ${kind} ${named}, and the last ${kind} is ${last} (${names[last]})`);
+    }
+    return index;
+  };
+}
+
+/**
+ * Read one property of a node as cell arrays, and resolve each cell. A
+ * property can hold more than one cell array, as in `<1>, <2>`, because the
+ * devicetree compiler joins them into one.
+ *
+ * @param node The node that holds the property.
+ * @param name The name of the property, such as `if-layers`.
+ * @param where The words that name the node in each message, such as
+ *   "the conditional layer adj_layer".
+ * @param what What the cells name, such as "layers". A message about a
+ *   property with no value says "a cell array of" it.
+ * @param resolve Gives the index that a cell names.
+ * @returns The index of each cell, in file order, and the words that start
+ *   each message about the property.
+ * @throws If the node holds no such property, or the property holds no value
+ *   or a value that is not a cell array. If `resolve` throws.
+ */
+function resolveCells(
+  node: DevicetreeNode,
+  name: string,
+  where: string,
+  what: string,
+  resolve: IndexResolver,
+): [number[], string] {
+  const property = node.properties.find((p) => p.name === name);
+  if (property === undefined) throw new Error(`${atLine(node.line)}: ${where}: no ${name} property`);
+  const at = `${atLine(property.line)}: ${where}: ${name}`;
+  if (property.values.length === 0) throw new Error(`${at} holds no value, not a cell array of ${what}`);
+  const found = property.values.flatMap((value) => {
+    if (value.kind !== CELLS) throw new Error(`${at} holds ${VALUE_NAMES[value.kind]}, not a cell array`);
+    return value.cells.map((cell) => resolve(cell, at));
+  });
+  return [found, at];
+}
 
 /** One conditional layer, as `readConditionalLayers` reads it. */
 interface ConditionalLayer {
@@ -2197,8 +2275,7 @@ interface ConditionalLayer {
  * They are the children of the node that carries
  * `compatible = "zmk,conditional-layers"`, in a root block of the file. Each
  * one holds `if-layers`, the layers that must all be on, and `then-layer`, the
- * one layer that it turns on. A property can hold more than one cell array, as
- * in `<1>, <2>`, because the devicetree compiler joins them into one.
+ * one layer that it turns on. `resolveCells` reads each property.
  *
  * The reader merges no blocks, so another block that can change the node or a
  * conditional layer stops the run. A missed conditional layer can give a false
@@ -2216,7 +2293,7 @@ interface ConditionalLayer {
  *   that is not a cell array, no if-layer, or a count of then-layers other than
  *   1. If `layerOf` throws.
  */
-function readConditionalLayers(tree: Devicetree, layerOf: LayerResolver): ConditionalLayer[] {
+function readConditionalLayers(tree: Devicetree, layerOf: IndexResolver): ConditionalLayer[] {
   const holder = soleNode(
     tree,
     CONDITIONAL_LAYERS,
@@ -2227,18 +2304,7 @@ function readConditionalLayers(tree: Devicetree, layerOf: LayerResolver): Condit
 
   return holder.children.map((child) => {
     const where = `the conditional layer ${child.name}`;
-    /** The layers of one property, and the words that start each message about it. */
-    const layersOf = (name: string): [number[], string] => {
-      const property = child.properties.find((p) => p.name === name);
-      if (property === undefined) throw new Error(`${atLine(child.line)}: ${where}: no ${name} property`);
-      const at = `${atLine(property.line)}: ${where}: ${name}`;
-      if (property.values.length === 0) throw new Error(`${at} holds no value, not a cell array of layers`);
-      const found = property.values.flatMap((value) => {
-        if (value.kind !== CELLS) throw new Error(`${at} holds ${VALUE_NAMES[value.kind]}, not a cell array`);
-        return value.cells.map((cell) => layerOf(cell, at));
-      });
-      return [found, at];
-    };
+    const layersOf = (name: string): [number[], string] => resolveCells(child, name, where, "layers", layerOf);
     const [ifLayers, ifAt] = layersOf(IF_LAYERS);
     const [thenLayers, thenAt] = layersOf(THEN_LAYER);
     if (ifLayers.length === 0) throw new Error(`${ifAt} holds no layer`);
@@ -2247,6 +2313,56 @@ function readConditionalLayers(tree: Devicetree, layerOf: LayerResolver): Condit
     }
     return { node: child.name, ifLayers, thenLayer: thenLayers[0] };
   });
+}
+
+/**
+ * Read the key positions that the combos of one position take.
+ *
+ * The combos are the children of the node that carries
+ * `compatible = "zmk,combos"`, in a root block of the file. The
+ * `key-positions` of each one names its positions. `resolveCells` reads it.
+ *
+ * ZMK `v0.3` fires a combo when each of its positions is down
+ * (`position_state_down` in `app/src/combo.c`). So a combo of one position
+ * fires at its press, and the keymap never sees the press. No wait changes
+ * this. A combo of two or more positions fires only when its presses come
+ * inside its timeout. The route search waits after each press, so the timeout
+ * gives each press back to the keymap.
+ *
+ * The route search never presses a position that this reader gives, on any
+ * layer. It ignores the `layers` and the `require-prior-idle-ms` of a combo,
+ * and the order of the combos. Each of them can only stop a combo, so a combo
+ * can only hide a route, never make one.
+ *
+ * The reader merges no blocks, so another block that can change the node or a
+ * combo stops the run. A missed combo can give a false route. `refuseMerges`
+ * gives the forms of such a block.
+ *
+ * @param tree The whole keymap file.
+ * @param positionOf Gives the index of the key position that a cell names.
+ * @returns The position of each combo of one position. None when no node
+ *   carries the combos.
+ * @throws If two nodes carry the combos, because the run must not pick one. If
+ *   the node is in a reference override, or if another block can change the
+ *   node or a node under it, because the reader merges no blocks. If a combo
+ *   holds no `key-positions`, a value that is not a cell array, or no
+ *   position. If `positionOf` throws, also for a combo of two positions.
+ */
+function readComboPositions(tree: Devicetree, positionOf: IndexResolver): Set<number> {
+  const holder = soleNode(
+    tree,
+    COMBOS,
+    { node: "combos", child: "combo" },
+    "a keymap holds one, and the run must not pick one",
+  )?.node;
+  const taken = new Set<number>();
+  for (const child of holder?.children ?? []) {
+    const where = `the combo ${child.name}`;
+    const [positions, at] = resolveCells(child, KEY_POSITIONS, where, "key positions", positionOf);
+    if (positions.length === 0) throw new Error(`${at} holds no key position`);
+    if (positions.length === 1) taken.add(positions[0]);
+  }
+  return taken;
 }
 
 /**
@@ -2468,7 +2584,8 @@ function searchStateKey(state: SearchState): string {
  * - A press resolves its position from the highest layer that is on, down
  *   through `&trans`. `resolveLayerKey` gives the rule. The search presses only
  *   a position that resolves to a layer key, because another key changes no
- *   layer. It does not press a key that is held.
+ *   layer. It does not press a key that is held, or a position that a combo of
+ *   one position takes. `readComboPositions` gives the rule.
  * - `&mo N` turns N on at the press and off at the release. `&lt N KEY` does
  *   the same when it is held past its tapping term, because its hold binding
  *   is `&mo`. `&sl N` is a sticky key whose binding is `&mo`, and the search
@@ -2486,11 +2603,13 @@ function searchStateKey(state: SearchState): string {
  * The keyboard can do each sequence that the search tries: press one key at a
  * time, and wait after each press and each release. The wait is longer than the
  * tapping term of `&lt`, the timeout of a combo, and the `release-after-ms` of
- * `&sl`. So the search can never give a false route, which would pass a keymap
- * whose Bluetooth keys are out of reach. This is true for the layer behaviors
- * with the properties that ZMK gives them. The search does not read a
- * reference override such as `&sl { lazy; };`. ZMK also holds a limited count
- * of hold-taps and sticky keys at the same time, such as
+ * `&sl`. So the wait defeats each combo of two or more positions. A combo of
+ * one position fires at its press, and no wait changes this. So the search
+ * never presses its position. Thus the search never gives a false route, which
+ * would pass a keymap whose Bluetooth keys are out of reach. This is true for
+ * the layer behaviors with the properties that ZMK gives them. The search does
+ * not read a reference override such as `&sl { lazy; };`. ZMK also holds a
+ * limited count of hold-taps and sticky keys at the same time, such as
  * `CONFIG_ZMK_BEHAVIOR_STICKY_KEY_MAX_HELD`, and the search does not count
  * them.
  *
@@ -2500,13 +2619,17 @@ function searchStateKey(state: SearchState): string {
  * - After the release of `&sl N`, N stays on for up to `release-after-ms`, but
  *   the search turns N off at the release.
  * - A layer key inside a behavior of the keymap, such as a hold-tap whose
- *   `bindings` holds `<&mo>`, or inside a combo or a macro, is no route. The
- *   search does not read those nodes.
+ *   `bindings` holds `<&mo>`, or in the `bindings` of a combo or a macro, is
+ *   no route. The search does not read those bindings.
+ * - The search takes the position of a combo of one position on each layer,
+ *   also where the `layers` or the `require-prior-idle-ms` of the combo stops
+ *   the combo.
  *
  * A layer argument is a number, or a name that a `#define` of the file gives a
- * number. The search reads each layer key and each conditional layer before it
- * starts, also on a layer that no key reaches. So an argument that it cannot
- * resolve stops the run wherever it stands.
+ * number. A key position of a combo is the same. The search reads each layer
+ * key, each conditional layer, and each combo before it starts, also on a layer
+ * that no key reaches. So an argument that it cannot resolve stops the run
+ * wherever it stands.
  *
  * @param keymap The keymap that `readKeymapTree` read.
  * @param target The name of the layer to reach.
@@ -2517,37 +2640,13 @@ function searchStateKey(state: SearchState): string {
  *   on. It is undefined when no route reaches the target.
  * @throws If a layer argument is a name that no `#define` gives a number, or a
  *   number past the last layer. If a layer behavior holds the wrong count of
- *   parameters. If `readConditionalLayers` throws. If the conditional layers
- *   never settle. If the search passes `ROUTE_SEARCH_LIMIT` states, because it
- *   then has no answer.
+ *   parameters. If `readConditionalLayers` or `readComboPositions` throws. If
+ *   the conditional layers never settle. If the search passes
+ *   `ROUTE_SEARCH_LIMIT` states, because it then has no answer.
  */
 function routeTo(keymap: KeymapTree, target: string, names: readonly string[]): LayerRoute | undefined {
   const layerNames = keymap.layers.map((layer) => layer.name);
-
-  const layerOf: LayerResolver = (cell, where) => {
-    let digits = cell;
-    if (!LAYER_NUMBER.test(cell)) {
-      const value = keymap.tree.defines.get(cell);
-      if (value === undefined) {
-        throw new Error(
-          `${where} names the layer ${cell}, which is no number, and no #${DEFINE_DIRECTIVE} gives it a value`,
-        );
-      }
-      if (!LAYER_NUMBER.test(value)) {
-        throw new Error(
-          `${where} names the layer ${cell}, and #${DEFINE_DIRECTIVE} ${cell} gives "${value}", which is no layer number`,
-        );
-      }
-      digits = value;
-    }
-    const index = Number(digits);
-    if (index >= layerNames.length) {
-      const last = layerNames.length - 1;
-      const named = digits === cell ? cell : `${cell} (${digits})`;
-      throw new Error(`${where} names layer ${named}, and the last layer is ${last} (${layerNames[last]})`);
-    }
-    return index;
-  };
+  const layerOf = indexResolver(keymap.tree.defines, "layer", layerNames);
 
   const bindings: SearchBinding[][] = keymap.layers.map((layer, holder) =>
     keymap.words[layer.name].map((words, position): SearchBinding => {
@@ -2571,6 +2670,7 @@ function routeTo(keymap: KeymapTree, target: string, names: readonly string[]): 
     }),
   );
   const conditionals = readConditionalLayers(keymap.tree, layerOf);
+  const comboPositions = readComboPositions(keymap.tree, indexResolver(keymap.tree.defines, "position", names));
   const rules: LayerRules = {
     names: layerNames,
     conditionals,
@@ -2613,7 +2713,7 @@ function routeTo(keymap: KeymapTree, target: string, names: readonly string[]): 
   for (let next = 0; next < queue.length; next++) {
     const { layers, held } = queue[next];
     for (let position = 0; position < names.length; position++) {
-      if (held.some((h) => h.position === position)) continue;
+      if (comboPositions.has(position) || held.some((h) => h.position === position)) continue;
       const key = resolveLayerKey(layers, position, bindings);
       if (key === undefined) continue;
       const after = pressLayerKey(layers, key, rules);
@@ -2673,12 +2773,12 @@ export interface SofleKeymap {
  *   step of the route that turns `ADJ` on.
  * @throws If the layers are not the 4 layers this keyboard has, with 60
  *   bindings each, if the file is not devicetree that the reader can read, if
- *   another block can change the keymap, a layer, a sensor behavior, or the
- *   conditional layers, or if an encoder of a layer does not resolve. Each
- *   error about one layer names it. If the route search cannot resolve a layer
- *   argument or read a conditional layer, if the conditional layers never
- *   settle, or if the search does not finish. No route is no error: it gives an
- *   undefined `adjRoute`.
+ *   another block can change the keymap, a layer, a sensor behavior, the
+ *   conditional layers, or the combos, or if an encoder of a layer does not
+ *   resolve. Each error about one layer names it. If the route search cannot
+ *   resolve a layer argument or read a conditional layer or a combo, if the
+ *   conditional layers never settle, or if the search does not finish. No
+ *   route is no error: it gives an undefined `adjRoute`.
  */
 export function parseSofleKeymap(source: string): SofleKeymap {
   const keymap = readKeymapTree(source, SOFLE_LAYERS, SOFLE_KEYS);
@@ -5194,9 +5294,9 @@ function selfTest(): void {
   // the Bluetooth keys out of reach. A layer that masks a key, a held key, a
   // release, a &to, and a conditional layer that turns ADJ off again each stop
   // a sequence that a set of layers alone would allow. The conditional layers
-  // see DEF on only after a key turns it on. A layer key inside a behavior or a
-  // combo of the keymap is no route. That can only give a false "no route",
-  // never a false green.
+  // see DEF on only after a key turns it on. A layer key inside a behavior or
+  // in the bindings of a combo is no route. That can only give a false "no
+  // route", never a false green.
   const combo = comboBlock(`${KEY_POSITIONS} = <${navThumb} ${symThumb}>; ${BINDINGS} = <&mo 3>;`, "combo_adj");
   const noRoutes: readonly (readonly [string, RouteLayers, string, string])[] = [
     ["no conditional layer and no layer key", { DEF: defKeys }, "", ""],

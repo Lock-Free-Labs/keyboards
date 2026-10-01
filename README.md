@@ -240,10 +240,12 @@ the two layers hold different bindings is a difference. Then the script looks
 for a route to the Sofle `ADJ`: a sequence of presses and releases that turns
 `ADJ` on. The search follows the layer state of ZMK. A key resolves from the
 highest layer that is on, a held key cannot be pressed again, and the
-conditional layers settle after each change. The keyboard can do each sequence
-that the search tries, so a route that it finds is real. The search can miss a
-route, such as a layer key inside a combo, and then the check fails loudly. No
-route is a difference, because the Bluetooth keys are then out of reach.
+conditional layers settle after each change. The search waits after each step,
+which defeats each combo of two or more positions, and it never presses a
+position that a combo of one position takes. So a route that it finds is real.
+The search can miss a route, such as a layer key in the bindings of a combo,
+and then the check fails loudly. No route is a difference, because the
+Bluetooth keys are then out of reach.
 
 Three repositories hold the parts of that rule, and none of them can see the
 others. This script reads all three and reports every position where they part.
@@ -328,21 +330,22 @@ The script fails closed. Each of these stops the run with exit code 2:
 - A Corne or wireless Sofle keymap file that the script cannot read.
 - A keymap that the devicetree reader cannot read. The reader stops on a
   conditional directive such as `#ifdef`, because it evaluates none.
-- A block that changes the keymap, the conditional layers, or a sensor behavior
-  of an encoder from outside the block that holds it, such as `&label { ... };`
-  on a layer or a second `/ { keymap { ... }; };`. The devicetree compiler
-  merges the blocks, but the reader does not, so it cannot read the result. Such
-  a node inside a `&label { ... };` block stops the run too. A sensor behavior
-  that ZMK builds in, such as `inc_dec_kp`, has its node in ZMK. An override of
-  any of its labels, such as `&inc_dec_cp { ... };`, or a root block at the
-  path of its node stops the run too.
+- A block that changes the keymap, the conditional layers, the combos, or a
+  sensor behavior of an encoder from outside the block that holds it, such as
+  `&label { ... };` on a layer or a second `/ { keymap { ... }; };`. The
+  devicetree compiler merges the blocks, but the reader does not, so it cannot
+  read the result. Such a node inside a `&label { ... };` block stops the run
+  too. A sensor behavior that ZMK builds in, such as `inc_dec_kp`, has its node
+  in ZMK. An override of any of its labels, such as `&inc_dec_cp { ... };`, or
+  a root block at the path of its node stops the run too.
 - A keymap whose layer names are not the ones that the script expects. The
   vendor keymap of the wireless Sofle is one.
 - A Corne layer without 42 bindings, or a wireless Sofle layer without 60.
 - A layer of the wireless Sofle whose encoder bindings the script cannot resolve.
 - A layer key or a conditional layer that names a layer that the keymap does
   not hold, or a name that no `#define` gives a number.
-- A conditional layer that the script cannot read.
+- A conditional layer or a combo that the script cannot read, such as a key
+  position past the last position.
 - Conditional layers that never settle, because ZMK then turns layers on and
   off without end.
 - A route search that passes its limit of states, because it then has no
