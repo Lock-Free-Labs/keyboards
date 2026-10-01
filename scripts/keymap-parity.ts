@@ -291,6 +291,13 @@ const CONDITIONAL_LAYERS = "zmk,conditional-layers";
 const IF_LAYERS = "if-layers";
 const THEN_LAYER = "then-layer";
 
+/**
+ * The `compatible` value of the node that holds the combos, and the property
+ * of each combo that names its key positions.
+ */
+const COMBOS = "zmk,combos";
+const KEY_POSITIONS = "key-positions";
+
 /** The two kinds of step that turn a layer on: a key, and a conditional layer. */
 const KEY_ROUTE = "key";
 const CONDITIONAL_ROUTE = "conditional";
@@ -3248,6 +3255,28 @@ function conditionalBlockOf(
 }
 
 /**
+ * A root block that holds one `zmk,combos` node, with one combo under it.
+ *
+ * @param properties The property text of the combo, such as
+ *   `key-positions = <55>; bindings = <&kp A>;`.
+ * @param child The head of the combo: its name, with any label.
+ * @param parent The head of the node that holds it: its name, with any label.
+ */
+function comboBlock(properties: string, child = "combo_a", parent = "combos"): string {
+  return [
+    "/ {",
+    `    ${parent} {`,
+    `        ${COMPATIBLE} = "${COMBOS}";`,
+    `        ${child} {`,
+    `            ${properties}`,
+    "        };",
+    "    };",
+    "};",
+    "",
+  ].join("\n");
+}
+
+/**
  * Read a wireless Sofle keymap fixture whose one layer holds the given
  * `sensor-bindings` text, and whose other layers hold none.
  *
@@ -5040,7 +5069,11 @@ function selfTest(): void {
     binding,
   });
   const navKey = (binding: string): RouteLayers => ({ DEF: defKeys, NAV: { [symThumb]: binding } });
-  const routeForms: readonly (readonly [string, RouteLayers, string, string, LayerRoute])[] = [
+  const adjLayer = conditionalBlock(conditionalLayer("1 2", "3"));
+  /** A combo whose bindings hold &kp A, at the given cells, with more property text. */
+  const kpCombo = (positions: string, more = ""): string =>
+    comboBlock(`${KEY_POSITIONS} = <${positions}>; ${BINDINGS} = <&kp A>;${more}`);
+  const routeForms:readonly (readonly [string, RouteLayers, string, string, LayerRoute])[] = [
     ["a conditional layer of numbers", { DEF: defKeys }, "", conditionalBlock(conditionalLayer("1 2", "3")), byConditional],
     [
       "a conditional layer of #define names",
@@ -5143,6 +5176,15 @@ function selfTest(): void {
       conditionalBlock(conditionalLayer("0 1", "3")),
       { kind: CONDITIONAL_ROUTE, node: "adj_layer", ifLayers: ["DEF", "NAV"] },
     ],
+    // ZMK fires a combo only when each of its positions is down. The wait
+    // after each press gives the press back to the keymap.
+    [
+      "a combo of the two thumbs, which the wait after each press defeats",
+      { DEF: defKeys },
+      "",
+      adjLayer + kpCombo(`${navThumb} ${symThumb}`),
+      byConditional,
+    ],
   ];
   for (const [what, layers, before, after, route] of routeForms) {
     assert.deepEqual(routeOf(layers, before, after), route, `${what} is a route to ADJ, and the run names it`);
@@ -5155,18 +5197,7 @@ function selfTest(): void {
   // see DEF on only after a key turns it on. A layer key inside a behavior or a
   // combo of the keymap is no route. That can only give a false "no route",
   // never a false green.
-  const combo = [
-    "/ {",
-    "    combos {",
-    '        compatible = "zmk,combos";',
-    "        combo_adj {",
-    `            key-positions = <${navThumb} ${symThumb}>;`,
-    "            bindings = <&mo 3>;",
-    "        };",
-    "    };",
-    "};",
-    "",
-  ].join("\n");
+  const combo = comboBlock(`${KEY_POSITIONS} = <${navThumb} ${symThumb}>; ${BINDINGS} = <&mo 3>;`, "combo_adj");
   const noRoutes: readonly (readonly [string, RouteLayers, string, string])[] = [
     ["no conditional layer and no layer key", { DEF: defKeys }, "", ""],
     [
@@ -5230,6 +5261,21 @@ function selfTest(): void {
       { DEF: navOnly },
       "",
       conditionalBlock(conditionalLayer("0 1", "3")),
+    ],
+    // A combo of one position fires at its press, so the keymap never sees
+    // the press. Without the combo, each of these is the route adj_layer.
+    ["a combo of one position at the SYM thumb, which takes the press of &mo 2", { DEF: defKeys }, "", adjLayer + kpCombo(`${symThumb}`)],
+    [
+      "a combo of one position at the SYM thumb, as a #define name",
+      { DEF: defKeys },
+      `#define SYM_THUMB ${symThumb}\n`,
+      adjLayer + kpCombo("SYM_THUMB"),
+    ],
+    [
+      "a combo of one position whose layers hold only ADJ: the search ignores layers, so a combo can only hide a route",
+      { DEF: defKeys },
+      "",
+      adjLayer + kpCombo(`${symThumb}`, " layers = <3>;"),
     ],
   ];
   for (const [what, layers, before, after] of noRoutes) {
@@ -5433,6 +5479,86 @@ function selfTest(): void {
       "",
       `${conditionalBlock(conditionalLayer("1 2", "3"))}/ { conditional_layers { adj_layer { ${IF_LAYERS} = <1>; }; }; };\n`,
       /devicetree line \d+: another root block holds the conditional layers node \/conditional_layers,/,
+    ],
+    // A combo that the script cannot read can take the position of a layer
+    // key. One fixture for each form.
+    [
+      "two nodes of combos",
+      { DEF: defKeys },
+      "",
+      kpCombo(`${symThumb}`) + comboBlock(`${KEY_POSITIONS} = <${navThumb}>;`, "combo_b", "more_combos"),
+      /2 nodes carry compatible = "zmk,combos", on lines \d+ and \d+ — .*the run must not pick one/,
+    ],
+    [
+      "a second root block that changes a combo of two positions into a combo of one",
+      { DEF: defKeys },
+      "",
+      `${adjLayer}${kpCombo(`${navThumb} ${symThumb}`)}/ { combos { combo_a { ${KEY_POSITIONS} = <${symThumb}>; }; }; };\n`,
+      /devicetree line \d+: another root block holds the combos node \/combos, and the reader merges no blocks/,
+    ],
+    [
+      "an override of a combo",
+      { DEF: defKeys },
+      "",
+      `${adjLayer}${comboBlock(`${KEY_POSITIONS} = <${navThumb} ${symThumb}>;`, "two: combo_a")}` +
+        `&two { ${KEY_POSITIONS} = <${symThumb}>; };\n`,
+      /devicetree line \d+: an override of &two changes the combo combo_a, and the reader merges no blocks/,
+    ],
+    [
+      "a combo with no key-positions",
+      { DEF: defKeys },
+      "",
+      comboBlock(`${BINDINGS} = <&kp A>;`),
+      /devicetree line \d+: the combo combo_a: no key-positions property/,
+    ],
+    [
+      "key-positions that is a string",
+      { DEF: defKeys },
+      "",
+      comboBlock(`${KEY_POSITIONS} = "${symThumb}";`),
+      /devicetree line \d+: the combo combo_a: key-positions holds a string, not a cell array/,
+    ],
+    [
+      "key-positions with no value",
+      { DEF: defKeys },
+      "",
+      comboBlock(`${KEY_POSITIONS};`),
+      /devicetree line \d+: the combo combo_a: key-positions holds no value, not a cell array of key positions/,
+    ],
+    [
+      "empty key-positions",
+      { DEF: defKeys },
+      "",
+      comboBlock(`${KEY_POSITIONS} = <>;`),
+      /devicetree line \d+: the combo combo_a: key-positions holds no key position/,
+    ],
+    [
+      "a position that no #define gives",
+      { DEF: defKeys },
+      "",
+      kpCombo("SYM_THUMB"),
+      /devicetree line \d+: the combo combo_a: key-positions names the position SYM_THUMB, which is no number, and no #define gives it a value/,
+    ],
+    [
+      "a #define that gives no position number",
+      { DEF: defKeys },
+      "#define SYM_THUMB thumb\n",
+      kpCombo("SYM_THUMB"),
+      /key-positions names the position SYM_THUMB, and #define SYM_THUMB gives "thumb", which is no position number/,
+    ],
+    [
+      "a position past the last position",
+      { DEF: defKeys },
+      "",
+      kpCombo(`${SOFLE_KEYS}`),
+      /devicetree line \d+: the combo combo_a: key-positions names position 60, and the last position is 59 \(thumb RCTRL\)/,
+    ],
+    [
+      "a position past the last position, in a combo of two positions",
+      { DEF: defKeys },
+      "",
+      kpCombo(`${navThumb} ${SOFLE_KEYS}`),
+      /the combo combo_a: key-positions names position 60, and the last position is 59/,
     ],
   ];
   for (const [what, layers, before, after, message] of badRoutes) {
