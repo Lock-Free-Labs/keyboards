@@ -4,16 +4,19 @@ This directory holds every keyboard firmware repository that I use.
 Start here. The full path is `~/code/keyboards`.
 
 This map is a private repository of its own, `git@github.com:timmattison/keyboards.git`.
-It tracks this file, [`TODO.md`](TODO.md), `scripts/`, and the two root scripts
-`check-parity.sh` and `check-readme.sh`. Each child directory below keeps its
-own history and its own remote, and `.gitignore` excludes every one of them.
+It tracks this file, [`TODO.md`](TODO.md), `.review-decisions.md`, `scripts/`,
+and the two root scripts `check-parity.sh` and `check-readme.sh`.
+
+The child directories are `zmk-config-corne/`, `zmk-config-sofle/`,
+`vial-qmk/`, `vial/`, and `qmk_firmware/`. Each one keeps its own history and
+its own remote, and `.gitignore` excludes every one of them.
 
 [`TODO.md`](TODO.md) holds the open tasks. Read it before every build and
 every flash.
 
-A script lives here only when it is about two children at the same time. No
-child repository can hold such a script, because no child can see its sibling.
-[`scripts/keymap-parity.ts`](scripts/keymap-parity.ts) and
+A script lives here only when it is about more than one child at the same time.
+No child repository can hold such a script, because no child can see its
+siblings. [`scripts/keymap-parity.ts`](scripts/keymap-parity.ts) and
 [`scripts/readme-claims.ts`](scripts/readme-claims.ts) are the two scripts of
 that kind today.
 
@@ -22,6 +25,7 @@ that kind today.
 | I want to change this | Go to | Read this first |
 | --- | --- | --- |
 | The **wireless** Corne | `zmk-config-corne/` | [`zmk-config-corne/NOTES.md`](zmk-config-corne/NOTES.md) |
+| The **wireless** Sofle | `zmk-config-sofle/` | [`zmk-config-sofle/NOTES.md`](zmk-config-sofle/NOTES.md) |
 | The firmware of a **wired** keyboard | `vial-qmk/` | `vial-qmk/build-my-keyboard.sh` |
 | The **keymap** of the wired Sofle, through the Vial GUI | `vial/` | [`vial/README.md`](vial/README.md) |
 | Nothing | `qmk_firmware/` | It is a plain upstream mirror. |
@@ -30,19 +34,28 @@ CAUTION: I OWN TWO CORNES, AND EACH ONE USES A DIFFERENT REPOSITORY.
 THE WIRELESS CORNE RUNS ZMK. THE WIRED CORNE RUNS QMK.
 A CHANGE IN THE WRONG REPOSITORY DOES NOTHING TO THE KEYBOARD IN MY HANDS.
 
+CAUTION: I OWN TWO SOFLES, AND EACH ONE RUNS A DIFFERENT FIRMWARE.
+THE WIRELESS SOFLE RUNS ZMK, FROM `zmk-config-sofle`.
+THE WIRED SOFLE RUNS VIAL AND QMK, FROM `vial-qmk`. ITS KEYMAP LIVES IN `vial/`.
+A CHANGE IN THE WRONG REPOSITORY DOES NOTHING TO THE KEYBOARD IN MY HANDS.
+
 ### I remember a left file and a right file. Which keyboard was that?
 
-Three of my keyboards give two files:
+Four of my keyboards give two files:
 
 - The **wireless Corne** gives `corne_left` and `corne_right`, from GitHub Actions.
+- The **wireless Sofle** gives `sofle_left` and `sofle_right`, from GitHub Actions.
 - The **wired Corne** gives a left build and a right build. It defines `EE_HANDS`.
 - The **Totem** gives a left build and a right build. It defines `EE_HANDS` as well.
+
+The wired Sofle gives one file for both halves.
 
 ## The wireless Corne — `zmk-config-corne/`
 
 ZMK, not QMK. Remote is `git@github.com:timmattison/zmk-config-corne.git`.
 
-- Controllers are `nice_nano_v2`. Displays are `nice_view`.
+- Controllers are nice!nano v2, and `build.yaml` names the board
+  `nice_nano@2.0.0//zmk`. Displays are `nice_view`.
 - The Bluetooth name is `CorneWireless`.
 - ZMK Studio is on, and only the **left** half talks to it over USB.
 - GitHub Actions builds the firmware. I do not build it on this machine.
@@ -56,6 +69,45 @@ and the procedures for ZMK Studio and for a firmware flash.
 
 The `README.md` in that repository came from KeyboardHoarders upstream.
 It is not mine. Read `NOTES.md` instead.
+
+## The wireless Sofle — `zmk-config-sofle/`
+
+ZMK, not QMK. Remote is `https://github.com/timmattison/zmk-config-sofle.git`.
+It uses HTTPS, not SSH, because HTTPS works on each of my accounts.
+
+The keyboard came from KeyboardHoarders, with the vendor config
+[`KeyboardHoarders/Sofle2enc-TPS`](https://github.com/KeyboardHoarders/Sofle2enc-TPS).
+My repository is private. It holds the vendor history, and its `upstream`
+remote points to the vendor. Thus a vendor fix can merge in.
+
+- Controllers are nice!nano v2. The keyboard has no displays.
+- Each half has one encoder. The right half has an Azoteq TPS43 trackpad.
+- The Bluetooth name is `SofleWireless`.
+- ZMK Studio is on, and only the **left** half talks to it over USB.
+- ZMK stays on the `v0.3` tag, so `build.yaml` names the board `nice_nano_v2`.
+  `v0.3` is older than the board names of Zephyr 4.1. The Corne follows ZMK
+  `main`, and that is why the two board names differ.
+- GitHub Actions builds `sofle_left`, `sofle_right`, and `settings_reset`.
+  I do not build it on this machine.
+- The keymap is `config/sofle.keymap`. The options are `config/sofle.conf`.
+
+The keymap runs on the left half, which is the central half. So a keymap change
+needs a flash of the left half only. Flash the right half only when its
+trackpad fails the test before the flash.
+
+CAUTION: DO NOT FLASH `settings_reset` FOR A KEYMAP CHANGE.
+IT ERASES THE PAIRING BETWEEN THE HALVES, AND EACH PAIRING WITH A COMPUTER.
+AFTER THAT, YOU MUST FLASH BOTH HALVES AND PAIR EACH COMPUTER AGAIN.
+
+[`NOTES.md`](zmk-config-sofle/NOTES.md) in that repository gives the layers,
+the route to each layer, the Bluetooth keys, the reason for each option, the
+trackpad pins, and the flash procedure.
+
+The `README.md` in that repository came from the vendor. It is not mine.
+Read `NOTES.md` instead.
+
+`sofle` in `vial-qmk/build-my-keyboard.sh` is the wired Sofle. No script of
+`vial-qmk` builds this keyboard.
 
 ## The wired keyboards — `vial-qmk/`
 
@@ -151,7 +203,7 @@ its bootloader or its keymap location cannot go unnoticed.
 A small repository of its own, on branch `main`. It holds the `.vil` files that
 I export from the Vial GUI. Each file is a live keymap, saved from the keyboard.
 
-`2026-08-14-wired.vil` is the **Sofle**. I confirmed this from the `uid` field.
+`2026-08-14-wired.vil` is the **wired Sofle**. I confirmed this from the `uid` field.
 It matches `VIAL_KEYBOARD_UID` in `vial-qmk/keyboards/sofle/rev1`. The file has
 4 layers and 4 encoder entries.
 
@@ -168,73 +220,105 @@ After the Vial GUI writes a keymap to a keyboard, export the `.vil` file into
 this directory, then commit it and push it. A keymap that lives only on the
 keyboard has no backup.
 
-## The two keymaps that must agree — `scripts/keymap-parity.ts`
+## The keymaps that must agree — `scripts/keymap-parity.ts`
 
-The wired Sofle and the wireless Corne must carry the same keymap at every key
-position the two keyboards share. The Sofle holds 58 keys and 2 encoders. The
-Corne holds 42 keys. So 126 positions are shared, which is 42 positions on each
-of 3 layers.
+The wired Sofle is the source of truth. Its keymap is the newest Sofle `.vil`
+export in `vial/`. Two wireless keymaps must carry it:
 
-Two repositories hold the two halves of that rule, and neither one can see the
-other. This script reads both and reports every position where they part.
+- The wireless Corne, at every key position that the two keyboards share. The
+  wired Sofle holds 58 keys and 2 encoders. The Corne holds 42 keys. So 126
+  positions are shared, which is 42 positions on each of 3 layers.
+- The wireless Sofle, at every position. The push of each encoder is a key of
+  the matrix, so each layer holds 60 positions. The script compares 180
+  positions, which is 60 on each of `DEF`, `NAV`, and `SYM`. It also compares
+  12 encoder directions, which is 2 directions of 2 encoders on each layer.
 
-`--check` is green. It compares 126 positions and keeps 21 wireless-only keys.
+The `ADJ` layer holds the Bluetooth keys, and the export holds no such layer.
+So the script compares the Sofle `ADJ` layer with the Corne `ADJ` layer, at the
+42 positions that the two share. This comparison is strict: each position where
+the two layers hold different bindings is a difference. Then the script looks
+for a route to the Sofle `ADJ`: a sequence of presses and releases that turns
+`ADJ` on. The search follows the layer state of ZMK. A key resolves from the
+highest layer that is on, a held key cannot be pressed again, and the
+conditional layers settle after each change. The search waits after each step,
+which defeats each combo of two or more positions, and it never presses a
+position that a combo of one position takes. So a route that it finds is real.
+The search can miss a route, such as a layer key in the bindings of a combo,
+and then the check fails loudly. No route is a difference, because the
+Bluetooth keys are then out of reach.
 
-The two keymaps live in their own repositories, `vial/` and `zmk-config-corne/`.
-A fix lands in one of those, never here. This script only names the positions.
+Three repositories hold the parts of that rule, and none of them can see the
+others. This script reads all three and reports every position where they part.
+A fix lands in `vial/`, `zmk-config-corne/`, or `zmk-config-sofle/`, never
+here. This script only names the positions.
+
+The Corne comparison is green. It compares 126 positions and keeps 21
+wireless-only keys.
+
+Until the port of the wireless Sofle merges into `main` of `zmk-config-sofle`,
+`./check-parity.sh` exits 2. The main checkout holds the vendor keymap until
+then, and the script refuses its layer names. To check the port before the
+merge, give `--sofle-keymap` the keymap of the branch.
 
 ### The 7 positions that parted, and how each one settled
 
 They parted once, and commit `7a5cf04` in `zmk-config-corne` closed all 7.
-The Corne moved, because the Sofle keymap changes only through the Vial app.
+The Corne moved, because the wired Sofle keymap changes only through the Vial
+app.
 
 | Layer | Position | The keymaps now agree on | It came from |
 | --- | --- | --- | --- |
-| NAV | top TAB | `kp GRAVE` | The Sofle. The Corne was transparent. |
-| NAV | top BSLH | `kp F12` | The Sofle. The Corne was transparent. |
-| NAV | home S | `kp HOME` | The Sofle. The Corne was transparent. |
-| NAV | home F | `kp END` | The Sofle. The Corne was transparent. |
-| NAV | low N | `kp N0` | The Sofle. The Corne was transparent. |
-| SYM | home J | `kp PLUS` | The Sofle. The Corne held `kp EQUAL`. |
-| SYM | low M | `kp EQUAL` | The Sofle. The Corne held `kp PLUS`. |
+| NAV | top TAB | `kp GRAVE` | The wired Sofle. The wireless Corne was transparent. |
+| NAV | top BSLH | `kp F12` | The wired Sofle. The wireless Corne was transparent. |
+| NAV | home S | `kp HOME` | The wired Sofle. The wireless Corne was transparent. |
+| NAV | home F | `kp END` | The wired Sofle. The wireless Corne was transparent. |
+| NAV | low N | `kp N0` | The wired Sofle. The wireless Corne was transparent. |
+| SYM | home J | `kp PLUS` | The wired Sofle. The wireless Corne held `kp EQUAL`. |
+| SYM | low M | `kp EQUAL` | The wired Sofle. The wireless Corne held `kp PLUS`. |
 
 `HOME` and `END` take the places of the Alt and Shift home row mods on the Corne
-NAV layer. The Sofle already behaves that way. Ctrl on `A` survives on both.
+NAV layer. The wired Sofle already behaves that way. Ctrl on `A` survives on
+both.
 
 The SYM change puts `-` and `+` side by side on the home row, so the low row
 stops being the shifted form of the row above it at that one key. I chose the
 same keys on both keyboards over the cleaner pattern on one.
 
-CAUTION: A GREEN `--check` MEANS THE TWO KEYMAP FILES AGREE, NOT THE TWO KEYBOARDS.
+CAUTION: A GREEN `--check` MEANS THE KEYMAP FILES AGREE, NOT THE KEYBOARDS.
 THE CORNE CARRIES THE OLD KEYMAP UNTIL I FLASH BOTH HALVES.
+THE WIRELESS SOFLE CARRIES THE VENDOR KEYMAP UNTIL I FLASH ITS LEFT HALF.
 
 Run a command that gives no `--root` from `~/code/keyboards`:
 
 | Command | Result |
 | --- | --- |
 | `./scripts/keymap-parity.ts --check` | Compare, and name only what differs |
-| `./scripts/keymap-parity.ts --print` | The same, and print every position |
+| `./scripts/keymap-parity.ts --print` | The same, and name each wireless-only binding that it keeps |
 | `./scripts/keymap-parity.ts --self-test` | Run the tests for the script itself |
 | `./scripts/keymap-parity.ts --check --root ~/code/keyboards` | Compare from a worktree |
-| `./scripts/keymap-parity.ts --check --root ~/code/keyboards --keymap PATH` | Compare one keymap file, before it merges |
+| `./scripts/keymap-parity.ts --check --root ~/code/keyboards --keymap PATH` | Compare one Corne keymap file, before it merges |
+| `./scripts/keymap-parity.ts --check --root ~/code/keyboards --sofle-keymap PATH` | Compare one wireless Sofle keymap file, before it merges |
 
-`--root` names the directory that holds `vial/` and `zmk-config-corne/`. It
-defaults to the parent directory of the script. The child repositories are
-gitignored, so a worktree of this repository holds no `vial/` directory. Every
-run from a worktree needs `--root ~/code/keyboards`. `--keymap` changes the
-wireless side alone, so it never removes the need for `--root`.
+`--root` names the directory that holds `vial/`, `zmk-config-corne/`, and
+`zmk-config-sofle/`. It defaults to the parent directory of the script. The
+child repositories are gitignored, so git puts none of them in a worktree of
+this repository. Give `--root ~/code/keyboards` on each run from a worktree.
+`--keymap` changes the Corne keymap alone, and `--sofle-keymap` changes the
+wireless Sofle keymap alone. Neither one removes the need for `--root`.
 
-The script compares the keymap only. It reads no timing value. The Sofle timing
-lives in the `settings` and `tap_dance` blocks of the export. The Corne timing
-lives in the `hm` behavior and in `corne.conf`. The two firmwares write timing in
-forms that no comparison can line up, so the script leaves timing alone.
+The script compares the keymap only. It reads no timing value. The wired Sofle
+timing lives in the `settings` and `tap_dance` blocks of the export. The Corne
+timing lives in the `hm` behavior and in `corne.conf`. The two firmwares write
+timing in forms that no comparison can line up, so the script leaves timing
+alone.
 
-The exit code is the answer, and each code means one thing:
+The exit code is the answer, and each code means one thing. The comparisons of
+the wireless Sofle did not change the meaning of a code:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The two keymaps match at every shared position. |
-| 1 | They differ. The positions stand on stderr. |
+| 0 | Each comparison matches, and a route reaches the Sofle `ADJ`. |
+| 1 | A comparison differs, or no route reaches the Sofle `ADJ`. The positions stand on stderr. |
 | 2 | The script could not answer. Bad usage, bad input, or a file it cannot read. |
 
 A caller must be able to tell 1 from 2. Parted keymaps are a keyboard to fix, and
@@ -243,13 +327,37 @@ a script that could not answer is a script to fix.
 The script fails closed. Each of these stops the run with exit code 2:
 
 - A QMK keycode with no translation.
-- A keymap that is missing a layer.
-- A layer without 42 bindings.
+- A Corne or wireless Sofle keymap file that the script cannot read.
+- A keymap that the devicetree reader cannot read. The reader stops on a
+  conditional directive such as `#ifdef`, because it evaluates none.
+- A block that changes the keymap, the conditional layers, the combos, or a
+  sensor behavior of an encoder from outside the block that holds it, such as
+  `&label { ... };` on a layer or a second `/ { keymap { ... }; };`. The
+  devicetree compiler merges the blocks, but the reader does not, so it cannot
+  read the result. Such a node inside a `&label { ... };` block stops the run
+  too. A sensor behavior that ZMK builds in, such as `inc_dec_kp`, has its node
+  in ZMK. An override of any of its labels, such as `&inc_dec_cp { ... };`, or
+  a root block at the path of its node stops the run too.
+- A keymap whose layer names are not the ones that the script expects. The
+  vendor keymap of the wireless Sofle is one.
+- A Corne layer without 42 bindings, or a wireless Sofle layer without 60.
+- A layer of the wireless Sofle whose encoder bindings the script cannot resolve.
+- A layer key or a conditional layer that names a layer that the keymap does
+  not hold, or a name that no `#define` gives a number.
+- A conditional layer or a combo that the script cannot read, such as a key
+  position past the last position.
+- Conditional layers that never settle, because ZMK then turns layers on and
+  off without end.
+- A route search that passes its limit of states, because it then has no
+  answer.
 - An export that holds fewer layers than the script compares.
 - An export whose `uid` is not the Sofle's.
 - A Sofle export whose name does not start with its ISO date.
 - A wired keymap that reaches a layer the script does not know.
 - An option that carries no value, such as `--root` with nothing after it.
+- An argument that the script does not read: an unknown option, a second mode,
+  a word that follows no option, or an option that stands twice. A misspelled
+  `--sofle-keymaps` thus stops the run and does not skip the Sofle.
 
 A comparison that quietly skips a key reports "clean" for the wrong reason.
 
@@ -263,17 +371,23 @@ AN EXPORT OF ANOTHER KEYBOARD IS NEVER COMPARED, BECAUSE THE `uid` KEEPS IT OUT.
 A Sofle export with no date stops the run and names the file. An undated name
 sorts after every dated one, so it would take the newest place by accident.
 
-The 21 positions where the Sofle is transparent and the Corne holds a key are
-correct, and the script prints them as kept. Two of them carry the only route to
-a layer. `NOTES.md` in `zmk-config-corne` names them.
+The 21 positions where the wired Sofle is transparent and the Corne holds a key
+are correct, and the script prints them as kept. Two of them are layer keys.
+`&mo 4` on the left inner thumb of `SYM` is the only route to `EXTRA`. `&mo 3`
+on the right inner thumb of `NAV` is one route to `ADJ`. The other route is a
+conditional layer: `NAV` and `SYM` together turn on `ADJ`. `NOTES.md` in
+`zmk-config-corne` gives the route to each layer.
 
 ## The claims of this README — `scripts/readme-claims.ts`
 
-The keyboard table, the firmware names, and the two-file count are claims about
-`vial-qmk`. This script compares every one of them against the tree. It reads
-the `vial` branch through a detached worktree of its own, so it changes nothing
-in `vial-qmk`. It compiles no firmware. It puts a fake `make` on `PATH` and
-reads the target that `build-my-keyboard.sh` chose.
+The keyboard table and the firmware names are claims about `vial-qmk`. The
+two-file count is a claim about `vial-qmk`, `zmk-config-corne`, and
+`zmk-config-sofle`. This script compares every one of them against the tree.
+It reads the `vial` branch through a detached worktree of its own, so it
+changes nothing in `vial-qmk`. It compiles no firmware. It puts a fake `make`
+on `PATH` and reads the target that `build-my-keyboard.sh` chose. It reads the
+`build.yaml` of each wireless keyboard for the shields that GitHub Actions
+builds.
 
 `./check-readme.sh` runs this script against `~/code/keyboards`.
 
@@ -289,6 +403,16 @@ The script holds two lists: the keyboards with a row in the keyboard table, and
 the keyboards that the table leaves out. A keyboard that `build-my-keyboard.sh`
 maps and neither list holds stops the run. So a new keyboard never goes
 undocumented in silence.
+
+A `build.yaml` that is absent or that cannot be read stops the run with exit
+code 2, and the message names `--root`. Each bullet of the two-file section
+names its keyboard in bold. A Corne bullet or a Sofle bullet must say "wired"
+or "wireless", because I own two of each. A bare "Corne" or "Sofle" stops the
+run.
+
+An argument that the script does not read stops the run with exit code 2, as
+in `keymap-parity.ts`. A misspelled `--branchh main` thus stops the run and
+does not check the `vial` branch in its place.
 
 ## The upstream mirror — `qmk_firmware/`
 

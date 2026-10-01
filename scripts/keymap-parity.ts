@@ -1,41 +1,129 @@
 #!/usr/bin/env -S npx tsx
 /**
- * Say whether the wireless Corne keymap matches the wired Sofle export.
+ * Say whether the two wireless keymaps match the wired Sofle export.
  *
- * The wired Sofle keymap lives in `vial/` as a Vial `.vil` export. The wireless
- * Corne keymap lives in `zmk-config-corne/config/corne.keymap`. The two must
- * carry the same keymap at every key position the two keyboards share. Today
- * they do not, so `--check` is red. The README lists every position that
- * differs. Nothing else holds the two keymaps together, so an edit to either
- * one can part them in silence. This script names every position where they
- * part, and the fix lands in the repository that holds the keymap.
+ * The wired Sofle keymap lives in `vial/` as a Vial `.vil` export. It is the
+ * source of truth. Two wireless keyboards must carry the same keymap:
  *
- * The Sofle holds 58 keys and 2 encoders. The Corne holds 42 keys. So 126
- * positions are shared, which is 42 positions on each of 3 layers.
+ * - The wireless Corne, in `zmk-config-corne/config/corne.keymap`. It must
+ *   match at every key position that the two keyboards share.
+ * - The wireless Sofle, in `zmk-config-sofle/config/sofle.keymap`. It has the
+ *   same positions as the wired Sofle, so it must match at every position.
+ *
+ * Nothing else holds the keymaps together, so an edit to one of them can part
+ * them in silence. This script names every position where they part, and the
+ * fix lands in the repository that holds the keymap.
+ *
+ * The wired Sofle holds 58 keys and 2 encoders. The push of each encoder is a
+ * key of the matrix too, so each layer holds 60 key positions. The Corne holds
+ * 42 keys. So 126 positions are shared, which is 42 positions on each of 3
+ * layers.
+ *
+ * The wireless Sofle holds the same 60 key positions. `SOFLE_MATRIX_ORDER`
+ * gives the Vial matrix cell of each ZMK binding position, and the two encoder
+ * pushes are position 42 and position 43. So the script compares 180 positions
+ * of the wireless Sofle, which is 60 positions on each of 3 layers: `DEF`,
+ * `NAV`, and `SYM`, from the export layers 0, 2, and 3. The wireless Sofle
+ * keymap must hold a fourth layer, `ADJ`, which has no layer in the export.
+ *
+ * The script also compares 12 encoder directions of the wireless Sofle, which
+ * is 2 directions of 2 encoders on each of the 3 layers. Vial writes each
+ * encoder as `[counterclockwise, clockwise]`, the left encoder first. ZMK
+ * writes one `sensor-bindings` binding for each encoder, the left encoder
+ * first. A layer with no `sensor-bindings`, and a binding of `&trans`, pass
+ * both directions to the next layer down, so they read as transparent.
+ * `vialEncoders` and `layerEncoders` give the details.
+ *
+ * The rule of the comparisons with the export is the same for both keyboards
+ * and for each encoder direction. A position where the export holds a key and
+ * the wireless keymap holds something else is a difference. A position where
+ * the export is transparent and the wireless keymap holds a key is correct,
+ * and `--print` names it as kept.
+ *
+ * The `ADJ` layer holds the Bluetooth keys, and they must stand at the same
+ * positions on both wireless keyboards. So the script compares the Sofle `ADJ`
+ * layer with the Corne `ADJ` layer, at the 42 positions that the two share.
+ * This comparison is strict. Both sides are wireless keymaps that must be the
+ * same, so each position where they hold different bindings is a difference.
+ * This includes a position where the Corne holds `&trans` and the Sofle holds
+ * a key. The script does not compare the 18 positions that only the Sofle has.
+ * `compareAdj` gives the details.
+ *
+ * The Bluetooth keys are of no use when nothing turns `ADJ` on. So the script
+ * also looks for a route to the Sofle `ADJ`, from `DEF`, the base layer. A
+ * route is a sequence of presses and releases that turns `ADJ` on. The search
+ * follows the layer state of ZMK. A key resolves from the highest layer that is
+ * on, a key that is held cannot be pressed again, and the conditional layers
+ * settle after each change. The layer keys are `&mo`, `&lt`, `&tog`, `&to`,
+ * and `&sl`. The wireless Sofle has no `&mo 3` key. A conditional layer turns
+ * `ADJ` on when `NAV` and `SYM` are both on, so the gesture is the same as on
+ * the Corne. No route is a difference. The search waits after each step, which
+ * defeats each combo of two or more positions. It never presses a position
+ * that a combo of one position takes. So it never gives a false route. It can
+ * give a false "no route", for example when a layer key stands inside a
+ * behavior or in the bindings of a combo. `routeTo` gives the details.
  *
  * The script compares the keymap only. It reads no timing value from either
  * side. The Sofle timing lives in the `settings` and `tap_dance` blocks of the
  * export. The Corne timing lives in the `hm` behavior and in `corne.conf`.
  *
+ * The script reads the ZMK keymap with a small devicetree reader, never with a
+ * pattern over the text. A pattern that looks for `bindings = <` also finds it
+ * inside `sensor-bindings = <`, and it reads the wrong property when the order
+ * of the properties changes. The reader removes the comments, collects each
+ * `#define`, and reads each node and each property with its line. It stops on
+ * a conditional directive such as `#ifdef`, because it evaluates none, and on
+ * any text that breaks the grammar, with the line. `readDevicetree` gives the
+ * details, and `zmkBindings` turns a property into bindings. The reader merges
+ * no blocks, but the devicetree compiler does. So a block that changes a node
+ * that the script reads, from outside the block of that node, stops the run
+ * too. The script reads the keymap, the conditional layers, the combos, and
+ * each sensor behavior of an encoder. `refuseMerges` gives the forms of such a
+ * block.
+ *
  * Usage:
  *   scripts/keymap-parity.ts --check      Compare, and say only what differs.
- *   scripts/keymap-parity.ts --print      Print every position that differs.
+ *   scripts/keymap-parity.ts --print      Also name each wireless-only key kept.
  *   scripts/keymap-parity.ts --self-test  Run the tests for this script.
  *
- * Two options change where the script looks. Each one takes the value that
+ * The report gives the Corne first, and then the wireless Sofle under its own
+ * heading. Each line of differences on stderr names its keyboard. For the
+ * wireless Sofle, an encoder direction counts as a position, with a name such
+ * as `enc L cw`. The comparison of the two `ADJ` layers comes last, under its
+ * own heading. Each of its lines of differences starts with `Sofle ADJ`, and
+ * it names the binding of the Corne and the binding of the Sofle. The route to
+ * the Sofle `ADJ` follows on stdout, as the key or the conditional layer that
+ * turns `ADJ` on. When no route exists, one line on stderr says so.
+ *
+ * Three options change where the script looks. Each one takes the value that
  * follows it:
  *
- *   --root DIR      The directory that holds `vial/` and `zmk-config-corne/`.
- *                   It defaults to the parent directory of this script.
- *   --keymap FILE   One `corne.keymap` file, instead of the one under `--root`.
+ *   --root DIR            The directory that holds `vial/`,
+ *                         `zmk-config-corne/`, and `zmk-config-sofle/`. It
+ *                         defaults to the parent directory of this script.
+ *   --keymap FILE         One `corne.keymap` file, instead of the one under
+ *                         `--root`.
+ *   --sofle-keymap FILE   One `sofle.keymap` file of the wireless Sofle,
+ *                         instead of the one under `--root`.
  *
  * The exit code is the answer, and each code means one thing:
  *
- *   0   The two keymaps match at every shared position.
- *   1   They differ. The positions stand on stderr.
+ *   0   Both wireless keymaps match the export at every compared position, the
+ *       two `ADJ` layers match at every shared position, and a route reaches
+ *       the Sofle `ADJ`.
+ *   1   One of the comparisons differs, or more than one does, or no route
+ *       reaches the Sofle `ADJ`. The positions and the missing route stand on
+ *       stderr.
  *   2   The script could not answer, so nobody knows whether they match. Bad
  *       usage, a keymap of another shape, a missing or unreadable file, a
- *       keycode with no translation. The reason stands on stderr as one line.
+ *       block that changes the keymap, the conditional layers, the combos, or
+ *       a sensor behavior from outside the block that holds it, a keycode with
+ *       no translation, a layer name that no `#define` gives a number, a layer
+ *       number past the last layer, a conditional layer or a combo that the
+ *       script cannot read, conditional layers that never settle, a route
+ *       search that does not finish. The reason stands on stderr as one line.
+ *       The script reads and compares all three keymaps before it prints a
+ *       line, so this code never comes after half a report.
  *
  * A caller must be able to tell 1 from 2: parted keymaps are a keyboard to fix,
  * and a script that could not answer is a script to fix. So no failure of the
@@ -47,9 +135,16 @@
  * another option, and when the value is empty. `--check --root` would otherwise
  * check the default root, which is a check that nobody asked for.
  *
+ * Each other argument that the script does not read also stops the run with
+ * exit code 2: an unknown option, a second mode, a word that follows no option,
+ * and an option that stands twice. A script that skips an argument gives a green
+ * check of something that nobody compared. Before this script knew the wireless
+ * Sofle, `--check --sofle-keymap FILE` compared the Corne alone and exited 0.
+ *
  * The child repositories are gitignored, so a worktree of this repository holds
  * no `vial/` directory. A run from a worktree needs `--root ~/code/keyboards`.
- * Give `--keymap` the path in a worktree to check a keymap before it merges.
+ * Give `--keymap` or `--sofle-keymap` the path in a worktree to check a keymap
+ * before it merges.
  */
 import { readFileSync, readdirSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -59,7 +154,12 @@ import assert from "node:assert/strict";
 
 const VIAL_DIR = "vial";
 const KEYMAP_PATH = join("zmk-config-corne", "config", "corne.keymap");
+const SOFLE_KEYMAP_PATH = join("zmk-config-sofle", "config", "sofle.keymap");
 const VIL_SUFFIX = ".vil";
+
+/** The keyboard names that each mismatch line on stderr starts with. */
+const CORNE = "Corne";
+const SOFLE = "Sofle";
 
 /**
  * The Sofle's `VIAL_KEYBOARD_UID`, as the digits that stand in the file.
@@ -84,13 +184,53 @@ const THUMB_ROW = 4;
 /**
  * The thumb keys of the Sofle that the Corne also has, by index into the
  * physical thumb row. The Sofle carries 5 thumb keys on each half. The Corne
- * carries the inner 3 of each. Index 5 and index 6 are the unused matrix
- * positions between the halves.
+ * carries the inner 3 of each. Index 5 and index 6 are the two encoder pushes
+ * between the halves, the left one and then the right one. The Corne has no
+ * encoder, so the comparison with the Corne skips them.
  */
 const LEFT_THUMBS = [2, 3, 4] as const;
 const RIGHT_THUMBS = [7, 8, 9] as const;
 
 const SHARED_PER_LAYER = ALPHA_ROWS.length * SOFLE_COLUMNS * 2 + LEFT_THUMBS.length * 2;
+
+/**
+ * The Vial matrix cell `[row, column]` of each ZMK binding position of the
+ * wireless Sofle, in position order. This table is the one fact that joins the
+ * two firmwares of the Sofle, and each other Sofle table derives from it.
+ *
+ * Source: `layouts.LAYOUT.layout[].matrix` in
+ * `vial-qmk/keyboards/sofle/rev1/keyboard.json`. The QMK `LAYOUT` lists the 60
+ * cells in the order of the `default_transform` of the `sofle` shield of ZMK
+ * `v0.3`, so layout index i is ZMK binding position i. Each line below is one
+ * row of the keymap, left half first. Position 42 (`[4, 5]`) and position 43
+ * (`[9, 5]`) are the left and the right encoder push. ZMK puts them in the
+ * middle of the bottom row of letters, as `RC(4,5) RC(4,6)`.
+ */
+const SOFLE_MATRIX_ORDER: readonly (readonly [number, number])[] = [
+  [0, 0], [0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [5, 5], [5, 4], [5, 3], [5, 2], [5, 1], [5, 0],
+  [1, 0], [1, 1], [1, 2], [1, 3], [1, 4], [1, 5], [6, 5], [6, 4], [6, 3], [6, 2], [6, 1], [6, 0],
+  [2, 0], [2, 1], [2, 2], [2, 3], [2, 4], [2, 5], [7, 5], [7, 4], [7, 3], [7, 2], [7, 1], [7, 0],
+  [3, 0], [3, 1], [3, 2], [3, 3], [3, 4], [3, 5], [4, 5], [9, 5], [8, 5], [8, 4], [8, 3], [8, 2], [8, 1], [8, 0],
+  [4, 0], [4, 1], [4, 2], [4, 3], [4, 4], [9, 4], [9, 3], [9, 2], [9, 1], [9, 0],
+];
+
+/** The count of binding positions on each layer of the wireless Sofle. */
+const SOFLE_KEYS = SOFLE_MATRIX_ORDER.length;
+
+/** A text key for one matrix cell, such as `4,5` for `[4, 5]`. */
+function cellKey([row, column]: readonly [number, number]): string {
+  return `${row},${column}`;
+}
+
+/**
+ * A Vial layer whose every cell holds its own cell key. A selection over this
+ * layer gives the cells that it reads.
+ */
+function cellKeyLayer(): string[][] {
+  return Array.from({ length: SOFLE_ROWS * 2 }, (_, row) =>
+    Array.from({ length: SOFLE_COLUMNS }, (_, column) => cellKey([row, column])),
+  );
+}
 
 /** Sofle layer number to Corne layer name. Sofle layer 1 has no counterpart. */
 const LAYER_PAIRS = [
@@ -99,8 +239,25 @@ const LAYER_PAIRS = [
   [3, "SYM"],
 ] as const;
 
+/**
+ * The layer that holds the Bluetooth keys, on both wireless keyboards. It has
+ * no layer in the export.
+ */
+const ADJ_LAYER = "ADJ";
+
 /** Every layer of the keymap, in file order. A missing one is an error. */
-const CORNE_LAYERS = ["DEF", "NAV", "SYM", "ADJ", "EXTRA"] as const;
+const CORNE_LAYERS = ["DEF", "NAV", "SYM", ADJ_LAYER, "EXTRA"] as const;
+
+/**
+ * Every layer of the wireless Sofle keymap, in file order. A missing one is an
+ * error.
+ *
+ * `DEF`, `NAV`, and `SYM` stand at the same index as in `CORNE_LAYERS`, because
+ * one translation of `MO(2)` serves both keyboards. The self-test proves it.
+ * The comparison with the export reads the layers that `LAYER_PAIRS` names.
+ * `ADJ` has no layer in the export.
+ */
+const SOFLE_LAYERS = ["DEF", "NAV", "SYM", ADJ_LAYER] as const;
 
 /**
  * The Sofle layers that a Sofle key can reach.
@@ -112,25 +269,115 @@ const CORNE_LAYERS = ["DEF", "NAV", "SYM", "ADJ", "EXTRA"] as const;
 const SOFLE_REACHABLE_LAYERS = [2, 3] as const;
 
 const TRANSPARENT = "trans";
-const KEYMAP_NODE = 'compatible = "zmk,keymap"';
+
+/** The property that names what a node is, and the value of a keymap node. */
+const COMPATIBLE = "compatible";
+const KEYMAP_COMPATIBLE = "zmk,keymap";
+const KEYMAP_NODE = `${COMPATIBLE} = "${KEYMAP_COMPATIBLE}"`;
+
+/** The property of a layer that holds its key bindings. */
+const BINDINGS = "bindings";
+
+/** The property of a layer that holds one binding for each encoder. */
+const SENSOR_BINDINGS = "sensor-bindings";
+
+/** The two kinds of sensor behavior that a keymap can define. */
+const SENSOR_ROTATE = "zmk,behavior-sensor-rotate";
+const SENSOR_ROTATE_VAR = "zmk,behavior-sensor-rotate-var";
+
+/**
+ * The `compatible` value of the node that holds the conditional layers, and
+ * the two properties of each conditional layer under it.
+ */
+const CONDITIONAL_LAYERS = "zmk,conditional-layers";
+const IF_LAYERS = "if-layers";
+const THEN_LAYER = "then-layer";
+
+/**
+ * The `compatible` value of the node that holds the combos, and the property
+ * of each combo that names its key positions.
+ */
+const COMBOS = "zmk,combos";
+const KEY_POSITIONS = "key-positions";
+
+/** The two kinds of step that turn a layer on: a key, and a conditional layer. */
+const KEY_ROUTE = "key";
+const CONDITIONAL_ROUTE = "conditional";
+
+/** The question that ends each message about a keymap of another shape. */
+const FORMAT_CHANGED = "did the keymap format change?";
+
+/** The words that start each position name: the row, or the kind of key. */
+const NUMBER_ROW = "num";
+const TOP_ROW = "top";
+const HOME_ROW = "home";
+const LOW_ROW = "low";
+const THUMB = "thumb";
+const ENCODER = "enc";
+const PUSH = "push";
+
+/** The base layer legends of the three rows of letters, left outer column first. */
+const TOP_LEGENDS = ["TAB", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "BSLH"] as const;
+const HOME_LEGENDS = ["ESC", "A", "S", "D", "F", "G", "H", "J", "K", "L", "SEMI", "SQT"] as const;
+const LOW_LEGENDS = ["GRAVE", "Z", "X", "C", "V", "B", "N", "M", "COMMA", "DOT", "FSLH", "ENTER"] as const;
+
+/**
+ * The two encoders of the Sofle, one on each half, left first. The ZMK shield
+ * lists them in this order, as `sensors = <&left_encoder &right_encoder>`, and
+ * Vial calls the left one encoder 0.
+ */
+const ENCODER_SIDES = ["L", "R"] as const;
+
+/** The count of encoders on the Sofle. */
+const SOFLE_ENCODERS = ENCODER_SIDES.length;
+
+/** The two directions of an encoder, clockwise first, as their names write them. */
+const CLOCKWISE = "cw";
+const COUNTERCLOCKWISE = "ccw";
+const ENCODER_DIRECTIONS = [CLOCKWISE, COUNTERCLOCKWISE] as const;
+
+/**
+ * The name of each encoder direction of the wireless Sofle: the left encoder
+ * first, and clockwise first. `vialEncoders` and `parseSofleKeymap` give the
+ * directions in this order.
+ */
+const ENCODER_NAMES: readonly string[] = ENCODER_SIDES.flatMap((side) =>
+  ENCODER_DIRECTIONS.map((direction) => `${ENCODER} ${side} ${direction}`),
+);
+
+/** One position name for each legend, such as `top TAB`. */
+function positionNames(row: string, legends: readonly string[]): string[] {
+  return legends.map((legend) => `${row} ${legend}`);
+}
 
 /** The base layer legend of each shared position, in comparison order. */
 const POSITION_NAMES: readonly string[] = [
-  ...["TAB", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "BSLH"].map((k) => `top ${k}`),
-  ...["ESC", "A", "S", "D", "F", "G", "H", "J", "K", "L", "SEMI", "SQT"].map((k) => `home ${k}`),
-  ...["GRAVE", "Z", "X", "C", "V", "B", "N", "M", "COMMA", "DOT", "FSLH", "ENTER"].map(
-    (k) => `low ${k}`,
-  ),
-  "thumb L1",
-  "thumb L2",
-  "thumb L3",
-  "thumb R1",
-  "thumb R2",
-  "thumb R3",
+  ...positionNames(TOP_ROW, TOP_LEGENDS),
+  ...positionNames(HOME_ROW, HOME_LEGENDS),
+  ...positionNames(LOW_ROW, LOW_LEGENDS),
+  ...positionNames(THUMB, ["L1", "L2", "L3", "R1", "R2", "R3"]),
 ];
 
 /**
- * QMK keycode to ZMK binding, for every code that stands at a shared position.
+ * The name of each wireless Sofle position, in position order: the row, and
+ * then the base layer legend. The shared keys of the rows of letters carry the
+ * names that `POSITION_NAMES` gives them. Each thumb carries its own base layer
+ * legend, left to right, because the Corne names cannot tell 10 thumbs apart.
+ * The two encoder pushes stand in the middle of the bottom row of letters.
+ */
+const SOFLE_POSITION_NAMES: readonly string[] = [
+  ...positionNames(NUMBER_ROW, ["BTN1", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "BTN2"]),
+  ...positionNames(TOP_ROW, TOP_LEGENDS),
+  ...positionNames(HOME_ROW, HOME_LEGENDS),
+  ...positionNames(LOW_ROW, LOW_LEGENDS.slice(0, SOFLE_COLUMNS)),
+  ...ENCODER_SIDES.map((side) => `${ENCODER} ${side} ${PUSH}`),
+  ...positionNames(LOW_ROW, LOW_LEGENDS.slice(SOFLE_COLUMNS)),
+  ...positionNames(THUMB, ["LCTRL", "LALT", "LGUI", "BSPC", "NAV", "SYM", "SPACE", "RGUI", "RALT", "RCTRL"]),
+];
+
+/**
+ * QMK keycode to ZMK binding, for every code that stands at a compared
+ * position of either wireless keyboard.
  *
  * An unknown code throws. A code that this table skips is a code that nobody
  * compared, and a comparison that skips a key reports "clean" for the wrong
@@ -153,6 +400,21 @@ const TRANSLATIONS: Record<string, string> = {
   KC_BSPACE: "kp BACKSPACE",
   KC_LGUI: "kp LCMD",
   KC_RGUI: "kp RIGHT_GUI",
+  // The outer thumb modifiers of the Sofle. The Corne has no key for them.
+  KC_LCTRL: "kp LCTRL",
+  KC_LALT: "kp LALT",
+  KC_RCTRL: "kp RCTRL",
+  KC_RALT: "kp RALT",
+  // The mouse keys at the two ends of the Sofle number row. The wireless Sofle
+  // sets `CONFIG_ZMK_POINTING=y`, which `mkp` needs.
+  KC_BTN1: "mkp LCLK",
+  KC_BTN2: "mkp RCLK",
+  // The encoder codes of the Sofle: the volume on the left encoder, and the
+  // scroll wheel on the right one.
+  KC_VOLU: "kp C_VOL_UP",
+  KC_VOLD: "kp C_VOL_DN",
+  KC_WH_U: "msc SCRL_UP",
+  KC_WH_D: "msc SCRL_DOWN",
   KC_HOME: "kp HOME",
   KC_END: "kp END",
   KC_UP: "kp UP_ARROW",
@@ -210,18 +472,120 @@ export function translate(code: string): string {
   return known;
 }
 
+/** The block of a Vial export that holds the keycodes of each layer. */
+const LAYOUT_BLOCK = "layout";
+
+/** The block of a Vial export that holds the two encoders of each layer. */
+const ENCODER_LAYOUT_BLOCK = "encoder_layout";
+
+/** The name of a block of a Vial export that this script reads. */
+type VialBlockName = typeof LAYOUT_BLOCK | typeof ENCODER_LAYOUT_BLOCK;
+
+/** A JSON object: a value of unknown type for each name. */
+type JsonObject = { readonly [name: string]: unknown };
+
+/** One layer of the `layout` block, after `checkVialLayer`: rows of keycodes. */
+type VialLayer = readonly (readonly string[])[];
+
+/**
+ * Say whether a value is a list.
+ *
+ * `Array.isArray` narrows an `unknown` value to `any[]`, so each item of the
+ * list is `any`. This guard narrows it to `readonly unknown[]`, so the compiler
+ * makes the reader check each item before it uses the item.
+ *
+ * @param value A value from `JSON.parse`.
+ * @returns True when the value is a list.
+ */
+function isList(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
+/**
+ * Say whether a value is a JSON object: not null, and not a list.
+ *
+ * @param value A value from `JSON.parse`.
+ * @returns True when the value is a JSON object.
+ */
+function isJsonObject(value: unknown): value is JsonObject {
+  return typeof value === "object" && value !== null && !isList(value);
+}
+
+/**
+ * Name the kind of a JSON value, for an error message.
+ *
+ * `typeof` gives `object` for null, for a list, and for a JSON object. This
+ * function tells the three apart.
+ *
+ * @param value A value from `JSON.parse`.
+ * @returns `null`, `array`, or the `typeof` of the value.
+ */
+function jsonKind(value: unknown): string {
+  if (value === null) return "null";
+  if (isList(value)) return "array";
+  return typeof value;
+}
+
+/**
+ * Stop the run unless one key of a Vial export holds its keycode as a string.
+ *
+ * A list such as `["KC_A"]` turns into the text `KC_A` when it is used as a
+ * name. So without this check, such a key reads as the keycode that it holds.
+ *
+ * @param code One key of the export.
+ * @throws If the key is not a string.
+ */
+function checkKeycode(code: unknown): asserts code is string {
+  if (typeof code !== "string") {
+    throw new Error(`expected a QMK keycode string, got ${jsonKind(code)}`);
+  }
+}
+
+/**
+ * Give the layers of one block of a parsed Vial export.
+ *
+ * `JSON.parse` gives `any`, which the compiler does not check. The caller keeps
+ * the parse result as `unknown`, and this function narrows it. It checks only
+ * the export and the block, and the reader of each layer checks that layer.
+ *
+ * @param exported The parsed text of the `.vil` file. It can be any JSON value.
+ * @param block The name of the block, such as `layout`.
+ * @returns Each layer of the block, in the order of the export. A layer past
+ *   the end of the list is undefined, and its reader names it.
+ * @throws If the export is not a JSON object, or if the block is missing or is
+ *   not a list.
+ */
+export function vialBlock(exported: unknown, block: VialBlockName): readonly unknown[] {
+  if (!isJsonObject(exported)) {
+    throw new Error(`expected the Vial export to be a JSON object, got ${jsonKind(exported)}`);
+  }
+  const layers = exported[block];
+  if (!isList(layers)) {
+    throw new Error(
+      `expected the ${block} block of the Vial export to be a list of layers, got ${jsonKind(layers)}`,
+    );
+  }
+  return layers;
+}
+
 /** Every QMK keycode that names a layer, in the form the Vial export writes. */
 const LAYER_SWITCH = /^(?:MO|TO|TG|TT|DF|OSL)\((\d+)\)$|^(?:LT|LM)\((\d+),/;
 
 /**
  * Find every Sofle layer that a Sofle key reaches.
  *
- * @param layout The `layout` block of the Vial export.
+ * This function checks the shape of each layer, not only of the layers that
+ * `LAYER_PAIRS` names, because a key on any layer can turn on a layer.
+ *
+ * @param layout The layers of the `layout` block, as `vialBlock` gives them.
  * @returns The layer numbers, sorted, with no repeats.
+ * @throws If a layer is not the shape a Sofle export has, or if a key does not
+ *   hold its keycode as a string.
  */
-export function layerReferences(layout: readonly (readonly (readonly string[])[])[]): number[] {
+export function layerReferences(layout: readonly unknown[]): number[] {
   const found = new Set<number>();
   for (const layer of layout) {
+    checkVialLayer(layer);
     for (const row of layer) {
       for (const code of row) {
         const match = LAYER_SWITCH.exec(code);
@@ -233,31 +597,53 @@ export function layerReferences(layout: readonly (readonly (readonly string[])[]
 }
 
 /**
- * Lay one Vial layer out the way the keys sit under the hands.
+ * Stop the run unless one Vial layer has the shape that a Sofle export has.
  *
- * The export holds the left half in matrix order and the right half in the
- * mirror of it, so the right half arrives from the outer column inward.
+ * A row must be a list, not only a value with a length: a string of 6
+ * characters has a length of 6 too.
  *
- * @param layer One layer of the `layout` block: 10 rows of 6 keycodes.
- * @returns 5 rows of 12 keycodes, left outer column first.
- * @throws If the layer is missing, or is not the shape a Sofle export has. An
- *   export that holds fewer layers than `LAYER_PAIRS` names arrives here with
- *   nothing, and a layer nobody read is a comparison nobody made.
+ * @param layer One layer of the `layout` block, not yet checked: it must be 10
+ *   rows of 6 keycodes.
+ * @throws If the layer is missing, or is not the shape a Sofle export has, or
+ *   if a key does not hold its keycode as a string. An export that holds fewer
+ *   layers than `LAYER_PAIRS` names arrives here with nothing, and a layer
+ *   nobody read is a comparison nobody made.
  */
-export function physicalRows(layer: readonly (readonly string[])[]): string[][] {
-  if (!Array.isArray(layer)) {
+function checkVialLayer(layer: unknown): asserts layer is VialLayer {
+  if (!isList(layer)) {
     throw new Error(
-      `expected ${SOFLE_ROWS * 2} matrix rows, got ${typeof layer} — the export holds no such layer`,
+      `expected ${SOFLE_ROWS * 2} matrix rows, got ${jsonKind(layer)} — the export holds no such layer`,
     );
   }
   if (layer.length !== SOFLE_ROWS * 2) {
     throw new Error(`expected ${SOFLE_ROWS * 2} matrix rows, got ${layer.length}`);
   }
   for (const row of layer) {
+    if (!isList(row)) {
+      throw new Error(`expected ${SOFLE_COLUMNS} columns in every row, got ${jsonKind(row)}`);
+    }
     if (row.length !== SOFLE_COLUMNS) {
       throw new Error(`expected ${SOFLE_COLUMNS} columns in every row, got ${row.length}`);
     }
+    for (const code of row) checkKeycode(code);
   }
+}
+
+/**
+ * Lay one Vial layer out the way the keys sit under the hands.
+ *
+ * The export holds the left half in matrix order and the right half in the
+ * mirror of it, so the right half arrives from the outer column inward.
+ *
+ * @param layer One layer of the `layout` block, not yet checked: it must be 10
+ *   rows of 6 keycodes.
+ * @returns 5 rows of 12 keycodes, left outer column first.
+ * @throws If the layer is missing, or is not the shape a Sofle export has. An
+ *   export that holds fewer layers than `LAYER_PAIRS` names arrives here with
+ *   nothing, and a layer nobody read is a comparison nobody made.
+ */
+export function physicalRows(layer: unknown): string[][] {
+  checkVialLayer(layer);
   return Array.from({ length: SOFLE_ROWS }, (_, r) => [
     ...layer[r],
     ...[...layer[r + SOFLE_ROWS]].reverse(),
@@ -265,14 +651,14 @@ export function physicalRows(layer: readonly (readonly string[])[]): string[][] 
 }
 
 /**
- * Take the 42 keys of one Vial layer that the Corne also has.
+ * Take the 42 keycodes of one Vial layer that the Corne also has, before any
+ * translation.
  *
- * @param layer One layer of the `layout` block.
- * @returns 42 ZMK bindings, in the order the Corne keymap writes them.
- * @throws If the layer is missing or is not the shape a Sofle export has, or if
- *   a keycode has no translation.
+ * @param layer One layer of the `layout` block, not yet checked.
+ * @returns 42 QMK keycodes, in the order the Corne keymap writes them.
+ * @throws If the layer is missing or is not the shape a Sofle export has.
  */
-export function sharedBindings(layer: readonly (readonly string[])[]): string[] {
+function sharedCodes(layer: unknown): string[] {
   const rows = physicalRows(layer);
   const codes = [
     ...ALPHA_ROWS.flatMap((r) => rows[r]),
@@ -282,7 +668,99 @@ export function sharedBindings(layer: readonly (readonly string[])[]): string[] 
   if (codes.length !== SHARED_PER_LAYER) {
     throw new Error(`expected ${SHARED_PER_LAYER} shared keys, got ${codes.length}`);
   }
-  return codes.map(translate);
+  return codes;
+}
+
+/**
+ * Take the 42 keys of one Vial layer that the Corne also has.
+ *
+ * @param layer One layer of the `layout` block, not yet checked.
+ * @returns 42 ZMK bindings, in the order the Corne keymap writes them.
+ * @throws If the layer is missing or is not the shape a Sofle export has, or if
+ *   a keycode has no translation.
+ */
+export function sharedBindings(layer: unknown): string[] {
+  return sharedCodes(layer).map(translate);
+}
+
+/**
+ * The wireless Sofle position of each of the 42 shared positions, in Corne
+ * order. The Corne selection of `sharedCodes` runs over a layer of cell keys,
+ * and each cell that it gives goes to its position in `SOFLE_MATRIX_ORDER`. So
+ * the Corne order and the Sofle order come from one selection and one table.
+ */
+const SOFLE_SHARED_POSITIONS: readonly number[] = sharedCodes(cellKeyLayer()).map((key) =>
+  SOFLE_MATRIX_ORDER.findIndex((cell) => cellKey(cell) === key),
+);
+
+/**
+ * Take all 60 keys of one Vial layer, in the order of the wireless Sofle.
+ *
+ * `SOFLE_MATRIX_ORDER` gives the matrix cell of each position. The encoder
+ * pushes are keys too, at position 42 and position 43.
+ *
+ * @param layer One layer of the `layout` block, not yet checked.
+ * @returns 60 ZMK bindings, in the order the wireless Sofle keymap writes them.
+ * @throws If the layer is missing or is not the shape a Sofle export has, or if
+ *   a keycode has no translation.
+ */
+export function sofleBindings(layer: unknown): string[] {
+  checkVialLayer(layer);
+  return SOFLE_MATRIX_ORDER.map(([row, column]) => translate(layer[row][column]));
+}
+
+/**
+ * Take the 42 bindings of one wireless Sofle layer that the Corne also has.
+ *
+ * A comparison of a wireless Sofle layer against a Corne layer uses this.
+ *
+ * @param layer The 60 bindings of one layer of the wireless Sofle keymap.
+ * @returns 42 bindings, in the order the Corne keymap writes them.
+ * @throws If the layer does not hold 60 bindings.
+ */
+export function sofleSharedBindings(layer: readonly string[]): string[] {
+  if (layer.length !== SOFLE_KEYS) {
+    throw new Error(`expected ${SOFLE_KEYS} Sofle bindings, got ${layer.length}`);
+  }
+  return SOFLE_SHARED_POSITIONS.map((position) => layer[position]);
+}
+
+/**
+ * Read the two encoders of one layer of the Vial `encoder_layout` block.
+ *
+ * Vial writes each encoder as `[counterclockwise, clockwise]`: `vial_get_encoder`
+ * in `vial-qmk/quantum/vial.c` reads `dynamic_keymap_get_encoder(layer, idx, 0)`
+ * first, and the third parameter of that function is `bool clockwise`. Encoder
+ * 0 is the left encoder.
+ *
+ * @param layer One layer of the `encoder_layout` block, not yet checked: it
+ *   must be 2 encoders of 2 keycodes.
+ * @returns 4 ZMK bindings, in the order of `ENCODER_NAMES`: each encoder,
+ *   left first, clockwise first.
+ * @throws If the layer is missing, or is not 2 encoders of 2 keycodes, or if a
+ *   keycode is not a string or has no translation. An `encoder_layout` block
+ *   that holds fewer layers than `LAYER_PAIRS` names sends nothing here, and an
+ *   encoder nobody read is a comparison nobody made.
+ */
+export function vialEncoders(layer: unknown): string[] {
+  if (!isList(layer)) {
+    throw new Error(
+      `expected ${SOFLE_ENCODERS} encoders, got ${jsonKind(layer)} — the export holds no such encoder layer`,
+    );
+  }
+  if (layer.length !== SOFLE_ENCODERS) {
+    throw new Error(`expected ${SOFLE_ENCODERS} encoders, got ${layer.length}`);
+  }
+  return layer.flatMap((encoder) => {
+    if (!isList(encoder) || encoder.length !== ENCODER_DIRECTIONS.length) {
+      const found = isList(encoder) ? encoder.length : jsonKind(encoder);
+      throw new Error(`expected ${ENCODER_DIRECTIONS.length} directions for each encoder, got ${found}`);
+    }
+    const [counterclockwise, clockwise] = encoder;
+    checkKeycode(counterclockwise);
+    checkKeycode(clockwise);
+    return [translate(clockwise), translate(counterclockwise)];
+  });
 }
 
 /**
@@ -337,48 +815,1985 @@ export function sofleExport(
   return join(dir, mine[mine.length - 1]);
 }
 
-const LAYER_PATTERN = /(\w+)\s*\{\s*display-name = "[^"]+";[\s\S]*?bindings = <([\s\S]*?)>;/g;
+// ---------------------------------------------------------------------------
+// Devicetree reader
+// ---------------------------------------------------------------------------
+
+/** The markers of the two comment forms of devicetree. */
+const LINE_COMMENT_START = "//";
+const BLOCK_COMMENT_START = "/*";
+const BLOCK_COMMENT_END = "*/";
+
+/** The quotes that start a string and a character literal. */
+const QUOTES = `"'`;
+
+/** The mark in a string or a character literal that escapes the next character. */
+const ESCAPE = "\\";
+
+/** The patterns for line ends and blank text that the two passes use. */
+const WINDOWS_LINE_END = /\r\n/g;
+const NOT_NEWLINE = /[^\n]/g;
+const BLANK = /\s/;
+const WHITESPACE_RUN = /\s+/g;
+
+/** The mark at the end of a line that joins the next line to it. */
+const CONTINUATION = "\\";
 
 /**
- * The two comment forms of devicetree. The block form goes first, so that a
- * line comment marker inside a block comment cannot start a line comment.
+ * A `\` at the end of a line, with any blanks after it. The C preprocessor
+ * joins the next line to such a line, and gives a warning for the blanks.
  */
-const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
-const LINE_COMMENT = /\/\/.*$/gm;
+const SPLICE = /\\[ \t\f\v]*$/;
+
+/** Each character that a property name or a node name can hold. */
+const NAME_CHARACTERS = "A-Za-z0-9,._+\\-#?@";
+const NAME_CHARACTER = new RegExp(`[${NAME_CHARACTERS}]`);
+
+/** A label, such as `hm` in `hm: homerow_mods { ... };` or `kp` in `&kp`. */
+const LABEL = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /**
- * Read every layer of the ZMK keymap.
+ * The name of a root block, the mark that starts a reference, and the mark
+ * before a unit address.
+ */
+const ROOT_NAME = "/";
+const REFERENCE = "&";
+const UNIT_ADDRESS_MARK = "@";
+
+/** The mark between two node names of a devicetree path, as in `/wrapper/keymap`. */
+const PATH_SEPARATOR = "/";
+
+/**
+ * The characters that end a cell array too early when they stand outside the
+ * parentheses of a cell. Each one means that a `>` is missing.
+ */
+const CELL_BREAKERS = '<;{}[]"';
+
+/** A byte string token: one or more pairs of hex digits. */
+const HEX_PAIRS = /^(?:[0-9A-Fa-f]{2})+$/;
+
+/** What an error names when the text stops before the reader expected. */
+const END_OF_FILE = "the end of the file";
+const END_OF_LINE = "the end of the line";
+
+/**
+ * A line that can hold a preprocessor directive: `#` as its first non-blank
+ * character, then a word that no name character follows. The first group is
+ * the word, and the second group is the rest of the line.
+ */
+const DIRECTIVE_LINE = new RegExp(`^\\s*#\\s*([A-Za-z_]+)(?![${NAME_CHARACTERS}])(.*)$`);
+
+/**
+ * The text after `#define`: the macro name, a `(` that makes the macro
+ * function-like, and the value.
+ */
+const DEFINE_BODY = /^\s+([A-Za-z_][A-Za-z0-9_]*)(\()?(.*)$/;
+
+const INCLUDE_DIRECTIVE = "include";
+const DEFINE_DIRECTIVE = "define";
+
+/**
+ * The directives that change which text counts, or what a name means from one
+ * line on. The reader evaluates none of them.
+ */
+const UNEVALUATED_DIRECTIVES: ReadonlySet<string> = new Set([
+  "if",
+  "ifdef",
+  "ifndef",
+  "elif",
+  "elifdef",
+  "elifndef",
+  "else",
+  "endif",
+  "undef",
+]);
+
+/** Every directive name of the C preprocessor. A `#` word outside it is a property. */
+const DIRECTIVES: ReadonlySet<string> = new Set([
+  INCLUDE_DIRECTIVE,
+  DEFINE_DIRECTIVE,
+  ...UNEVALUATED_DIRECTIVES,
+  "include_next",
+  "import",
+  "error",
+  "warning",
+  "pragma",
+  "line",
+  "ident",
+  "sccs",
+  "assert",
+  "unassert",
+]);
+
+/** The three kinds of value that a devicetree property can hold. */
+const CELLS = "cells";
+const STRING = "string";
+const BYTES = "bytes";
+
+/**
+ * One value of a devicetree property, as the file writes it.
  *
- * Comments of both devicetree forms go away before the bindings are read. The
- * keymap draws its layers as line-comment art today, but either form can stand
- * between two bindings, where its text would join a binding or count as one.
+ * A cell array keeps each cell as a token of text. A parenthesized expression,
+ * such as `(GPIO_ACTIVE_HIGH | GPIO_PULL_UP)` or `LC(MINUS)`, is one token. A
+ * string keeps its escape sequences as the file writes them. A byte string
+ * holds one token of two hex digits for each byte.
+ */
+export type DevicetreeValue =
+  | { readonly kind: typeof CELLS; readonly cells: readonly string[] }
+  | { readonly kind: typeof STRING; readonly text: string }
+  | { readonly kind: typeof BYTES; readonly bytes: readonly string[] };
+
+/** One property of a devicetree node. */
+export interface DevicetreeProperty {
+  /** The name, such as `bindings` or `#binding-cells`. */
+  readonly name: string;
+  /**
+   * The values in file order. A boolean property, such as `global-quick-tap;`,
+   * holds no value.
+   */
+  readonly values: readonly DevicetreeValue[];
+  /** The line that holds the name. The first line of the file is line 1. */
+  readonly line: number;
+}
+
+/** One node of a devicetree. A top-level block is a node too. */
+export interface DevicetreeNode {
+  /**
+   * The name without its unit address. A root block has the name `/`. A
+   * reference override has the name that the file writes, such as `&sensors`.
+   */
+  readonly name: string;
+  /** The label before the name, such as `hm` in `hm: homerow_mods { ... };`. */
+  readonly label: string | undefined;
+  /** The text after the `@` of the name, such as `74` in `trackpad@74`. */
+  readonly unitAddress: string | undefined;
+  /** The properties in file order. */
+  readonly properties: readonly DevicetreeProperty[];
+  /** The child nodes in file order. */
+  readonly children: readonly DevicetreeNode[];
+  /** The line that holds the name. The first line of the file is line 1. */
+  readonly line: number;
+}
+
+/** What the reader found in one devicetree source. */
+export interface Devicetree {
+  /**
+   * Each top-level block, in file order: each root block `/ { ... };` and each
+   * reference override `&label { ... };`.
+   *
+   * The reader does not merge the blocks. The devicetree compiler merges them
+   * into one tree, and a merge must decide which of two values wins. The reader
+   * decides nothing that the file does not say. So a caller that looks for a
+   * node looks through every block.
+   */
+  readonly blocks: readonly DevicetreeNode[];
+  /** Each object-like `#define`, as its name and the text of its value. */
+  readonly defines: ReadonlyMap<string, string>;
+}
+
+/** The words that start each message of the reader, with the line. */
+function atLine(line: number): string {
+  return `devicetree line ${line}`;
+}
+
+/**
+ * Join each line that ends in a `\` to the next line, as the C preprocessor
+ * does before it reads a comment.
+ *
+ * The join removes the `\`, the blanks after it, and the newline, so one
+ * logical line can hold the text of many lines of the file. After each logical
+ * line, an empty line stands for each newline that the join removed. So each
+ * logical line starts on its line of the file. Text from a joined line reads
+ * as text of the first line of its logical line.
+ *
+ * @param text The text of the file, with plain line ends.
+ * @returns The joined text, with as many lines as the file.
+ * @throws If the last line of the file ends in a `\`, because the line that
+ *   the `\` joins is not there.
+ */
+function joinLines(text: string): string {
+  const fileLines = text.split("\n");
+  const joinedLines: string[] = [];
+  let joined = "";
+  let start = 0;
+  for (let i = 0; i < fileLines.length; i += 1) {
+    const splice = SPLICE.exec(fileLines[i]);
+    if (splice === null) {
+      joinedLines.push(joined + fileLines[i], ...new Array<string>(i - start).fill(""));
+      joined = "";
+      start = i + 1;
+    } else if (i === fileLines.length - 1) {
+      throw new Error(
+        `${atLine(start + 1)}: expected a line after the "${CONTINUATION}" at the end of line ${i + 1}, ` +
+          `found ${END_OF_FILE}`,
+      );
+    } else {
+      joined += fileLines[i].slice(0, splice.index);
+    }
+  }
+  return joinedLines.join("\n");
+}
+
+/**
+ * Find the end of a string or a character literal.
+ *
+ * @param text The text that `joinLines` gives.
+ * @param open The position of the quote that starts the literal.
+ * @returns The position after the quote that ends the literal. When no quote
+ *   of its kind ends it on its line, the position of the newline or of the end
+ *   of the text.
+ */
+function literalEnd(text: string, open: number): number {
+  const quote = text[open];
+  let pos = open + 1;
+  while (pos < text.length && text[pos] !== quote && text[pos] !== "\n") {
+    pos += text[pos] === ESCAPE ? 2 : 1;
+  }
+  return text[pos] === quote ? pos + 1 : pos;
+}
+
+/**
+ * Read the text from left to right, and put blanks in place of each comment,
+ * as the C preprocessor does.
+ *
+ * The read knows four kinds of text:
+ *
+ * - A line comment runs from `//` to the end of its line.
+ * - A block comment runs from `/*` to the next `*\/`, over many lines when
+ *   necessary.
+ * - A string starts at `"`, and a character literal starts at `'`. Each one
+ *   runs to the next quote of its kind, and a `\` in it escapes the next
+ *   character. When no such quote follows on its line, it runs to the end of
+ *   the line. The preprocessor for assembler, which reads devicetree, does the
+ *   same with no error. So a lone `'`, as in `it's`, starts a literal too.
+ * - Each other character is text.
+ *
+ * So a comment marker in a string, in a character literal, or in a comment
+ * starts no comment. A blank takes the place of each character of a comment,
+ * and each newline in a block comment stays, so every line keeps its number.
+ *
+ * @param text The text that `joinLines` gives.
+ * @returns The text without its comments, and the number of each line whose
+ *   end stands in a block comment.
+ * @throws On a block comment with no end, with the line where it starts.
+ */
+function removeComments(text: string): { text: string; commentLineEnds: ReadonlySet<number> } {
+  const parts: string[] = [];
+  const commentLineEnds = new Set<number>();
+  let line = 1;
+  let pos = 0;
+  while (pos < text.length) {
+    const start = pos;
+    let comment = true;
+    if (text.startsWith(LINE_COMMENT_START, pos)) {
+      pos = text.indexOf("\n", pos);
+      if (pos < 0) pos = text.length;
+    } else if (text.startsWith(BLOCK_COMMENT_START, pos)) {
+      const end = text.indexOf(BLOCK_COMMENT_END, pos + BLOCK_COMMENT_START.length);
+      if (end < 0) {
+        throw new Error(
+          `${atLine(line)}: expected "${BLOCK_COMMENT_END}" to close the comment that starts on this line, ` +
+            `found ${END_OF_FILE}`,
+        );
+      }
+      pos = end + BLOCK_COMMENT_END.length;
+    } else {
+      comment = false;
+      pos = QUOTES.includes(text[pos]) ? literalEnd(text, pos) : pos + 1;
+    }
+    const item = text.slice(start, pos);
+    for (const character of item) {
+      if (character !== "\n") continue;
+      if (comment) commentLineEnds.add(line);
+      line += 1;
+    }
+    parts.push(comment ? item.replace(NOT_NEWLINE, " ") : item);
+  }
+  return { text: parts.join(""), commentLineEnds };
+}
+
+/**
+ * The first pass: join the continued lines, and remove the comments and the
+ * directives, line for line.
+ *
+ * The pass follows the order of the C preprocessor. First `joinLines` joins
+ * each line that ends in a `\` to the next line. Then `removeComments` reads
+ * the text from left to right and removes each comment. Then the pass reads
+ * each directive line. The preprocessor reads a block comment as one blank,
+ * with its newlines. So a block comment that runs past the end of a directive
+ * line carries the directive on to the line where the comment ends.
+ *
+ * @param source The whole text of the file.
+ * @returns The text with blanks in place of each comment and each directive,
+ *   so that every line keeps its number, and each object-like `#define`.
+ * @throws On a `\` at the end of the file, on a block comment with no end, and
+ *   on a directive that the reader does not evaluate or support.
+ */
+function preprocess(source: string): { text: string; defines: Map<string, string> } {
+  const { text, commentLineEnds } = removeComments(joinLines(source.replace(WINDOWS_LINE_END, "\n")));
+  const lines = text.split("\n");
+  const defines = new Map<string, string>();
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = DIRECTIVE_LINE.exec(lines[i]);
+    if (match === null || !DIRECTIVES.has(match[1])) continue;
+    const line = i + 1;
+    let rest = match[2];
+    lines[i] = "";
+    while (commentLineEnds.has(i + 1)) {
+      i += 1;
+      rest = `${rest} ${lines[i]}`;
+      lines[i] = "";
+    }
+    readDirective(match[1], rest, line, defines);
+  }
+  return { text: lines.join("\n"), defines };
+}
+
+/**
+ * Obey one preprocessor directive, or stop the read.
+ *
+ * @param word The directive name, such as `define`.
+ * @param rest The text after the name, with each joined line, and each line
+ *   that a block comment carries the directive on to.
+ * @param line The line of the directive.
+ * @param defines The map that each object-like `#define` goes into.
+ * @throws On each directive except `#include` and an object-like `#define`,
+ *   and on a `#define` that gives one name a second value.
+ */
+function readDirective(word: string, rest: string, line: number, defines: Map<string, string>): void {
+  if (word === INCLUDE_DIRECTIVE) return;
+  if (UNEVALUATED_DIRECTIVES.has(word)) {
+    throw new Error(
+      `${atLine(line)}: the reader does not evaluate #${word}, and a file read without it is a file that nobody read`,
+    );
+  }
+  if (word !== DEFINE_DIRECTIVE) throw new Error(`${atLine(line)}: the reader does not support #${word}`);
+
+  const match = DEFINE_BODY.exec(rest);
+  if (match === null) {
+    const next = rest.trim().split(WHITESPACE_RUN)[0];
+    throw new Error(
+      `${atLine(line)}: expected a macro name after #${DEFINE_DIRECTIVE}, found ${next ? `"${next}"` : END_OF_LINE}`,
+    );
+  }
+  const [, name, parenthesis, body] = match;
+  if (parenthesis !== undefined) {
+    throw new Error(
+      `${atLine(line)}: the reader does not expand macros, so it cannot read the function-like #${DEFINE_DIRECTIVE} ${name}`,
+    );
+  }
+  const value = body.trim().replace(WHITESPACE_RUN, " ");
+  const earlier = defines.get(name);
+  if (earlier !== undefined && earlier !== value) {
+    throw new Error(
+      `${atLine(line)}: #${DEFINE_DIRECTIVE} ${name} again, with the value "${value}" in place of "${earlier}" — ` +
+        `nobody can tell which value a use of ${name} means`,
+    );
+  }
+  defines.set(name, value);
+}
+
+/**
+ * Split a node name at its `@` into the name and the unit address.
+ *
+ * @param word The node name as the file writes it, such as `trackpad@74`.
+ * @param line The line of the name, for the error.
+ * @returns The name, and the unit address or undefined.
+ * @throws If the `@` has no name before it or no unit address after it.
+ */
+function splitUnitAddress(word: string, line: number): [string, string | undefined] {
+  const at = word.indexOf(UNIT_ADDRESS_MARK);
+  if (at < 0) return [word, undefined];
+  const name = word.slice(0, at);
+  const unitAddress = word.slice(at + 1);
+  if (name.length === 0 || unitAddress.length === 0) {
+    throw new Error(
+      `${atLine(line)}: expected a node name and a unit address around "${UNIT_ADDRESS_MARK}", found "${word}"`,
+    );
+  }
+  return [name, unitAddress];
+}
+
+/**
+ * The second pass: read the grammar of text that holds no comment and no
+ * directive.
+ *
+ * @param text The text that `preprocess` gives.
+ * @returns The top-level blocks, in file order.
+ * @throws On any text that breaks the grammar, with the line and what the
+ *   reader expected there.
+ */
+function parseBlocks(text: string): DevicetreeNode[] {
+  let pos = 0;
+  let line = 1;
+
+  const skipSpace = (): void => {
+    while (pos < text.length && BLANK.test(text[pos])) {
+      if (text[pos] === "\n") line += 1;
+      pos += 1;
+    }
+  };
+
+  const failAt = (where: number, expected: string, found: string): never => {
+    throw new Error(`${atLine(where)}: expected ${expected}, found ${found}`);
+  };
+
+  /** Stop the read, and name the next word or character after any blank. */
+  const fail = (expected: string): never => {
+    skipSpace();
+    if (pos >= text.length) return failAt(line, expected, END_OF_FILE);
+    let end = pos;
+    while (end < text.length && NAME_CHARACTER.test(text[end])) end += 1;
+    return failAt(line, expected, `"${text.slice(pos, Math.max(end, pos + 1))}"`);
+  };
+
+  const expect = (character: string, expected: string): void => {
+    skipSpace();
+    if (text[pos] !== character) fail(expected);
+    pos += 1;
+  };
+
+  const readName = (): string => {
+    const start = pos;
+    while (pos < text.length && NAME_CHARACTER.test(text[pos])) pos += 1;
+    return text.slice(start, pos);
+  };
+
+  /** One cell. A cell with parentheses runs to its balanced `)`. */
+  const readCell = (property: string, openLine: number): string => {
+    const start = pos;
+    const cellLine = line;
+    let depth = 0;
+    while (pos < text.length) {
+      const character = text[pos];
+      if (depth === 0 && (BLANK.test(character) || character === ">")) break;
+      if (depth === 0 && CELL_BREAKERS.includes(character)) {
+        fail(`">" to close the cell array of ${property} from line ${openLine}`);
+      }
+      if (character === "(") depth += 1;
+      if (character === ")") {
+        if (depth === 0) fail(`"(" before ")" in the cell array of ${property}`);
+        depth -= 1;
+      }
+      if (character === "\n") line += 1;
+      pos += 1;
+    }
+    if (depth > 0) fail(`")" to close the parenthesis from line ${cellLine}`);
+    return text.slice(start, pos).replace(WHITESPACE_RUN, " ");
+  };
+
+  const readCells = (property: string, openLine: number): string[] => {
+    const cells: string[] = [];
+    for (;;) {
+      skipSpace();
+      if (pos >= text.length) fail(`">" to close the cell array of ${property} from line ${openLine}`);
+      if (text[pos] === ">") {
+        pos += 1;
+        return cells;
+      }
+      cells.push(readCell(property, openLine));
+    }
+  };
+
+  const readString = (property: string, openLine: number): string => {
+    const start = pos;
+    while (pos < text.length && text[pos] !== '"') {
+      if (text[pos] === "\\") pos += 1;
+      if (text[pos] === "\n") line += 1;
+      pos += 1;
+    }
+    if (pos >= text.length) fail(`'"' to close the string of ${property} from line ${openLine}`);
+    const value = text.slice(start, pos);
+    pos += 1;
+    return value;
+  };
+
+  const readBytes = (property: string, openLine: number): string[] => {
+    const start = pos;
+    while (pos < text.length && text[pos] !== "]") {
+      if (text[pos] === "\n") line += 1;
+      pos += 1;
+    }
+    if (pos >= text.length) fail(`"]" to close the byte string of ${property} from line ${openLine}`);
+    const tokens = text.slice(start, pos).split(WHITESPACE_RUN).filter((t) => t.length > 0);
+    pos += 1;
+    const bytes: string[] = [];
+    for (const token of tokens) {
+      if (!HEX_PAIRS.test(token)) {
+        failAt(openLine, `pairs of hex digits in the byte string of ${property}`, `"${token}"`);
+      }
+      for (let i = 0; i < token.length; i += 2) bytes.push(token.slice(i, i + 2));
+    }
+    return bytes;
+  };
+
+  const readValue = (property: string): DevicetreeValue => {
+    skipSpace();
+    const openLine = line;
+    const opener = text[pos];
+    if (opener !== "<" && opener !== '"' && opener !== "[") {
+      return fail(`"<", '"', or "[" to start a value of ${property}`);
+    }
+    pos += 1;
+    if (opener === "<") return { kind: CELLS, cells: readCells(property, openLine) };
+    if (opener === '"') return { kind: STRING, text: readString(property, openLine) };
+    return { kind: BYTES, bytes: readBytes(property, openLine) };
+  };
+
+  /** The body of one node, from after its `{` to after its `};`. */
+  const readNode = (
+    name: string,
+    label: string | undefined,
+    unitAddress: string | undefined,
+    openLine: number,
+  ): DevicetreeNode => {
+    const properties: DevicetreeProperty[] = [];
+    const children: DevicetreeNode[] = [];
+    for (;;) {
+      skipSpace();
+      if (pos >= text.length) fail(`"}" to close the node ${name} from line ${openLine}`);
+      if (text[pos] === "}") {
+        pos += 1;
+        expect(";", `";" after the "}" of the node ${name}`);
+        return { name, label, unitAddress, properties, children, line: openLine };
+      }
+
+      const itemLine = line;
+      let word = readName();
+      if (word.length === 0) fail(`a property, a node, or "}" in the node ${name}`);
+      skipSpace();
+
+      let childLabel: string | undefined;
+      if (text[pos] === ":") {
+        if (!LABEL.test(word)) failAt(itemLine, 'a label of letters, digits, and "_" before ":"', `"${word}"`);
+        childLabel = word;
+        pos += 1;
+        skipSpace();
+        word = readName();
+        if (word.length === 0) fail(`a node name after the label ${childLabel}`);
+        skipSpace();
+        if (text[pos] !== "{") fail(`"{" after the node name ${word}`);
+      }
+
+      if (text[pos] === "{") {
+        pos += 1;
+        const [childName, childUnit] = splitUnitAddress(word, itemLine);
+        const twin = children.find((c) => c.name === childName && c.unitAddress === childUnit);
+        if (twin !== undefined) {
+          throw new Error(
+            `${atLine(itemLine)}: the node ${name} holds the node ${word} twice, on line ${twin.line} and line ${itemLine}`,
+          );
+        }
+        children.push(readNode(childName, childLabel, childUnit, itemLine));
+        continue;
+      }
+
+      if (text[pos] !== ";" && text[pos] !== "=") fail(`"=", ";", or "{" after ${word}`);
+      const twin = properties.find((p) => p.name === word);
+      if (twin !== undefined) {
+        throw new Error(
+          `${atLine(itemLine)}: the node ${name} holds the property ${word} twice, on line ${twin.line} and line ${itemLine}`,
+        );
+      }
+      const values: DevicetreeValue[] = [];
+      if (text[pos] === "=") {
+        pos += 1;
+        for (;;) {
+          values.push(readValue(word));
+          skipSpace();
+          if (text[pos] === ";") break;
+          if (text[pos] !== ",") fail(`"," or ";" after a value of ${word}`);
+          pos += 1;
+        }
+      }
+      pos += 1;
+      properties.push({ name: word, values, line: itemLine });
+    }
+  };
+
+  const blocks: DevicetreeNode[] = [];
+  for (;;) {
+    skipSpace();
+    if (pos >= text.length) return blocks;
+    const blockLine = line;
+    if (text[pos] === ROOT_NAME) {
+      pos += 1;
+      expect("{", `"{" after "${ROOT_NAME}"`);
+      blocks.push(readNode(ROOT_NAME, undefined, undefined, blockLine));
+    } else if (text[pos] === REFERENCE) {
+      pos += 1;
+      const label = readName();
+      if (!LABEL.test(label)) {
+        const expected = `a label after "${REFERENCE}"`;
+        if (label.length > 0) failAt(blockLine, expected, `"${label}"`);
+        fail(expected);
+      }
+      expect("{", `"{" after "${REFERENCE}${label}"`);
+      blocks.push(readNode(`${REFERENCE}${label}`, undefined, undefined, blockLine));
+    } else {
+      fail(`"${ROOT_NAME} {" or "${REFERENCE}label {" to start a block`);
+    }
+  }
+}
+
+/**
+ * Read devicetree source, such as a ZMK `.keymap` file or `.overlay` file.
+ *
+ * The reader works in two passes. The first pass removes the comments as the C
+ * preprocessor does. It joins each line that ends in a `\` to the next line.
+ * Then it reads the text from left to right, so a comment marker in a string,
+ * in a character literal, or in a comment starts no comment. It puts a space
+ * in place of each character of a comment and keeps each newline, so every
+ * line keeps its number. Text from a joined line reads as text of the first
+ * line that the join holds. A block comment with no end stops the read, and a
+ * `\` at the end of the file stops it too. `removeComments` gives the details.
+ * Then the first pass reads each preprocessor directive and puts an empty line
+ * in its place:
+ *
+ * - `#include` goes away. The reader does not open the file that it names.
+ * - `#define NAME VALUE` goes into `defines`. The reader puts the value in
+ *   place of the name nowhere, so a node name or a cell keeps the text that
+ *   the file writes.
+ * - `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`, and `#undef` stop
+ *   the read. The reader does not evaluate them, and a file read without them
+ *   is a file that nobody read.
+ * - Each other directive stops the read too.
+ *
+ * A directive is a line whose first non-blank character is `#`, and whose next
+ * word is the name of a directive, with no name character after it. So
+ * `#binding-cells = <2>;` is a property, not a directive, because `binding` is
+ * not the name of a directive. The C preprocessor makes the same decision when
+ * it reads devicetree source. A directive runs to the end of its joined line.
+ * When a block comment runs past that end, the directive runs on to the line
+ * where the comment ends, as in the C preprocessor.
+ *
+ * The second pass reads the grammar:
+ *
+ * - a root block `/ { ... };` and a reference override `&label { ... };`
+ * - a node `[label:] name[@unit] { ... };`
+ * - a boolean property `name;`
+ * - a property with values `name = value[, value]*;`, where each value is a
+ *   cell array `<...>`, a string `"..."`, or a byte string `[...]`
+ *
+ * A property name or a node name holds letters, digits, and `,._+-#?@`. One
+ * node must not hold two properties with one name, or two child nodes with one
+ * name, because the devicetree compiler refuses both.
+ *
+ * @param source The whole text of the file.
+ * @returns The top-level blocks in file order, and the `#define` values.
+ * @throws If the text breaks the grammar, with the line and what the reader
+ *   expected there. The reader never skips text that it cannot read.
+ */
+export function readDevicetree(source: string): Devicetree {
+  const { text, defines } = preprocess(source);
+  return { blocks: parseBlocks(text), defines };
+}
+
+/** What an error calls each kind of value. */
+const VALUE_NAMES: Readonly<Record<DevicetreeValue["kind"], string>> = {
+  [CELLS]: "a cell array",
+  [STRING]: "a string",
+  [BYTES]: "a byte string",
+};
+
+/**
+ * Turn a property of cell arrays into ZMK bindings.
+ *
+ * Each `&` reference starts a binding. The cells after it, up to the next
+ * reference, are its parameters. So `<&kp TAB &hm LCTRL A>` gives `kp TAB` and
+ * `hm LCTRL A`, and `<&msc SCRL_UP>, <&msc SCRL_DOWN>` gives `msc SCRL_UP` and
+ * `msc SCRL_DOWN`. A binding does not continue from one cell array into the
+ * next.
+ *
+ * @param property A property such as `bindings` or `sensor-bindings`.
+ * @returns One binding for each reference, without its `&`, with one space
+ *   between its words.
+ * @throws If the property holds no value, a value that is not a cell array, or
+ *   a cell array that does not start with a `&` reference.
+ */
+export function zmkBindings(property: DevicetreeProperty): string[] {
+  return zmkBindingWords(property).map((words) => words.join(" "));
+}
+
+/**
+ * Turn a property of cell arrays into ZMK bindings, each one as its words.
+ *
+ * `zmkBindings` gives the same bindings as text. A caller that must tell the
+ * label from the parameters uses this, because a parameter in parentheses can
+ * hold a space.
+ *
+ * @param property A property such as `bindings` or `sensor-bindings`.
+ * @returns One list of words for each reference: the label without its `&`,
+ *   and then each parameter.
+ * @throws As `zmkBindings` throws.
+ */
+function zmkBindingWords(property: DevicetreeProperty): string[][] {
+  const where = `${atLine(property.line)}: ${property.name}`;
+  if (property.values.length === 0) throw new Error(`${where} holds no value, not a cell array of bindings`);
+  const bindings: string[][] = [];
+  for (const value of property.values) {
+    if (value.kind !== CELLS) throw new Error(`${where} holds ${VALUE_NAMES[value.kind]}, not a cell array`);
+    const [first] = value.cells;
+    if (first === undefined || !first.startsWith(REFERENCE)) {
+      throw new Error(
+        `${where} holds a cell array that starts with ${first === undefined ? "nothing" : `"${first}"`}, ` +
+          `not with a ${REFERENCE} reference`,
+      );
+    }
+    for (const cell of value.cells) {
+      if (cell.startsWith(REFERENCE)) {
+        const label = cell.slice(REFERENCE.length);
+        if (!LABEL.test(label)) throw new Error(`${where} holds the reference "${cell}", which names no label`);
+        bindings.push([label]);
+      } else {
+        bindings[bindings.length - 1].push(cell);
+      }
+    }
+  }
+  return bindings;
+}
+
+/** Each node of the blocks and of every node under them, in file order. */
+function* eachNode(nodes: readonly DevicetreeNode[]): Generator<DevicetreeNode> {
+  for (const node of nodes) {
+    yield node;
+    yield* eachNode(node.children);
+  }
+}
+
+/** One node of a devicetree, with the block that holds it and its place in that block. */
+interface PlacedNode {
+  readonly node: DevicetreeNode;
+  /** The top-level block that holds the node. */
+  readonly block: DevicetreeNode;
+  /**
+   * Each node from a child of the block down to the node, the node last. The
+   * list is empty when the node is the block.
+   */
+  readonly lineage: readonly DevicetreeNode[];
+}
+
+/**
+ * Each node of the blocks and of every node under them, in file order, with
+ * its block and its lineage. `eachNode` gives the same nodes without them.
+ */
+function* eachPlacedNode(blocks: readonly DevicetreeNode[]): Generator<PlacedNode> {
+  function* walk(block: DevicetreeNode, node: DevicetreeNode, lineage: DevicetreeNode[]): Generator<PlacedNode> {
+    yield { node, block, lineage };
+    for (const child of node.children) yield* walk(block, child, [...lineage, child]);
+  }
+  for (const block of blocks) yield* walk(block, block, []);
+}
+
+/** The name of a node with its unit address, as a devicetree path writes it. */
+function pathName(node: DevicetreeNode): string {
+  return node.unitAddress === undefined ? node.name : `${node.name}${UNIT_ADDRESS_MARK}${node.unitAddress}`;
+}
+
+/**
+ * Follow a path down from a block, as far as the block holds its nodes.
+ *
+ * @param block A top-level block.
+ * @param path The name of each node below the block, with its unit address,
+ *   from the top down.
+ * @returns The node of the block at each step of the path, in order. The list
+ *   stops at the first step that the block does not hold.
+ */
+function nodesAlong(block: DevicetreeNode, path: readonly string[]): DevicetreeNode[] {
+  const found: DevicetreeNode[] = [];
+  let node = block;
+  for (const name of path) {
+    const next = node.children.find((child) => pathName(child) === name);
+    if (next === undefined) break;
+    found.push(next);
+    node = next;
+  }
+  return found;
+}
+
+/** Say whether a node carries the given `compatible` string, alone or in a list. */
+function carriesCompatible(node: DevicetreeNode, compatible: string): boolean {
+  return node.properties.some(
+    (p) => p.name === COMPATIBLE && p.values.some((v) => v.kind === STRING && v.text === compatible),
+  );
+}
+
+/**
+ * Run an action, and put more words around the message of each error it
+ * throws. The first error stays on the new one as its `cause`.
+ *
+ * @param action The work to run.
+ * @param context Gives the new message from the message of the error.
+ * @returns What the action returns.
+ */
+function withContext<T>(action: () => T, context: (message: string) => string): T {
+  try {
+    return action();
+  } catch (error) {
+    throw new Error(context(error instanceof Error ? error.message : String(error)), { cause: error });
+  }
+}
+
+/**
+ * The end of each message about a block that changes a node that the reader
+ * reads. The devicetree compiler merges the blocks, and the reader does not.
+ */
+const NO_MERGE = "and the reader merges no blocks, so it cannot read the result";
+
+/** The words that the messages of `refuseMerges` use for the node that it checks. */
+interface NodeWords {
+  /** The node, such as "keymap". A message puts "the" before it. */
+  readonly node: string;
+  /**
+   * A child of the node, such as "layer". A message puts "the" before it and
+   * the name of the child after it, such as "the layer DEF". Without it, a
+   * message says "a node under the" node, such as "a node under the behavior
+   * scroll".
+   */
+  readonly child?: string;
+}
+
+/**
+ * Stop the run when a block other than the block of a node can change the node
+ * or a node under it.
+ *
+ * The devicetree compiler merges the blocks into one tree, and the later value
+ * wins. The reader merges no blocks, so it reads the node from the one block
+ * that holds it. Each of these blocks can change what that block says, so each
+ * one stops the run:
+ *
+ * - A reference override `&label { ... };` whose label is on the node, on a
+ *   node under it, or on a node that holds it, in any root block. An override
+ *   of a node that holds the node can hold a node of the same name, and the
+ *   compiler merges it into the node.
+ * - Another root block that holds a node at the path of the node, before or
+ *   after the block of the node. The path is the name of each node from the
+ *   root down, with its unit address, such as `/keymap`.
+ *
+ * The node must be in a root block. The reader cannot tell which node the label
+ * of a reference override names, so it cannot tell which blocks change a node
+ * in it. Both keymaps put each node that the script reads under `/`.
+ *
+ * Each reader of a node calls this check, through `soleNode` or directly. The
+ * keymap, the conditional layers, the combos, and each sensor behavior go
+ * through it. A sensor behavior that ZMK builds in goes through it with the
+ * place that `builtInPlaces` gives, in the root block of ZMK.
+ *
+ * @param tree The whole keymap file.
+ * @param placed The node that the reader reads, with its place.
+ * @param words The words that the messages use for the node.
+ * @throws If the node is in a reference override, or if another block can
+ *   change the node or a node under it. The message names the line of the
+ *   block.
+ */
+function refuseMerges(tree: Devicetree, placed: PlacedNode, words: NodeWords): void {
+  const { node, block: home, lineage } = placed;
+  if (home.name !== ROOT_NAME) {
+    throw new Error(
+      `${atLine(home.line)}: the ${words.node} node is in the override ${home.name}, ` +
+        `and the reader merges no blocks, so it cannot tell which blocks change the ${words.node}`,
+    );
+  }
+
+  const path = lineage.map(pathName);
+  const roots = tree.blocks.filter((block) => block.name === ROOT_NAME);
+  /** What each reference names, for each label that the check must refuse. */
+  const refused = new Map<string, string>();
+  const refuse = (target: DevicetreeNode, what: string): void => {
+    if (target.label !== undefined) refused.set(`${REFERENCE}${target.label}`, what);
+  };
+  for (const holder of roots.flatMap((root) => nodesAlong(root, path.slice(0, -1)))) {
+    refuse(holder, `a node that holds the ${words.node}`);
+  }
+  refuse(node, `the ${words.node}`);
+  for (const child of node.children) {
+    const what = words.child === undefined ? `a node under the ${words.node}` : `the ${words.child} ${child.name}`;
+    for (const under of eachNode([child])) refuse(under, what);
+  }
+
+  for (const block of tree.blocks) {
+    if (block === home) continue;
+    if (block.name === ROOT_NAME && nodesAlong(block, path).length === path.length) {
+      throw new Error(
+        `${atLine(block.line)}: another root block holds the ${words.node} node ` +
+          `${ROOT_NAME}${path.join(PATH_SEPARATOR)}, ${NO_MERGE}`,
+      );
+    }
+    const what = refused.get(block.name);
+    if (what !== undefined) {
+      throw new Error(`${atLine(block.line)}: an override of ${block.name} changes ${what}, ${NO_MERGE}`);
+    }
+  }
+}
+
+/**
+ * Find the one node that carries a `compatible` string, in any block, and stop
+ * the run when another block can change it.
+ *
+ * This is the entrance for each reader of such a node. It finds the node in
+ * each block, also in a reference override, so `refuseMerges` can refuse it
+ * there.
+ *
+ * @param tree The whole keymap file.
+ * @param compatible The `compatible` string, such as "zmk,keymap".
+ * @param words The words that the messages of `refuseMerges` use for the node.
+ * @param reason The end of the message when two or more nodes carry the
+ *   string. It says why the run must not pick one.
+ * @returns The node, with its place. `undefined` when no node carries the
+ *   string.
+ * @throws If two or more nodes carry the string. The message names the line of
+ *   each one. If `refuseMerges` throws.
+ */
+function soleNode(tree: Devicetree, compatible: string, words: NodeWords, reason: string): PlacedNode | undefined {
+  const found = [...eachPlacedNode(tree.blocks)].filter((placed) => carriesCompatible(placed.node, compatible));
+  if (found.length > 1) {
+    throw new Error(
+      `${found.length} nodes carry ${COMPATIBLE} = "${compatible}", ` +
+        `on lines ${found.map((placed) => placed.node.line).join(" and ")} — ${reason}`,
+    );
+  }
+  const [sole] = found;
+  if (sole !== undefined) refuseMerges(tree, sole, words);
+  return sole;
+}
+
+/** What `readKeymapTree` found in one keymap file. */
+interface KeymapTree {
+  /** The whole file, where a label finds its node. */
+  readonly tree: Devicetree;
+  /** The layer nodes, in file order. */
+  readonly layers: readonly DevicetreeNode[];
+  /** The bindings of each layer, by layer name, without a leading `&`. */
+  readonly bindings: Record<string, string[]>;
+  /**
+   * The same bindings, each one as its words: the label without its `&`, and
+   * then each parameter.
+   */
+  readonly words: Record<string, string[][]>;
+}
+
+/**
+ * Read every layer of a ZMK keymap, for a keyboard of any shape.
+ *
+ * The keymap is the one node that carries `compatible = "zmk,keymap"`, in a
+ * root block of the file. Its layers are its child nodes, in file order. The
+ * `bindings` property of each layer gives the bindings of that layer. The
+ * other properties, such as `display-name` and `sensor-bindings`, can stand in
+ * any order around it.
+ *
+ * The reader merges no blocks, so it reads the keymap from the one block that
+ * holds it. Another block that can change the keymap or a layer stops the run,
+ * because the devicetree compiler merges it. `refuseMerges` gives the forms of
+ * such a block.
+ *
+ * The reader expands no macro, so a layer keeps the name that the file writes.
+ * The Corne keymap defines `DEF` and names a layer `DEF`, and the layer stays
+ * `DEF`.
+ *
+ * `parseKeymap` reads the Corne through `readKeymap`, and `parseSofleKeymap`
+ * reads the wireless Sofle through this function. A keymap of another keyboard
+ * gives its own layer names and its own count.
+ *
+ * @param source The whole text of the keymap file, comments and all.
+ * @param layerNames Every layer name that the keymap must hold, in file order.
+ * @param perLayer The count of bindings that each layer must hold.
+ * @returns The whole tree, the layer nodes, and the bindings of each layer.
+ * @throws If the file is not devicetree that the reader can read, or holds no
+ *   keymap node or more than one, or if the keymap node is in a reference
+ *   override, or if another block can change the keymap or a layer, or if a
+ *   layer holds no `bindings` property, or if the layers or the counts are not
+ *   the ones given.
+ */
+function readKeymapTree(source: string, layerNames: readonly string[], perLayer: number): KeymapTree {
+  const tree = withContext(
+    () => readDevicetree(source),
+    (message) => `${message} — ${FORMAT_CHANGED}`,
+  );
+  const keymap = soleNode(
+    tree,
+    KEYMAP_COMPATIBLE,
+    { node: "keymap", child: "layer" },
+    "a keyboard has one keymap, and the run must not pick one",
+  )?.node;
+  if (keymap === undefined) throw new Error(`no ${KEYMAP_NODE} node — ${FORMAT_CHANGED}`);
+
+  const layers: Record<string, string[]> = {};
+  const words: Record<string, string[][]> = {};
+  const names: string[] = [];
+  for (const layer of keymap.children) {
+    const property = layer.properties.find((p) => p.name === BINDINGS);
+    if (property === undefined) throw new Error(`layer ${layer.name}: no ${BINDINGS} property`);
+    const layerWords = withContext(
+      () => zmkBindingWords(property),
+      (message) => `layer ${layer.name}: ${message}`,
+    );
+    if (layerWords.length !== perLayer) {
+      throw new Error(`layer ${layer.name}: expected ${perLayer} bindings, got ${layerWords.length}`);
+    }
+    names.push(layer.name);
+    layers[layer.name] = layerWords.map((binding) => binding.join(" "));
+    words[layer.name] = layerWords;
+  }
+  if (names.join(",") !== layerNames.join(",")) {
+    throw new Error(`expected the layers ${layerNames.join(", ")}, found ${names.join(", ") || "none"}`);
+  }
+  return { tree, layers: keymap.children, bindings: layers, words };
+}
+
+/**
+ * Read the bindings of every layer of a ZMK keymap. `readKeymapTree` gives the
+ * rules and the errors.
+ *
+ * @param source The whole text of the keymap file, comments and all.
+ * @param layerNames Every layer name that the keymap must hold, in file order.
+ * @param perLayer The count of bindings that each layer must hold.
+ * @returns The bindings of each layer, by layer name, without a leading `&`.
+ */
+function readKeymap(source: string, layerNames: readonly string[], perLayer: number): Record<string, string[]> {
+  return readKeymapTree(source, layerNames, perLayer).bindings;
+}
+
+/**
+ * Read every layer of the Corne keymap.
+ *
+ * The devicetree reader removes the comments of both forms, as the C
+ * preprocessor does, before it reads a binding. The keymap draws its layers as
+ * line-comment art today, with `/`, `*`, and `\` in the legends, but either
+ * form can stand between two bindings, where its text can join a binding or
+ * count as one.
  *
  * @param source The whole text of `corne.keymap`, comments and all.
  * @returns The bindings of each layer, by layer name, without a leading `&`.
- * @throws If the layers are not the 5 layers this keyboard has.
+ * @throws If the layers are not the 5 layers this keyboard has, with 42
+ *   bindings each, if the file is not devicetree that the reader can read, or
+ *   if another block can change the keymap or a layer.
  */
 export function parseKeymap(source: string): Record<string, string[]> {
-  const start = source.indexOf(KEYMAP_NODE);
-  if (start < 0) throw new Error(`no ${KEYMAP_NODE} node — did the keymap format change?`);
-  const layers: Record<string, string[]> = {};
-  const names: string[] = [];
-  for (const match of source.slice(start).matchAll(LAYER_PATTERN)) {
-    const bindings = match[2]
-      .replace(BLOCK_COMMENT, "")
-      .replace(LINE_COMMENT, "")
-      .split("&")
-      .map((chunk) => chunk.trim())
-      .filter((chunk) => chunk.length > 0);
-    if (bindings.length !== SHARED_PER_LAYER) {
-      throw new Error(`layer ${match[1]}: expected ${SHARED_PER_LAYER} bindings, got ${bindings.length}`);
+  return readKeymap(source, CORNE_LAYERS, SHARED_PER_LAYER);
+}
+
+/** One sensor behavior, as a node of the keymap or ZMK itself defines it. */
+interface SensorBehavior {
+  /** The `compatible` value: `SENSOR_ROTATE` or `SENSOR_ROTATE_VAR`. */
+  readonly compatible: string;
+  /** The count of parameters that a sensor binding gives to the behavior. */
+  readonly parameters: number;
+  /** The words of each binding of its `bindings` property, clockwise first. */
+  readonly bindings: readonly (readonly string[])[];
+  /** Where the behavior stands, for each message about it. */
+  readonly where: string;
+}
+
+/**
+ * The count of parameters that a sensor binding gives to each kind of sensor
+ * behavior. A `zmk,behavior-sensor-rotate` node holds the whole binding of each
+ * direction, so it takes none. A `zmk,behavior-sensor-rotate-var` node holds
+ * one behavior for each direction, and takes the parameter of each one from the
+ * sensor binding.
+ */
+const SENSOR_PARAMETERS: ReadonlyMap<string, number> = new Map([
+  [SENSOR_ROTATE, 0],
+  [SENSOR_ROTATE_VAR, ENCODER_DIRECTIONS.length],
+]);
+
+/** One sensor behavior that ZMK builds in, with the labels and the path of its node. */
+interface BuiltInSensorBehavior extends Omit<SensorBehavior, "where"> {
+  /**
+   * Each label of the node, the main label first. A sensor binding can name
+   * the behavior by each label, and each message names it by the first.
+   */
+  readonly labels: readonly string[];
+  /**
+   * The name of each node from the root down to the node, such as `behaviors`
+   * and then `enc_key_press`.
+   */
+  readonly path: readonly string[];
+}
+
+/**
+ * The sensor behaviors that ZMK builds in, in the form that a keymap node
+ * writes them.
+ *
+ * `inc_dec_kp` comes from `app/dts/behaviors/sensor_rotate_key_press.dtsi` at
+ * ZMK `v0.3`: the node `/behaviors/enc_key_press`, with the labels
+ * `inc_dec_kp` and `inc_dec_cp`. It is a `zmk,behavior-sensor-rotate-var` node
+ * with `bindings = <&kp>, <&kp>`. So `&inc_dec_kp A B` sends `kp A` clockwise
+ * and `kp B` counterclockwise. ZMK keeps `inc_dec_cp` as an old label of the
+ * same node, so `&inc_dec_cp A B` sends the same.
+ */
+const BUILT_IN_SENSOR_BEHAVIORS: readonly BuiltInSensorBehavior[] = [
+  {
+    labels: ["inc_dec_kp", "inc_dec_cp"],
+    path: ["behaviors", "enc_key_press"],
+    compatible: SENSOR_ROTATE_VAR,
+    parameters: ENCODER_DIRECTIONS.length,
+    bindings: [["kp"], ["kp"]],
+  },
+];
+
+/**
+ * The line of a node that ZMK holds. ZMK holds the node in a file of its own,
+ * so the node has no line in the keymap file.
+ */
+const ZMK_LINE = 0;
+
+/**
+ * The node of a behavior that ZMK builds in, with its place, once for each of
+ * its labels.
+ *
+ * ZMK holds the node in a root block of its own, which no keymap file holds.
+ * The reader holds one label on a node, so each place carries one label. With
+ * these places, `refuseMerges` refuses each block of the keymap file that can
+ * change the node: an override of a label, and a root block at the path.
+ *
+ * @param builtIn The behavior that ZMK builds in.
+ * @returns One place for each label, in the order of the labels.
+ */
+function builtInPlaces(builtIn: BuiltInSensorBehavior): PlacedNode[] {
+  const zmkNode = (name: string, label: string | undefined, children: DevicetreeNode[]): DevicetreeNode => ({
+    name,
+    label,
+    unitAddress: undefined,
+    properties: [],
+    children,
+    line: ZMK_LINE,
+  });
+  const last = builtIn.path.length - 1;
+  return builtIn.labels.map((label) => {
+    const lineage = builtIn.path.reduceRight<DevicetreeNode[]>(
+      (below, name, i) => [zmkNode(name, i === last ? label : undefined, below.slice(0, 1)), ...below],
+      [],
+    );
+    return { node: lineage[last], block: zmkNode(ROOT_NAME, undefined, lineage.slice(0, 1)), lineage };
+  });
+}
+
+/** The words that a message uses for the `compatible` property of a node. */
+function compatibleText(node: DevicetreeNode): string {
+  const property = node.properties.find((p) => p.name === COMPATIBLE);
+  if (property === undefined) return `no ${COMPATIBLE}`;
+  const values = property.values.map((v) => (v.kind === STRING ? `"${v.text}"` : VALUE_NAMES[v.kind]));
+  return `${COMPATIBLE} = ${values.join(", ") || "nothing"}`;
+}
+
+/**
+ * Find the sensor behavior that a label names.
+ *
+ * The label names a node of the keymap file, in any block, or a behavior that
+ * ZMK builds in, by any of its labels. The node must carry one `compatible`
+ * string that names a sensor behavior, and a `bindings` property.
+ *
+ * The reader merges no blocks, so another block that can change the node stops
+ * the run. `refuseMerges` gives the forms of such a block. A behavior that ZMK
+ * builds in has its node in ZMK, so `builtInPlaces` gives that node to the same
+ * check. Then an override of each of its labels, and a root block at its path,
+ * stop the run.
+ *
+ * @param label The label of the sensor binding, without its `&`.
+ * @param tree The whole keymap file.
+ * @returns The behavior.
+ * @throws If the label names no behavior, or more than one. A node of the file
+ *   with any label of a behavior that ZMK builds in is one more. If the node is
+ *   in a reference override, or if another block can change the node or a
+ *   node under it, because the reader merges no blocks and cannot read the
+ *   result. This includes the node of a behavior that ZMK builds in. If the
+ *   node is not a sensor behavior, or holds no `bindings` property.
+ */
+function sensorBehaviorOf(label: string, tree: Devicetree): SensorBehavior {
+  const builtIn = BUILT_IN_SENSOR_BEHAVIORS.find((behavior) => behavior.labels.includes(label));
+  const labels = builtIn?.labels ?? [label];
+  const nodes = [...eachPlacedNode(tree.blocks)].filter((placed) => labels.some((l) => l === placed.node.label));
+  const places = [
+    ...(builtIn === undefined ? [] : ["in ZMK itself"]),
+    ...nodes.map(({ node }) => `on line ${node.line}${node.label === label ? "" : ` as ${node.label}`}`),
+  ];
+  if (places.length > 1) {
+    throw new Error(
+      `the label ${label} names ${places.length} behaviors, ${places.join(" and ")} — ` +
+        "the devicetree compiler refuses a label twice, and the run must not pick one",
+    );
+  }
+  if (builtIn !== undefined) {
+    const name = `ZMK behavior ${builtIn.labels[0]}`;
+    for (const place of builtInPlaces(builtIn)) refuseMerges(tree, place, { node: name });
+    const { compatible, parameters, bindings } = builtIn;
+    return { compatible, parameters, bindings, where: `the ${name}` };
+  }
+
+  const [placed] = nodes;
+  if (placed === undefined) {
+    throw new Error(
+      `the sensor binding ${REFERENCE}${label} names no behavior of the keymap and no sensor behavior that ZMK builds in`,
+    );
+  }
+  refuseMerges(tree, placed, { node: `behavior ${label}` });
+  const { node } = placed;
+  const where = `${atLine(node.line)}: the behavior ${label}`;
+  const compatible = node.properties.find((p) => p.name === COMPATIBLE);
+  const [value] = compatible?.values ?? [];
+  const kind = compatible?.values.length === 1 && value.kind === STRING ? value.text : undefined;
+  const parameters = kind === undefined ? undefined : SENSOR_PARAMETERS.get(kind);
+  if (kind === undefined || parameters === undefined) {
+    throw new Error(
+      `${where} carries ${compatibleText(node)}, and a sensor binding needs "${SENSOR_ROTATE}" or "${SENSOR_ROTATE_VAR}"`,
+    );
+  }
+  const property = node.properties.find((p) => p.name === BINDINGS);
+  if (property === undefined) throw new Error(`${where}: no ${BINDINGS} property`);
+  return { compatible: kind, parameters, bindings: zmkBindingWords(property), where };
+}
+
+/**
+ * Resolve one sensor binding into what each direction of its encoder sends.
+ *
+ * - `&trans` passes both directions to the next layer down. ZMK logs a warning
+ *   and goes on, so it reads as transparent.
+ * - A label that names a `zmk,behavior-sensor-rotate` node sends the first
+ *   binding of the node clockwise, and the second one counterclockwise.
+ * - A label that names a `zmk,behavior-sensor-rotate-var` node, such as the
+ *   built-in `inc_dec_kp`, puts the first parameter of the sensor binding after
+ *   the first behavior of the node, clockwise. It puts the second parameter
+ *   after the second behavior, counterclockwise.
+ *
+ * @param words The label and the parameters of the sensor binding.
+ * @param tree The whole keymap file, where a label finds its node.
+ * @returns The clockwise binding and the counterclockwise binding.
+ * @throws If the label names no sensor behavior, if the sensor binding holds
+ *   the wrong count of parameters, or if the behavior does not hold one binding
+ *   for each direction.
+ */
+function rotation(words: readonly string[], tree: Devicetree): string[] {
+  const [label, ...parameters] = words;
+  const expectParameters = (count: number, what: string): void => {
+    if (parameters.length !== count) {
+      throw new Error(
+        `the sensor binding ${REFERENCE}${words.join(" ")} holds ${parameters.length} parameter(s), and ${what} takes ${count}`,
+      );
     }
-    names.push(match[1]);
-    layers[match[1]] = bindings;
+  };
+  if (label === TRANSPARENT) {
+    expectParameters(0, `${REFERENCE}${TRANSPARENT}`);
+    return ENCODER_DIRECTIONS.map(() => TRANSPARENT);
   }
-  if (names.join(",") !== CORNE_LAYERS.join(",")) {
-    throw new Error(`expected the layers ${CORNE_LAYERS.join(", ")}, found ${names.join(", ") || "none"}`);
+
+  const behavior = sensorBehaviorOf(label, tree);
+  expectParameters(behavior.parameters, `a ${behavior.compatible}`);
+  if (behavior.bindings.length !== ENCODER_DIRECTIONS.length) {
+    throw new Error(
+      `${behavior.where}: ${BINDINGS} holds ${behavior.bindings.length} binding(s), ` +
+        `and a sensor behavior holds ${ENCODER_DIRECTIONS.length}, clockwise first`,
+    );
   }
-  return layers;
+  if (behavior.compatible === SENSOR_ROTATE) return behavior.bindings.map((binding) => binding.join(" "));
+  return behavior.bindings.map((binding, i) => {
+    if (binding.length !== 1) {
+      throw new Error(
+        `${behavior.where}: the binding ${REFERENCE}${binding.join(" ")} holds a parameter, ` +
+          `and a ${SENSOR_ROTATE_VAR} takes each parameter from the sensor binding`,
+      );
+    }
+    return `${binding[0]} ${parameters[i]}`;
+  });
+}
+
+/**
+ * Read the two encoders of one layer of a wireless Sofle keymap.
+ *
+ * The `sensor-bindings` property holds one binding for each encoder, the left
+ * encoder first, as the shield lists them in `sensors`. A layer with no such
+ * property is transparent for both encoders: `app/src/keymap.c` of ZMK `v0.3`
+ * skips a layer whose sensor binding has no behavior.
+ *
+ * @param layer The layer node.
+ * @param tree The whole keymap file, where a label finds its node.
+ * @returns 4 bindings, in the order of `ENCODER_NAMES`.
+ * @throws If the property does not hold one binding for each encoder, or if a
+ *   sensor binding does not resolve.
+ */
+function layerEncoders(layer: DevicetreeNode, tree: Devicetree): string[] {
+  const property = layer.properties.find((p) => p.name === SENSOR_BINDINGS);
+  if (property === undefined) return ENCODER_NAMES.map(() => TRANSPARENT);
+  const sensors = zmkBindingWords(property);
+  if (sensors.length !== SOFLE_ENCODERS) {
+    throw new Error(
+      `${atLine(property.line)}: ${SENSOR_BINDINGS} holds ${sensors.length} binding(s), ` +
+        `and the Sofle has ${SOFLE_ENCODERS} encoders, left first`,
+    );
+  }
+  return sensors.flatMap((binding) => rotation(binding, tree));
+}
+
+/** One step that turns a layer of a keymap on. */
+export type LayerRoute =
+  | {
+      readonly kind: typeof KEY_ROUTE;
+      /** The layer that holds the key. */
+      readonly layer: string;
+      /** The name of the position of the key. */
+      readonly position: string;
+      /** The binding of the key, without its `&`, such as `mo 3`. */
+      readonly binding: string;
+    }
+  | {
+      readonly kind: typeof CONDITIONAL_ROUTE;
+      /** The name of the node of the conditional layer, such as `adj_layer`. */
+      readonly node: string;
+      /** The name of each layer of its `if-layers`, in file order. */
+      readonly ifLayers: readonly string[];
+    };
+
+/**
+ * What a layer key does to its layer, as the route search models it.
+ * `MOMENTARY` turns the layer on at the press and off at the release.
+ * `TOGGLE` turns the layer off when it is on, and on when it is off. `TO_LAYER`
+ * turns each layer off, and then turns its layer on. `routeTo` gives the rules.
+ */
+const MOMENTARY = "momentary";
+const TOGGLE = "toggle";
+const TO_LAYER = "to";
+type LayerAction = typeof MOMENTARY | typeof TOGGLE | typeof TO_LAYER;
+
+/** One layer behavior of ZMK: the count of parameters, and what it does. */
+interface LayerBehavior {
+  readonly parameters: number;
+  readonly action: LayerAction;
+}
+
+/**
+ * The layer behaviors of ZMK, by label, with the count of parameters that
+ * each one takes and what it does. The first parameter of each one is the
+ * layer. ZMK `v0.3` defines them in `app/dts/behaviors/`: `&mo` (momentary
+ * layer), `&lt` (layer tap), `&tog` (toggle layer), `&to` (to layer), and `&sl`
+ * (sticky layer).
+ */
+const LAYER_BEHAVIORS: ReadonlyMap<string, LayerBehavior> = new Map<string, LayerBehavior>([
+  ["mo", { parameters: 1, action: MOMENTARY }],
+  ["lt", { parameters: 2, action: MOMENTARY }],
+  ["tog", { parameters: 1, action: TOGGLE }],
+  ["to", { parameters: 1, action: TO_LAYER }],
+  ["sl", { parameters: 1, action: MOMENTARY }],
+]);
+
+/** A layer number or a key position, as a cell writes it: decimal digits. */
+const CELL_NUMBER = /^\d+$/;
+
+/**
+ * Gives the index that one cell names: a layer, or a key position. The text
+ * of `where` starts each message.
+ */
+type IndexResolver = (cell: string, where: string) => number;
+
+/**
+ * Make the resolver of the cells that name one kind of index.
+ *
+ * A cell is a number, or a name that a `#define` of the file gives a number.
+ * The number must be less than the count of names.
+ *
+ * @param defines Each `#define` of the file, as its name and its value.
+ * @param kind The kind of index, such as "layer". Each message names it.
+ * @param names The name of each index, in order. The last one names the last
+ *   index in a message.
+ * @returns The resolver. It throws if a cell is a name that no `#define` gives
+ *   a number, or a number past the last index.
+ */
+function indexResolver(defines: ReadonlyMap<string, string>, kind: string, names: readonly string[]): IndexResolver {
+  return (cell, where) => {
+    let digits = cell;
+    if (!CELL_NUMBER.test(cell)) {
+      const value = defines.get(cell);
+      if (value === undefined) {
+        throw new Error(
+          `${where} names the ${kind} ${cell}, which is no number, and no #${DEFINE_DIRECTIVE} gives it a value`,
+        );
+      }
+      if (!CELL_NUMBER.test(value)) {
+        throw new Error(
+          `${where} names the ${kind} ${cell}, and #${DEFINE_DIRECTIVE} ${cell} gives "${value}", ` +
+            `which is no ${kind} number`,
+        );
+      }
+      digits = value;
+    }
+    const index = Number(digits);
+    if (index >= names.length) {
+      const last = names.length - 1;
+      const named = digits === cell ? cell : `${cell} (${digits})`;
+      throw new Error(`${where} names ${kind} ${named}, and the last ${kind} is ${last} (${names[last]})`);
+    }
+    return index;
+  };
+}
+
+/**
+ * Read one property of a node as cell arrays, and resolve each cell. A
+ * property can hold more than one cell array, as in `<1>, <2>`, because the
+ * devicetree compiler joins them into one.
+ *
+ * @param node The node that holds the property.
+ * @param name The name of the property, such as `if-layers`.
+ * @param where The words that name the node in each message, such as
+ *   "the conditional layer adj_layer".
+ * @param what What the cells name, such as "layers". A message about a
+ *   property with no value says "a cell array of" it.
+ * @param resolve Gives the index that a cell names.
+ * @returns The index of each cell, in file order, and the words that start
+ *   each message about the property.
+ * @throws If the node holds no such property, or the property holds no value
+ *   or a value that is not a cell array. If `resolve` throws.
+ */
+function resolveCells(
+  node: DevicetreeNode,
+  name: string,
+  where: string,
+  what: string,
+  resolve: IndexResolver,
+): [number[], string] {
+  const property = node.properties.find((p) => p.name === name);
+  if (property === undefined) throw new Error(`${atLine(node.line)}: ${where}: no ${name} property`);
+  const at = `${atLine(property.line)}: ${where}: ${name}`;
+  if (property.values.length === 0) throw new Error(`${at} holds no value, not a cell array of ${what}`);
+  const found = property.values.flatMap((value) => {
+    if (value.kind !== CELLS) throw new Error(`${at} holds ${VALUE_NAMES[value.kind]}, not a cell array`);
+    return value.cells.map((cell) => resolve(cell, at));
+  });
+  return [found, at];
+}
+
+/** One conditional layer, as `readConditionalLayers` reads it. */
+interface ConditionalLayer {
+  /** The name of its node. */
+  readonly node: string;
+  /** The index of each layer of its `if-layers`, in file order. */
+  readonly ifLayers: readonly number[];
+  /** The index of the one layer that it turns on. */
+  readonly thenLayer: number;
+}
+
+/**
+ * Read the conditional layers of a keymap file.
+ *
+ * They are the children of the node that carries
+ * `compatible = "zmk,conditional-layers"`, in a root block of the file. Each
+ * one holds `if-layers`, the layers that must all be on, and `then-layer`, the
+ * one layer that it turns on. `resolveCells` reads each property.
+ *
+ * The reader merges no blocks, so another block that can change the node or a
+ * conditional layer stops the run. A missed conditional layer can give a false
+ * route, because a conditional layer can turn its then-layer off. `refuseMerges`
+ * gives the forms of such a block.
+ *
+ * @param tree The whole keymap file.
+ * @param layerOf Gives the index of the layer that a cell names.
+ * @returns Each conditional layer, in file order. None when no node carries
+ *   the conditional layers.
+ * @throws If two nodes carry the conditional layers, because the run must not
+ *   pick one. If the node is in a reference override, or if another block can
+ *   change the node or a node under it, because the reader merges no blocks.
+ *   If a conditional layer holds no `if-layers` or no `then-layer`, a value
+ *   that is not a cell array, no if-layer, or a count of then-layers other than
+ *   1. If `layerOf` throws.
+ */
+function readConditionalLayers(tree: Devicetree, layerOf: IndexResolver): ConditionalLayer[] {
+  const holder = soleNode(
+    tree,
+    CONDITIONAL_LAYERS,
+    { node: "conditional layers", child: "conditional layer" },
+    "a keymap holds one, and the run must not pick one",
+  )?.node;
+  if (holder === undefined) return [];
+
+  return holder.children.map((child) => {
+    const where = `the conditional layer ${child.name}`;
+    const layersOf = (name: string): [number[], string] => resolveCells(child, name, where, "layers", layerOf);
+    const [ifLayers, ifAt] = layersOf(IF_LAYERS);
+    const [thenLayers, thenAt] = layersOf(THEN_LAYER);
+    if (ifLayers.length === 0) throw new Error(`${ifAt} holds no layer`);
+    if (thenLayers.length !== 1) {
+      throw new Error(`${thenAt} holds ${thenLayers.length} layer(s), and a conditional layer turns on 1`);
+    }
+    return { node: child.name, ifLayers, thenLayer: thenLayers[0] };
+  });
+}
+
+/**
+ * Read the key positions that the combos of one position take.
+ *
+ * The combos are the children of the node that carries
+ * `compatible = "zmk,combos"`, in a root block of the file. The
+ * `key-positions` of each one names its positions. `resolveCells` reads it.
+ *
+ * ZMK `v0.3` fires a combo when each of its positions is down
+ * (`position_state_down` in `app/src/combo.c`). So a combo of one position
+ * fires at its press, and the keymap never sees the press. No wait changes
+ * this. A combo of two or more positions fires only when its presses come
+ * inside its timeout. The route search waits after each press, so the timeout
+ * gives each press back to the keymap.
+ *
+ * The route search never presses a position that this reader gives, on any
+ * layer. It ignores the `layers` and the `require-prior-idle-ms` of a combo,
+ * and the order of the combos. Each of them can only stop a combo, so a combo
+ * can only hide a route, never make one.
+ *
+ * The reader merges no blocks, so another block that can change the node or a
+ * combo stops the run. A missed combo can give a false route. `refuseMerges`
+ * gives the forms of such a block.
+ *
+ * @param tree The whole keymap file.
+ * @param positionOf Gives the index of the key position that a cell names.
+ * @returns The position of each combo of one position. None when no node
+ *   carries the combos.
+ * @throws If two nodes carry the combos, because the run must not pick one. If
+ *   the node is in a reference override, or if another block can change the
+ *   node or a node under it, because the reader merges no blocks. If a combo
+ *   holds no `key-positions`, a value that is not a cell array, or no
+ *   position. If `positionOf` throws, also for a combo of two positions.
+ */
+function readComboPositions(tree: Devicetree, positionOf: IndexResolver): Set<number> {
+  const holder = soleNode(
+    tree,
+    COMBOS,
+    { node: "combos", child: "combo" },
+    "a keymap holds one, and the run must not pick one",
+  )?.node;
+  const taken = new Set<number>();
+  for (const child of holder?.children ?? []) {
+    const where = `the combo ${child.name}`;
+    const [positions, at] = resolveCells(child, KEY_POSITIONS, where, "key positions", positionOf);
+    if (positions.length === 0) throw new Error(`${at} holds no key position`);
+    if (positions.length === 1) taken.add(positions[0]);
+  }
+  return taken;
+}
+
+/**
+ * The most states that the route search visits before it stops. The search
+ * stops the run when it passes the limit, because it then has no answer. Each
+ * set of held keys is a state, so the count grows fast with the count of layer
+ * keys. The wireless Sofle finds its route after a few states. A layer key at
+ * each position of a layer passes the limit in less than a second.
+ */
+const ROUTE_SEARCH_LIMIT = 50_000;
+
+/** The default layer of ZMK. A key resolves through it always. */
+const BASE_LAYER = 0;
+
+/**
+ * A binding that is no layer key and not `&trans`, such as `&kp A`, `&none`,
+ * or a behavior of the keymap. It stops the resolution of its position, and
+ * the route search does not press it, because it changes no layer.
+ */
+const OPAQUE_BINDING = "opaque";
+
+/** One layer key of a keymap, as the route search reads it. */
+interface LayerKey {
+  /** What the key does to its layer. */
+  readonly action: LayerAction;
+  /** The index of the layer that the key names. */
+  readonly layer: number;
+  /** The index of the layer that holds the key. */
+  readonly holder: number;
+  /** The key, as the report names it when it turns the target on. */
+  readonly route: LayerRoute;
+}
+
+/** One binding of a layer, as the route search reads it. */
+type SearchBinding = LayerKey | typeof TRANSPARENT | typeof OPAQUE_BINDING;
+
+/** One key that the route search holds down. */
+interface HeldKey {
+  /** The binding position of the key. */
+  readonly position: number;
+  /** The layer key that the press found. The release lets go of this key. */
+  readonly key: LayerKey;
+}
+
+/** One state of the keyboard in the route search. */
+interface SearchState {
+  /** The layer state of ZMK: bit N is set when layer N is on. */
+  readonly layers: number;
+  /** Each key that is held down, in ascending position. */
+  readonly held: readonly HeldKey[];
+}
+
+/** What the route search needs to change the layer state of a keymap. */
+interface LayerRules {
+  /** The name of each layer, by index. */
+  readonly names: readonly string[];
+  /** The conditional layers, in file order. */
+  readonly conditionals: readonly ConditionalLayer[];
+  /** Each then-layer of the conditional layers once, in ascending order. */
+  readonly thenLayers: readonly number[];
+}
+
+/** The bit of one layer in a layer state. */
+function layerBit(layer: number): number {
+  return 1 << layer;
+}
+
+/**
+ * Say whether a layer is on for a key, as `zmk_keymap_layer_active` in
+ * `app/src/keymap.c` of ZMK `v0.3` says: its bit is set, or it is the default
+ * layer.
+ */
+function layerActive(layers: number, layer: number): boolean {
+  return layer === BASE_LAYER || (layers & layerBit(layer)) !== 0;
+}
+
+/**
+ * Say whether each given layer has its bit set. The conditional layers read
+ * the raw layer state, so the default layer counts only when its bit is set.
+ */
+function bitsSet(layers: number, wanted: readonly number[]): boolean {
+  return wanted.every((layer) => (layers & layerBit(layer)) !== 0);
+}
+
+/**
+ * Write the bit of one layer, as `set_layer_state` in `app/src/keymap.c` of ZMK
+ * `v0.3` does. It refuses to turn the default layer off.
+ */
+function writeLayer(layers: number, layer: number, on: boolean): number {
+  if (layer === BASE_LAYER && !on) return layers;
+  return on ? layers | layerBit(layer) : layers & ~layerBit(layer);
+}
+
+/** The names of the layers whose bit is set, such as `{NAV, SYM}`. */
+function layerStateText(layers: number, names: readonly string[]): string {
+  return `{${names.filter((_, layer) => (layers & layerBit(layer)) !== 0).join(", ")}}`;
+}
+
+/**
+ * Apply the conditional layers after a change of the layer state, as
+ * `layer_state_changed_listener` in `app/src/conditional_layer.c` of ZMK `v0.3`
+ * does.
+ *
+ * A pass first finds the then-layers that must be on. A then-layer must be on
+ * when any conditional layer with that then-layer has each of its if-layers on
+ * in the raw layer state. Then the pass turns each then-layer on or off, in
+ * ascending order. So a conditional layer also turns its then-layer off again
+ * after a key turns it on. Each change raises a new event, so the passes
+ * repeat until a pass changes nothing.
+ *
+ * @param layers The layer state just after the change.
+ * @param rules The layers and the conditional layers of the keymap.
+ * @returns The layer state after the last pass.
+ * @throws If a pass gives a layer state that an earlier pass gave. A pass
+ *   follows from its layer state alone, so ZMK then loops without end, and the
+ *   script cannot answer.
+ */
+function settleConditionalLayers(layers: number, rules: LayerRules): number {
+  const seen = new Set<number>([layers]);
+  for (let current = layers; ; ) {
+    const wanted = new Set(rules.conditionals.filter((c) => bitsSet(current, c.ifLayers)).map((c) => c.thenLayer));
+    let next = current;
+    for (const layer of rules.thenLayers) {
+      const on = wanted.has(layer);
+      if (on !== layerActive(next, layer)) next = writeLayer(next, layer, on);
+    }
+    if (next === current) return current;
+    if (seen.has(next)) {
+      throw new Error(
+        `the conditional layers never settle from the layer state ${layerStateText(layers, rules.names)}: ` +
+          "each pass changes a layer, and the state comes back, so ZMK loops without end",
+      );
+    }
+    seen.add(next);
+    current = next;
+  }
+}
+
+/**
+ * Turn one layer on or off, and settle the conditional layers when its bit
+ * changes. `set_layer_state` raises a layer event only when the bit changes.
+ */
+function setLayer(layers: number, layer: number, on: boolean, rules: LayerRules): number {
+  const next = writeLayer(layers, layer, on);
+  return next === layers ? layers : settleConditionalLayers(next, rules);
+}
+
+/**
+ * Press one layer key, as its behavior in ZMK `v0.3` does, and settle the
+ * conditional layers after each change.
+ *
+ * - `&mo`, `&lt`, and `&sl` turn their layer on (`behavior_momentary_layer.c`).
+ * - `&tog` turns its layer off when it is on, and on when it is off
+ *   (`behavior_toggle_layer.c` and `zmk_keymap_layer_toggle`).
+ * - `&to` turns each layer off, from the last layer down to layer 0, and then
+ *   turns its layer on (`zmk_keymap_layer_to`). Each change raises its own
+ *   event.
+ */
+function pressLayerKey(layers: number, key: LayerKey, rules: LayerRules): number {
+  switch (key.action) {
+    case MOMENTARY:
+      return setLayer(layers, key.layer, true, rules);
+    case TOGGLE:
+      return setLayer(layers, key.layer, !layerActive(layers, key.layer), rules);
+    case TO_LAYER: {
+      let next = layers;
+      for (let layer = rules.names.length - 1; layer >= BASE_LAYER; layer--) {
+        next = setLayer(next, layer, false, rules);
+      }
+      return setLayer(next, key.layer, true, rules);
+    }
+  }
+}
+
+/**
+ * Find the binding that a press of one position invokes, as
+ * `zmk_keymap_position_state_changed` in `app/src/keymap.c` of ZMK `v0.3` does:
+ * the first binding that is not `&trans`, from the highest layer that is on
+ * down to layer 0.
+ *
+ * @param layers The layer state at the press.
+ * @param position The binding position.
+ * @param bindings The bindings of each layer, as the route search reads them.
+ * @returns The layer key, or undefined when the binding is no layer key, or
+ *   when each layer that is on holds `&trans` at the position.
+ */
+function resolveLayerKey(
+  layers: number,
+  position: number,
+  bindings: readonly (readonly SearchBinding[])[],
+): LayerKey | undefined {
+  for (let layer = bindings.length - 1; layer >= BASE_LAYER; layer--) {
+    if (!layerActive(layers, layer)) continue;
+    const binding = bindings[layer][position];
+    if (binding === TRANSPARENT) continue;
+    return binding === OPAQUE_BINDING ? undefined : binding;
+  }
+  return undefined;
+}
+
+/** The text that the route search keys a state on, to visit it once. */
+function searchStateKey(state: SearchState): string {
+  return `${state.layers}:${state.held.map((h) => `${h.position}.${h.key.holder}`).join(",")}`;
+}
+
+/**
+ * Find a route from the base layer of a keymap to one of its layers.
+ *
+ * A route is a sequence of presses and releases, one key at a time, that turns
+ * the target layer on. The search visits the states of the keyboard breadth
+ * first. A state is the layer state of ZMK and the keys that are held down,
+ * each with the layer key that its press found. The rules come from the source
+ * of ZMK `v0.3`:
+ *
+ * - The layer state starts empty, and no key is held. Layer 0 is the default
+ *   layer. A key resolves through it always, and `set_layer_state` refuses to
+ *   turn it off. But the conditional layers read the raw layer state, so they
+ *   see layer 0 on only after a key turns it on.
+ * - A press resolves its position from the highest layer that is on, down
+ *   through `&trans`. `resolveLayerKey` gives the rule. The search presses only
+ *   a position that resolves to a layer key, because another key changes no
+ *   layer. It does not press a key that is held, or a position that a combo of
+ *   one position takes. `readComboPositions` gives the rule.
+ * - `&mo N` turns N on at the press and off at the release. `&lt N KEY` does
+ *   the same when it is held past its tapping term, because its hold binding
+ *   is `&mo`. `&sl N` is a sticky key whose binding is `&mo`, and the search
+ *   models it as `&mo N`.
+ * - `&tog N` turns N off when it is on, and on when it is off. `&to N` turns
+ *   each layer off, and then turns N on. The search taps each one, because a
+ *   hold only blocks its position. `pressLayerKey` gives the rules.
+ * - After each change of the layer state, the conditional layers settle.
+ *   `settleConditionalLayers` gives the rules.
+ *
+ * From each state, the search tries each press and then each release, both
+ * in ascending position. It stops at the first action that turns the target
+ * on. So it always gives the same route, and no route is shorter.
+ *
+ * The keyboard can do each sequence that the search tries: press one key at a
+ * time, and wait after each press and each release. The wait is longer than the
+ * tapping term of `&lt`, the timeout of a combo, and the `release-after-ms` of
+ * `&sl`. So the wait defeats each combo of two or more positions. A combo of
+ * one position fires at its press, and no wait changes this. So the search
+ * never presses its position. Thus the search never gives a false route, which
+ * would pass a keymap whose Bluetooth keys are out of reach. This is true for
+ * the layer behaviors with the properties that ZMK gives them. The search does
+ * not read a reference override such as `&sl { lazy; };`. ZMK also holds a
+ * limited count of hold-taps and sticky keys at the same time, such as
+ * `CONFIG_ZMK_BEHAVIOR_STICKY_KEY_MAX_HELD`, and the search does not count
+ * them.
+ *
+ * The search can miss a route, which gives a false "no route". That stops the
+ * check loudly, so a person looks at the keymap:
+ *
+ * - After the release of `&sl N`, N stays on for up to `release-after-ms`, but
+ *   the search turns N off at the release.
+ * - A layer key inside a behavior of the keymap, such as a hold-tap whose
+ *   `bindings` holds `<&mo>`, or in the `bindings` of a combo or a macro, is
+ *   no route. The search does not read those bindings.
+ * - The search takes the position of a combo of one position on each layer,
+ *   also where the `layers` or the `require-prior-idle-ms` of the combo stops
+ *   the combo.
+ *
+ * A layer argument is a number, or a name that a `#define` of the file gives a
+ * number. A key position of a combo is the same. The search reads each layer
+ * key, each conditional layer, and each combo before it starts, also on a layer
+ * that no key reaches. So an argument that it cannot resolve stops the run
+ * wherever it stands.
+ *
+ * @param keymap The keymap that `readKeymapTree` read.
+ * @param target The name of the layer to reach.
+ * @param names The name of each binding position, for the route.
+ * @returns The last step of the route. It is the layer key of the last press
+ *   when that key names the target. Otherwise it is the first conditional layer,
+ *   in file order, whose then-layer is the target and whose if-layers are all
+ *   on. It is undefined when no route reaches the target.
+ * @throws If a layer argument is a name that no `#define` gives a number, or a
+ *   number past the last layer. If a layer behavior holds the wrong count of
+ *   parameters. If `readConditionalLayers` or `readComboPositions` throws. If
+ *   the conditional layers never settle. If the search passes
+ *   `ROUTE_SEARCH_LIMIT` states, because it then has no answer.
+ */
+function routeTo(keymap: KeymapTree, target: string, names: readonly string[]): LayerRoute | undefined {
+  const layerNames = keymap.layers.map((layer) => layer.name);
+  const layerOf = indexResolver(keymap.tree.defines, "layer", layerNames);
+
+  const bindings: SearchBinding[][] = keymap.layers.map((layer, holder) =>
+    keymap.words[layer.name].map((words, position): SearchBinding => {
+      const [label, ...parameters] = words;
+      if (label === TRANSPARENT) return TRANSPARENT;
+      const behavior = LAYER_BEHAVIORS.get(label);
+      if (behavior === undefined) return OPAQUE_BINDING;
+      const binding = words.join(" ");
+      const where = `layer ${layer.name}, ${names[position]}: the binding ${REFERENCE}${binding}`;
+      if (parameters.length !== behavior.parameters) {
+        throw new Error(
+          `${where} holds ${parameters.length} parameter(s), and ${REFERENCE}${label} takes ${behavior.parameters}`,
+        );
+      }
+      return {
+        action: behavior.action,
+        layer: layerOf(parameters[0], where),
+        holder,
+        route: { kind: KEY_ROUTE, layer: layer.name, position: names[position], binding },
+      };
+    }),
+  );
+  const conditionals = readConditionalLayers(keymap.tree, layerOf);
+  const comboPositions = readComboPositions(keymap.tree, indexResolver(keymap.tree.defines, "position", names));
+  const rules: LayerRules = {
+    names: layerNames,
+    conditionals,
+    thenLayers: [...new Set(conditionals.map((c) => c.thenLayer))].sort((a, b) => a - b),
+  };
+  const goal = layerNames.indexOf(target);
+
+  // The route when an action leaves the target on, or undefined. The start
+  // state and each state after an action are states where the conditional
+  // layers have settled. So when the target comes on and the press did not
+  // name it, a conditional layer of the target has each of its if-layers on.
+  const reached = (layers: number, pressed: LayerKey | undefined): LayerRoute | undefined => {
+    if ((layers & layerBit(goal)) === 0) return undefined;
+    if (pressed !== undefined && pressed.layer === goal) return pressed.route;
+    const conditional = conditionals.find((c) => c.thenLayer === goal && bitsSet(layers, c.ifLayers));
+    if (conditional === undefined) return undefined;
+    return {
+      kind: CONDITIONAL_ROUTE,
+      node: conditional.node,
+      ifLayers: conditional.ifLayers.map((index) => layerNames[index]),
+    };
+  };
+
+  const start: SearchState = { layers: 0, held: [] };
+  const queue: SearchState[] = [start];
+  const seen = new Set<string>([searchStateKey(start)]);
+  const visit = (state: SearchState): void => {
+    const key = searchStateKey(state);
+    if (seen.has(key)) return;
+    if (seen.size >= ROUTE_SEARCH_LIMIT) {
+      throw new Error(
+        `the route search to ${target} passed ${ROUTE_SEARCH_LIMIT} states of the layers and the held keys, ` +
+          `and it did not finish, so nobody knows whether a route reaches ${target}`,
+      );
+    }
+    seen.add(key);
+    queue.push(state);
+  };
+
+  for (let next = 0; next < queue.length; next++) {
+    const { layers, held } = queue[next];
+    for (let position = 0; position < names.length; position++) {
+      if (comboPositions.has(position) || held.some((h) => h.position === position)) continue;
+      const key = resolveLayerKey(layers, position, bindings);
+      if (key === undefined) continue;
+      const after = pressLayerKey(layers, key, rules);
+      const route = reached(after, key);
+      if (route !== undefined) return route;
+      // A tap of `&tog` or `&to` leaves its position free.
+      const stillHeld =
+        key.action === MOMENTARY ? [...held, { position, key }].sort((a, b) => a.position - b.position) : held;
+      visit({ layers: after, held: stillHeld });
+    }
+    for (const { position, key } of held) {
+      const after = setLayer(layers, key.layer, false, rules);
+      const route = reached(after, undefined);
+      if (route !== undefined) return route;
+      visit({ layers: after, held: held.filter((h) => h.position !== position) });
+    }
+  }
+  return undefined;
+}
+
+/** What the wireless Sofle keymap holds. */
+export interface SofleKeymap {
+  /** The 60 bindings of each layer, by layer name, without a leading `&`. */
+  readonly layers: Readonly<Record<string, readonly string[]>>;
+  /**
+   * The 4 encoder directions of each layer, by layer name, in the order of
+   * `ENCODER_NAMES`.
+   */
+  readonly encoders: Readonly<Record<string, readonly string[]>>;
+  /**
+   * The last step of a shortest route from `DEF` that turns `ADJ` on: a layer
+   * key, or a conditional layer. It is undefined when no sequence of presses
+   * and releases turns `ADJ` on, so the Bluetooth keys are out of reach, as far
+   * as the search can tell. `routeTo` gives the rules.
+   */
+  readonly adjRoute: LayerRoute | undefined;
+}
+
+/**
+ * Read every layer of the wireless Sofle keymap, with its encoders.
+ *
+ * The layers are `DEF`, `NAV`, `SYM`, and `ADJ`, in that order, with 60
+ * bindings each, in the order of `SOFLE_MATRIX_ORDER`. The keymap of the vendor
+ * names its layers `default_layer`, `lower_layer`, and so on, so it stops the
+ * run until the port gives the layers these names.
+ *
+ * The encoders of every layer must resolve, also on `ADJ`, which the export
+ * does not compare. A keymap that the script cannot read in full is a keymap
+ * that nobody read. `layerEncoders` gives the rules.
+ *
+ * The reader also finds a route from `DEF` to `ADJ`, the layer of the
+ * Bluetooth keys: a sequence of presses and releases that the keyboard can do.
+ * `routeTo` gives the rules.
+ *
+ * @param source The whole text of `sofle.keymap`, comments and all.
+ * @returns The bindings and the encoder directions of each layer, and the last
+ *   step of the route that turns `ADJ` on.
+ * @throws If the layers are not the 4 layers this keyboard has, with 60
+ *   bindings each, if the file is not devicetree that the reader can read, if
+ *   another block can change the keymap, a layer, a sensor behavior, the
+ *   conditional layers, or the combos, or if an encoder of a layer does not
+ *   resolve. Each error about one layer names it. If the route search cannot
+ *   resolve a layer argument or read a conditional layer or a combo, if the
+ *   conditional layers never settle, or if the search does not finish. No
+ *   route is no error: it gives an undefined `adjRoute`.
+ */
+export function parseSofleKeymap(source: string): SofleKeymap {
+  const keymap = readKeymapTree(source, SOFLE_LAYERS, SOFLE_KEYS);
+  const encoders: Record<string, string[]> = {};
+  for (const layer of keymap.layers) {
+    encoders[layer.name] = withContext(
+      () => layerEncoders(layer, keymap.tree),
+      (message) => `layer ${layer.name}: ${message}`,
+    );
+  }
+  return {
+    layers: keymap.bindings,
+    encoders,
+    adjRoute: routeTo(keymap, ADJ_LAYER, SOFLE_POSITION_NAMES),
+  };
 }
 
 /** One position where the two keyboards hold different keys. */
@@ -397,49 +2812,110 @@ export interface Comparison {
 }
 
 /**
- * Compare one layer of the two keyboards.
+ * Compare one layer of the wired Sofle with one layer of a wireless keyboard.
  *
  * A position where the wired keyboard holds a key and the wireless keyboard
  * holds something else is a mismatch. A position where the wired keyboard is
  * transparent and the wireless keyboard holds a key is an extra, which is
  * correct: the Corne carries layer keys and symbols that the Sofle has no room
- * for.
+ * for, and the wireless Sofle can carry a key where the wired one has none.
  *
- * @param layer The Corne layer name, for the report.
- * @param wired The 42 shared bindings of the Sofle, already translated.
- * @param wireless The 42 bindings of the Corne layer.
+ * One rule serves the 42 shared positions of the Corne, the 60 positions of the
+ * wireless Sofle, and the 4 encoder directions of the wireless Sofle. Only the
+ * names change. The count of names is the count of bindings that each side
+ * must hold, so a count and a list of names can never disagree.
+ *
+ * @param layer The layer name, for the report.
+ * @param wired The bindings of the wired Sofle, already translated, in the
+ *   order of `names`.
+ * @param wireless The bindings of the wireless layer, in the order of `names`.
+ * @param names The name of each position, for the report. It defaults to the
+ *   42 shared positions of the Corne.
  * @returns The count compared, the mismatches, and the extras.
+ * @throws If either side does not hold one binding for each name.
  */
 export function compare(
   layer: string,
   wired: readonly string[],
   wireless: readonly string[],
+  names: readonly string[] = POSITION_NAMES,
 ): Comparison {
+  const count = names.length;
   for (const [side, bindings] of [
     ["wired", wired],
     ["wireless", wireless],
   ] as const) {
-    if (bindings.length !== SHARED_PER_LAYER) {
-      throw new Error(
-        `layer ${layer}, ${side}: expected ${SHARED_PER_LAYER} bindings, got ${bindings.length}`,
-      );
+    if (bindings.length !== count) {
+      throw new Error(`layer ${layer}, ${side}: expected ${count} bindings, got ${bindings.length}`);
     }
   }
 
   const mismatches: Difference[] = [];
   const extras: Difference[] = [];
-  for (let i = 0; i < SHARED_PER_LAYER; i += 1) {
+  for (let i = 0; i < count; i += 1) {
     if (wired[i] === wireless[i]) continue;
     const difference = {
       layer,
-      position: POSITION_NAMES[i],
+      position: names[i],
       wired: wired[i],
       wireless: wireless[i],
     };
     if (wired[i] === TRANSPARENT) extras.push(difference);
     else mismatches.push(difference);
   }
-  return { compared: SHARED_PER_LAYER, mismatches, extras };
+  return { compared: count, mismatches, extras };
+}
+
+/** One position where the Sofle `ADJ` layer and the Corne `ADJ` layer part. */
+export interface AdjDifference {
+  /** The name of the position, from `POSITION_NAMES`. */
+  readonly position: string;
+  /** The binding of the Corne, without its `&`. */
+  readonly corne: string;
+  /** The binding of the wireless Sofle, without its `&`. */
+  readonly sofle: string;
+}
+
+/** What the comparison of the Sofle `ADJ` layer with the Corne `ADJ` layer found. */
+export interface AdjComparison {
+  /** The count of positions compared: the 42 shared positions. */
+  readonly compared: number;
+  /** Each position where the two layers hold different bindings. */
+  readonly mismatches: readonly AdjDifference[];
+}
+
+/**
+ * Compare the `ADJ` layer of the wireless Sofle with the `ADJ` layer of the
+ * Corne, at the 42 positions that the two keyboards share.
+ *
+ * The `ADJ` layer holds the Bluetooth keys, and they must stand at the same
+ * positions on both keyboards. Both sides are wireless keymaps that must be
+ * the same, so this comparison is strict. Each position where the two hold
+ * different bindings is a mismatch, also a position where the Corne holds
+ * `&trans` and the Sofle holds a key. The rule of `compare`, which keeps a
+ * wireless key where the export is transparent, does not apply here.
+ *
+ * The comparison does not read the 18 positions that only the Sofle has.
+ *
+ * @param corne The 42 bindings of the Corne `ADJ` layer, in Corne order.
+ * @param sofle The 60 bindings of the Sofle `ADJ` layer, in Sofle order.
+ * @returns The count compared, and each mismatch, named from `POSITION_NAMES`.
+ * @throws If the Corne layer does not hold 42 bindings, or if the Sofle layer
+ *   does not hold 60.
+ */
+export function compareAdj(corne: readonly string[], sofle: readonly string[]): AdjComparison {
+  if (corne.length !== SHARED_PER_LAYER) {
+    throw new Error(`layer ${ADJ_LAYER}, ${CORNE}: expected ${SHARED_PER_LAYER} bindings, got ${corne.length}`);
+  }
+  const shared = withContext(
+    () => sofleSharedBindings(sofle),
+    (message) => `layer ${ADJ_LAYER}, ${SOFLE}: ${message}`,
+  );
+  const mismatches: AdjDifference[] = [];
+  POSITION_NAMES.forEach((position, i) => {
+    if (corne[i] !== shared[i]) mismatches.push({ position, corne: corne[i], sofle: shared[i] });
+  });
+  return { compared: POSITION_NAMES.length, mismatches };
 }
 
 /** Every argument that names a mode or an option starts with these two marks. */
@@ -450,9 +2926,13 @@ const PRINT_MODE = "--print";
 const SELF_TEST_MODE = "--self-test";
 const ROOT_OPTION = "--root";
 const KEYMAP_OPTION = "--keymap";
+const SOFLE_KEYMAP_OPTION = "--sofle-keymap";
 
 /** The options that take a value, so the mode is never one of them. */
-const VALUE_OPTIONS = [ROOT_OPTION, KEYMAP_OPTION];
+const VALUE_OPTIONS = [ROOT_OPTION, KEYMAP_OPTION, SOFLE_KEYMAP_OPTION];
+
+/** The modes, so a second one gets a message of its own. */
+const MODES = [CHECK_MODE, PRINT_MODE, SELF_TEST_MODE];
 
 /**
  * The three answers this script gives, as exit codes. A caller reads these, so
@@ -475,9 +2955,11 @@ const NOT_AN_ERROR = "the run threw a value that is not an Error:";
 
 /** The lines that name the whole command line, for every usage error. */
 const USAGE = [
-  `use ${CHECK_MODE}, ${PRINT_MODE}, or ${SELF_TEST_MODE}, with ${ROOT_OPTION} DIR or ${KEYMAP_OPTION} FILE`,
-  `exit ${EXIT_MATCH}: the two keymaps match. ` +
-    `exit ${EXIT_DIFFER}: they differ. ` +
+  `use ${CHECK_MODE}, ${PRINT_MODE}, or ${SELF_TEST_MODE}, ` +
+    `with ${ROOT_OPTION} DIR, ${KEYMAP_OPTION} FILE, and ${SOFLE_KEYMAP_OPTION} FILE as you need`,
+  `exit ${EXIT_MATCH}: both wireless keymaps match the wired keymap, the two ${ADJ_LAYER} layers match, ` +
+    `and a route reaches the ${SOFLE} ${ADJ_LAYER}. ` +
+    `exit ${EXIT_DIFFER}: a comparison differs, or no route reaches ${ADJ_LAYER}. ` +
     `exit ${EXIT_BROKEN}: the script could not answer.`,
   `set ${STACK_VARIABLE} to see the stack of a failure.`,
 ].join("\n");
@@ -490,6 +2972,8 @@ export interface Arguments {
   readonly root: string | undefined;
   /** The `--keymap` value, or undefined when the command line gives none. */
   readonly keymap: string | undefined;
+  /** The `--sofle-keymap` value, or undefined when the command line gives none. */
+  readonly sofleKeymap: string | undefined;
 }
 
 /**
@@ -497,7 +2981,13 @@ export interface Arguments {
  *
  * The mode is the first argument that starts with `--` and does not take a
  * value, so an option and its value can stand before the mode. A command line
- * that names no mode means `--check`.
+ * that names no mode means `--check`. An unknown first mode comes back as it
+ * is, and `main` names it.
+ *
+ * Every other argument must be an option that takes a value, or the value that
+ * follows such an option. The function stops on each other argument, because a
+ * skipped argument is a request that nobody carries out. A script that skipped
+ * `--sofle-keymap FILE` compared the Corne alone and exited 0.
  *
  * This function resolves no path, reads no file, and ends no process, so a test
  * can hand it any command line.
@@ -507,21 +2997,44 @@ export interface Arguments {
  * @throws If an option that takes a value carries none. `--check --root` would
  *   otherwise fall back to the default root and compare the keyboards under it,
  *   which is a check that nobody asked for.
+ * @throws If an argument is a second mode, an unknown option, a word that
+ *   follows no option, or an option that stands twice.
  */
 export function parseArguments(args: readonly string[]): Arguments {
-  const valueOf = (name: string): string | undefined => {
-    const index = args.indexOf(name);
-    if (index < 0) return undefined;
-    const value = args[index + 1];
-    if (value === undefined || value.length === 0 || value.startsWith(OPTION_PREFIX)) {
-      throw new Error(`${name} takes a value, and none follows it — write ${name} <value>`);
+  let mode: string | undefined;
+  const values = new Map<string, string>();
+  for (let i = 0; i < args.length; i += 1) {
+    const argument = args[i];
+    if (VALUE_OPTIONS.includes(argument)) {
+      const value = args[i + 1];
+      if (value === undefined || value.length === 0 || value.startsWith(OPTION_PREFIX)) {
+        throw new Error(`${argument} takes a value, and none follows it — write ${argument} <value>`);
+      }
+      if (values.has(argument)) {
+        throw new Error(`${argument} stands twice — give each option once`);
+      }
+      values.set(argument, value);
+      i += 1;
+    } else if (!argument.startsWith(OPTION_PREFIX)) {
+      throw new Error(`${argument} follows no option that takes a value — remove it, or put an option before it`);
+    } else if (mode === undefined) {
+      mode = argument;
+    } else if (!MODES.includes(mode)) {
+      throw new Error(`${mode} is no mode and no option of this script — use ${MODES.join(", ")}`);
+    } else if (MODES.includes(argument)) {
+      throw new Error(`${argument} is a second mode, and ${mode} is the mode already — give one mode`);
+    } else {
+      throw new Error(
+        `${argument} is no option of this script, and ${mode} is the mode already — ` +
+          `give one mode and the options ${VALUE_OPTIONS.join(", ")}`,
+      );
     }
-    return value;
-  };
+  }
   return {
-    mode: args.find((a) => a.startsWith(OPTION_PREFIX) && !VALUE_OPTIONS.includes(a)) ?? CHECK_MODE,
-    root: valueOf(ROOT_OPTION),
-    keymap: valueOf(KEYMAP_OPTION),
+    mode: mode ?? CHECK_MODE,
+    root: values.get(ROOT_OPTION),
+    keymap: values.get(KEYMAP_OPTION),
+    sofleKeymap: values.get(SOFLE_KEYMAP_OPTION),
   };
 }
 
@@ -601,6 +3114,20 @@ function vilLayer(fill = "KC_TRNS"): string[][] {
   );
 }
 
+/** A Vial layer of 10 rows of 6 whose first row is the given value. */
+function vilLayerWithRow(row: unknown): unknown[] {
+  const layer: unknown[] = vilLayer();
+  layer[0] = row;
+  return layer;
+}
+
+/** A Vial layer of 10 rows of 6 whose first key is the given value. */
+function vilLayerWithKey(code: unknown): unknown[][] {
+  const layer: unknown[][] = vilLayer();
+  layer[0][0] = code;
+  return layer;
+}
+
 /**
  * A ZMK keymap fixture with the given layer names and 42 bindings each.
  *
@@ -619,6 +3146,261 @@ function keymapFixture(
     .map((n) => `        ${n} {\n            display-name = "${n}";\n\n            bindings = <\n${body}\n            >;\n        };`)
     .join("\n\n");
   return `/ {\n    keymap {\n        ${KEYMAP_NODE};\n\n${layers}\n    };\n};\n`;
+}
+
+/** One transparent binding, as a keymap writes it. */
+const TRANSPARENT_CELL = `&${TRANSPARENT}`;
+
+/** The given count of transparent bindings, as the cells of a cell array. */
+function transparentCells(count: number): string {
+  return Array.from({ length: count }, () => TRANSPARENT_CELL).join(" ");
+}
+
+/** A `bindings` property of the given count of transparent bindings. */
+function transparentBindings(count = SHARED_PER_LAYER): string {
+  return `bindings = <${transparentCells(count)}>;`;
+}
+
+/**
+ * A ZMK keymap fixture whose layers hold the text that `layer` gives.
+ *
+ * @param layer Gives the property text of the layer with the given name.
+ * @param before The text before the root block, such as directives.
+ * @param after The text after the root block, such as another block.
+ * @param names The layer names, in file order.
+ */
+function keymapWithLayers(
+  layer: (name: string) => string,
+  before = "",
+  after = "",
+  names: readonly string[] = CORNE_LAYERS,
+): string {
+  const layers = names.map((n) => `        ${n} {\n${layer(n)}\n        };`).join("\n\n");
+  return `${before}/ {\n    keymap {\n        ${KEYMAP_NODE};\n\n${layers}\n    };\n};\n${after}`;
+}
+
+/** The first property of the first node of the first block of the source. */
+function firstProperty(source: string): DevicetreeProperty {
+  const property = readDevicetree(source).blocks[0]?.children[0]?.properties[0];
+  if (property === undefined) throw new Error(`the test source holds no property: ${source}`);
+  return property;
+}
+
+/** One value of a property, as the source writes it. */
+function valueText(value: DevicetreeValue): string {
+  if (value.kind === CELLS) return `<${value.cells.join(" ")}>`;
+  if (value.kind === STRING) return `"${value.text}"`;
+  return `[${value.bytes.join(" ")}]`;
+}
+
+/**
+ * What a read of the source holds, one entry for each item, so that a test can
+ * compare it with the output of the C preprocessor.
+ *
+ * @param source The whole text of a devicetree file.
+ * @returns Each `#define` first, as `#define NAME VALUE`. Then each node as
+ *   `LINE NAME` and each property as `LINE NAME = VALUES`, depth first, with
+ *   the properties of a node before its child nodes.
+ */
+function outline(source: string): string[] {
+  const read = readDevicetree(source);
+  const entries = [...read.defines].map(([name, value]) => `#define ${name} ${value}`);
+  const visit = (node: DevicetreeNode): void => {
+    entries.push(`${node.line} ${node.name}`);
+    for (const property of node.properties) {
+      entries.push(`${property.line} ${property.name} = ${property.values.map(valueText).join(", ")}`);
+    }
+    node.children.forEach(visit);
+  };
+  read.blocks.forEach(visit);
+  return entries;
+}
+
+/** The property of the node with the given name. A missing one throws. */
+function propertyNamed(node: DevicetreeNode, name: string): DevicetreeProperty {
+  const property = node.properties.find((p) => p.name === name);
+  if (property === undefined) throw new Error(`the test node ${node.name} holds no ${name}`);
+  return property;
+}
+
+/**
+ * A `bindings` property of transparent bindings, with the given binding at
+ * each given position.
+ *
+ * @param changes The binding without its `&`, by position.
+ * @param count The count of bindings. It defaults to the 60 of the wireless
+ *   Sofle.
+ */
+function sofleLayer(changes: Readonly<Record<number, string>> = {}, count = SOFLE_KEYS): string {
+  const cells = Array.from({ length: count }, (_, i) =>
+    changes[i] === undefined ? TRANSPARENT_CELL : `${REFERENCE}${changes[i]}`,
+  );
+  return `${BINDINGS} = <${cells.join(" ")}>;`;
+}
+
+/**
+ * A wireless Sofle keymap fixture whose layers hold the text that `layer`
+ * gives. Each layer holds 60 transparent bindings when `layer` is not given.
+ */
+function sofleKeymap(
+  layer: (name: string) => string = () => sofleLayer(),
+  before = "",
+  after = "",
+  names: readonly string[] = SOFLE_LAYERS,
+): string {
+  return keymapWithLayers(layer, before, after, names);
+}
+
+/**
+ * A wireless Sofle keymap fixture of transparent layers, with the label `km` on
+ * the keymap node and the label `def` on the layer `DEF`.
+ *
+ * @param after The text after the block of the keymap, such as another block.
+ * @param around The head of a node that holds the keymap node: its name, with
+ *   any label. "" puts the keymap node straight in the block.
+ * @param open The head of the block of the keymap: `/` for a root block, or a
+ *   reference such as `&wrap` for a reference override.
+ */
+function labeledSofleKeymap(after = "", around = "", open = ROOT_NAME): string {
+  const layers = SOFLE_LAYERS.map((n) => `${n === "DEF" ? "def: " : ""}${n} {\n${sofleLayer()}\n};`);
+  const keymap = [`km: keymap {`, `${KEYMAP_NODE};`, ...layers, "};"].join("\n");
+  const body = around.length > 0 ? `${around} {\n${keymap}\n};` : keymap;
+  return `${open} {\n${body}\n};\n${after}`;
+}
+
+/**
+ * A Vial layer of 60 keycodes that translate to 60 different bindings, so each
+ * binding names the cell that it came from.
+ */
+function uniqueVilLayer(): string[][] {
+  const codes = [
+    ...[..."ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"].map((c) => `KC_${c}`),
+    ...Array.from({ length: 12 }, (_, i) => `KC_F${i + 1}`),
+    ...["TAB", "ESCAPE", "GRAVE", "BSLASH", "QUOTE", "SCOLON", "COMMA", "DOT", "SLASH", "ENTER", "SPACE", "BSPACE"].map(
+      (c) => `KC_${c}`,
+    ),
+  ];
+  return Array.from({ length: SOFLE_ROWS * 2 }, (_, row) =>
+    codes.slice(row * SOFLE_COLUMNS, (row + 1) * SOFLE_COLUMNS),
+  );
+}
+
+/**
+ * A root block that defines one behavior in a `behaviors` node, for a sensor
+ * binding to name.
+ *
+ * @param label The label of the behavior.
+ * @param compatible The value of its `compatible` property as the file writes
+ *   it, or "" for no such property.
+ * @param bindings The value of its `bindings` property as the file writes it,
+ *   or "" for no such property.
+ */
+function behaviorBlock(label: string, compatible: string, bindings: string): string {
+  return [
+    "/ {",
+    "    behaviors {",
+    `        ${label}: ${label}_behavior {`,
+    ...(compatible.length > 0 ? [`            ${COMPATIBLE} = ${compatible};`] : []),
+    ...(bindings.length > 0 ? [`            ${BINDINGS} = ${bindings};`] : []),
+    "        };",
+    "    };",
+    "};",
+    "",
+  ].join("\n");
+}
+
+/**
+ * The property text of one conditional layer.
+ *
+ * @param ifLayers The cells of its `if-layers`, as the file writes them.
+ * @param thenLayer The cells of its `then-layer`, as the file writes them.
+ */
+function conditionalLayer(ifLayers: string, thenLayer: string): string {
+  return `${IF_LAYERS} = <${ifLayers}>; ${THEN_LAYER} = <${thenLayer}>;`;
+}
+
+/**
+ * A root block that holds one `zmk,conditional-layers` node, with one
+ * conditional layer under it.
+ *
+ * @param properties The property text of the conditional layer, such as the
+ *   text that `conditionalLayer` gives.
+ * @param child The head of the conditional layer: its name, with any label.
+ * @param parent The head of the node that holds it: its name, with any label.
+ */
+function conditionalBlock(properties: string, child = "adj_layer", parent = "conditional_layers"): string {
+  return conditionalBlockOf([[child, properties]], parent);
+}
+
+/**
+ * A root block that holds one `zmk,conditional-layers` node, with the given
+ * conditional layers under it, in the given order.
+ *
+ * @param children The head and the property text of each conditional layer.
+ * @param parent The head of the node that holds them: its name, with any label.
+ */
+function conditionalBlockOf(
+  children: readonly (readonly [head: string, properties: string])[],
+  parent = "conditional_layers",
+): string {
+  return [
+    "/ {",
+    `    ${parent} {`,
+    `        ${COMPATIBLE} = "${CONDITIONAL_LAYERS}";`,
+    ...children.flatMap(([head, properties]) => [`        ${head} {`, `            ${properties}`, "        };"]),
+    "    };",
+    "};",
+    "",
+  ].join("\n");
+}
+
+/**
+ * A root block that holds one `zmk,combos` node, with one combo under it.
+ *
+ * @param properties The property text of the combo, such as
+ *   `key-positions = <55>; bindings = <&kp A>;`.
+ * @param child The head of the combo: its name, with any label.
+ * @param parent The head of the node that holds it: its name, with any label.
+ */
+function comboBlock(properties: string, child = "combo_a", parent = "combos"): string {
+  return [
+    "/ {",
+    `    ${parent} {`,
+    `        ${COMPATIBLE} = "${COMBOS}";`,
+    `        ${child} {`,
+    `            ${properties}`,
+    "        };",
+    "    };",
+    "};",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Read a wireless Sofle keymap fixture whose one layer holds the given
+ * `sensor-bindings` text, and whose other layers hold none.
+ *
+ * @param sensor The property text, or "" for no `sensor-bindings`.
+ * @param before The text before the keymap block, such as a behavior.
+ * @param after The text after the keymap block, such as an override.
+ * @param layer The layer that holds the text.
+ */
+function sensorKeymap(sensor: string, before = "", after = "", layer = "DEF"): SofleKeymap {
+  return parseSofleKeymap(
+    sofleKeymap((n) => (n === layer ? `${sofleLayer()}\n${sensor}` : sofleLayer()), before, after),
+  );
+}
+
+/**
+ * Say whether a table of matrix cells holds each cell of the Sofle matrix
+ * exactly once, and no other cell.
+ */
+function coversEachCellOnce(table: readonly (readonly [number, number])[]): boolean {
+  const cells = cellKeyLayer().flat();
+  const keys = table.map(cellKey);
+  return (
+    keys.length === cells.length && new Set(keys).size === keys.length && cells.every((cell) => keys.includes(cell))
+  );
 }
 
 /**
@@ -707,22 +3489,44 @@ function selfTest(): void {
 
   // MUTATION: an export that holds fewer layers than LAYER_PAIRS names must
   // stop the run with the message the rest of this script gives, not die on a
-  // property of undefined. One fixture for each form a missing layer takes.
-  for (const [what, missing] of [
-    ["a layer past the end of the export", undefined],
-    ["a layer the export writes as null", null],
+  // property of undefined. One fixture for each form a missing layer takes. The
+  // message names the form: `typeof` gives `object` for null.
+  for (const [what, missing, message] of [
+    ["a layer past the end of the export", undefined, /expected 10 matrix rows, got undefined — the export holds no such layer/],
+    ["a layer the export writes as null", null, /expected 10 matrix rows, got null — the export holds no such layer/],
   ] as const) {
-    assert.throws(
-      () => physicalRows(missing as unknown as string[][]),
-      /the export holds no such layer/,
-      `${what} stops the run`,
-    );
+    assert.throws(() => physicalRows(missing), message, `${what} stops the run`);
   }
   assert.throws(
-    () => sharedBindings(undefined as unknown as string[][]),
+    () => sharedBindings(undefined),
     /the export holds no such layer/,
     "the missing layer is named through sharedBindings too",
   );
+
+  // MUTATION: a row that is not a list, or a key that is not a string, must
+  // stop the run with a named error. A string of 6 characters has a length of
+  // 6, and a list such as ["KC_A"] turns into the text KC_A as a name. So
+  // without the check, each one can read as a match. One fixture for each
+  // form, through each reader of a Vial layer.
+  const badVialLayers: readonly (readonly [string, unknown, RegExp])[] = [
+    ["a row that is a string of 6 characters", vilLayerWithRow("KC_ABC"), /expected 6 columns in every row, got string/],
+    ["a row that is null", vilLayerWithRow(null), /expected 6 columns in every row, got null/],
+    ["a row that is an object with a length", vilLayerWithRow({ length: SOFLE_COLUMNS }), /expected 6 columns in every row, got object/],
+    ["a key that is a number", vilLayerWithKey(5), /expected a QMK keycode string, got number/],
+    ["a key that is a list", vilLayerWithKey(["KC_A"]), /expected a QMK keycode string, got array/],
+    ["a key that is null", vilLayerWithKey(null), /expected a QMK keycode string, got null/],
+  ];
+  const vialLayerReaders: readonly (readonly [string, (layer: unknown) => unknown])[] = [
+    ["physicalRows", physicalRows],
+    ["sharedBindings", sharedBindings],
+    ["sofleBindings", sofleBindings],
+    ["layerReferences", (layer) => layerReferences([layer])],
+  ];
+  for (const [what, layer, message] of badVialLayers) {
+    for (const [reader, readLayer] of vialLayerReaders) {
+      assert.throws(() => readLayer(layer), message, `${what} stops ${reader}`);
+    }
+  }
 
   // The shared keys are the 3 alpha rows and the inner 3 thumbs of each half.
   const thumbs = vilLayer();
@@ -762,8 +3566,10 @@ function selfTest(): void {
 
   // The uid must come from the text. A parse rounds it to another number.
   assert.equal(uidOf(`{"version": 1, "uid": ${SOFLE_UID}, "layout": []}`), SOFLE_UID, "uid as text");
+  const parsedUid: unknown = JSON.parse(`{"uid": ${SOFLE_UID}}`);
+  assert.ok(isJsonObject(parsedUid), "the uid fixture parses to a JSON object");
   assert.notEqual(
-    String(JSON.parse(`{"uid": ${SOFLE_UID}}`).uid),
+    String(parsedUid.uid),
     SOFLE_UID,
     "JSON.parse loses the uid, so this script must read it as text",
   );
@@ -866,6 +3672,557 @@ function selfTest(): void {
     );
   }
 
+  // The devicetree reader keeps each node and each property the file writes,
+  // in file order, with the line that holds it. One fixture holds each form of
+  // node and each kind of value.
+  const behaviors = readDevicetree(
+    [
+      "/ {",
+      "    behaviors {",
+      "        hm: homerow_mods@1 {",
+      '            compatible = "zmk,behavior-hold-tap";',
+      "            #binding-cells = <2>;",
+      "            global-quick-tap;",
+      "            bindings = <&kp>, <&kp>;",
+      "            data = [00 1f], [a0B1];",
+      '            labels = "a", "b";',
+      "        };",
+      "        second { };",
+      "        third { };",
+      "    };",
+      "};",
+    ].join("\n"),
+  );
+  assert.deepEqual(behaviors.blocks.map((b) => b.name), ["/"], "one root block, with the name /");
+  const behaviorsNode = behaviors.blocks[0].children[0];
+  assert.deepEqual(
+    behaviorsNode.children.map((c) => c.name),
+    ["homerow_mods", "second", "third"],
+    "the child nodes stand in file order",
+  );
+  const hm = behaviorsNode.children[0];
+  assert.deepEqual(
+    { name: hm.name, label: hm.label, unitAddress: hm.unitAddress, line: hm.line },
+    { name: "homerow_mods", label: "hm", unitAddress: "1", line: 3 },
+    "a node keeps its label, its name, and its unit address apart",
+  );
+  assert.deepEqual(
+    { label: behaviorsNode.label, unitAddress: behaviorsNode.unitAddress },
+    { label: undefined, unitAddress: undefined },
+    "a node with no label and no unit address holds neither",
+  );
+  assert.deepEqual(
+    hm.properties.map((p) => [p.name, p.line]),
+    [
+      ["compatible", 4],
+      ["#binding-cells", 5],
+      ["global-quick-tap", 6],
+      ["bindings", 7],
+      ["data", 8],
+      ["labels", 9],
+    ],
+    "the properties stand in file order, each with its own line",
+  );
+  assert.deepEqual(
+    hm.properties.map((p) => p.values),
+    [
+      [{ kind: STRING, text: "zmk,behavior-hold-tap" }],
+      [{ kind: CELLS, cells: ["2"] }],
+      [],
+      [
+        { kind: CELLS, cells: ["&kp"] },
+        { kind: CELLS, cells: ["&kp"] },
+      ],
+      [
+        { kind: BYTES, bytes: ["00", "1f"] },
+        { kind: BYTES, bytes: ["a0", "B1"] },
+      ],
+      [
+        { kind: STRING, text: "a" },
+        { kind: STRING, text: "b" },
+      ],
+    ],
+    "a value of each kind, a list of each kind, and a boolean property with no value",
+  );
+
+  // Every top-level block stays, in file order. A reference override is a
+  // block of its own, with the name the file writes. One fixture for each form
+  // an override arrives in: on one line, and over many lines with a child.
+  const blocks = readDevicetree(
+    [
+      "/ { a; };",
+      "&sensors { triggers-per-rotation = <30>; };",
+      "&i2c0 {",
+      '    status = "okay";',
+      "    trackpad@74 {",
+      "        reg = <0x74>;",
+      "    };",
+      "};",
+      "/ { b; };",
+    ].join("\n"),
+  ).blocks;
+  assert.deepEqual(
+    blocks.map((b) => [b.name, b.line, b.properties.map((p) => p.name), b.children.map((c) => c.name)]),
+    [
+      ["/", 1, ["a"], []],
+      ["&sensors", 2, ["triggers-per-rotation"], []],
+      ["&i2c0", 3, ["status"], ["trackpad"]],
+      ["/", 9, ["b"], []],
+    ],
+    "the root blocks and the reference overrides stay apart, in file order",
+  );
+  assert.deepEqual(
+    blocks[1].properties[0].values,
+    [{ kind: CELLS, cells: ["30"] }],
+    "a root-level override on one line keeps its value",
+  );
+  assert.equal(blocks[2].children[0].unitAddress, "74", "a node inside an override keeps its unit address");
+
+  // A cell array keeps each cell as one token. A parenthesized expression is
+  // one token, however many words and lines it spans. One fixture for each
+  // form a cell arrives in.
+  const cellForms: readonly (readonly [string, string, readonly string[]])[] = [
+    ["plain cells", "<&kp TAB>", ["&kp", "TAB"]],
+    ["cells over many lines", "<\n&kp TAB\n        &mo 1\n>", ["&kp", "TAB", "&mo", "1"]],
+    ["a call", "<&kp LC(MINUS)>", ["&kp", "LC(MINUS)"]],
+    ["a call inside a call", "<&kp LC(LG(UP))>", ["&kp", "LC(LG(UP))"]],
+    [
+      "an expression in parentheses",
+      "<&gpio0 5 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>",
+      ["&gpio0", "5", "(GPIO_ACTIVE_HIGH | GPIO_PULL_UP)"],
+    ],
+    ["an expression over two lines", "<(GPIO_ACTIVE_HIGH |\n        GPIO_PULL_UP)>", ["(GPIO_ACTIVE_HIGH | GPIO_PULL_UP)"]],
+    ["an empty cell array", "<>", []],
+  ];
+  for (const [what, value, cells] of cellForms) {
+    assert.deepEqual(
+      firstProperty(`/ { n { p = ${value}; }; };`).values,
+      [{ kind: CELLS, cells }],
+      what,
+    );
+  }
+
+  // Each object-like #define goes into the map, and each #include goes away.
+  // One fixture for each form a directive arrives in.
+  const defineForms: readonly (readonly [string, string, readonly (readonly [string, string])[]])[] = [
+    ["a plain define", "#define LOWER 1\n/ { };", [["LOWER", "1"]]],
+    ["a tab and extra blanks", "#define\tRAISE   2  \n/ { };", [["RAISE", "2"]]],
+    ["a blank between # and the word", "#  define ADJUST 3\n/ { };", [["ADJUST", "3"]]],
+    ["an indented define", "    #define DEF 0\n/ { };", [["DEF", "0"]]],
+    ["a define with no value", "#define TRACKPAD_WIN_MODE\n/ { };", [["TRACKPAD_WIN_MODE", ""]]],
+    ["a value of many words", "#define CHORD LC(LS(A))   B\n/ { };", [["CHORD", "LC(LS(A)) B"]]],
+    ["a define over two lines", "#define LONG \\\n    4\n/ { };", [["LONG", "4"]]],
+    ["a define inside a node", "/ {\n#define INSIDE 5\n    n { };\n};", [["INSIDE", "5"]]],
+    ["the same define twice, with one value", "#define X 1\n#define X 1\n/ { };", [["X", "1"]]],
+    ["a define with Windows line ends", "#define CRLF 6\r\n/ { };\r\n", [["CRLF", "6"]]],
+    ["an include of each form", '#include <a.dtsi>\n#include "b.h"\n#include<c.h>\n/ { };', []],
+  ];
+  for (const [what, source, defines] of defineForms) {
+    const read = readDevicetree(source);
+    assert.deepEqual([...read.defines], defines, `${what}: the defines`);
+    assert.deepEqual(read.blocks.map((b) => b.name), ["/"], `${what}: the directive leaves the block alone`);
+  }
+  assert.deepEqual(
+    readDevicetree("#define DEF 0\n/ {\n    DEF { };\n};").blocks[0].children.map((c) => c.name),
+    ["DEF"],
+    "a node keeps the name the file writes, even when a #define carries that name",
+  );
+
+  // MUTATION: a property whose name starts with `#` is a property, not a
+  // directive, wherever it stands. A name that starts with the word of a
+  // directive is still a property, as long as a name character follows it.
+  const hashProperties: readonly (readonly [string, string, string])[] = [
+    ["#binding-cells", "#binding-cells = <2>;", "#binding-cells"],
+    ["#sensor-binding-cells", "#sensor-binding-cells = <0>;", "#sensor-binding-cells"],
+    ["#address-cells", "#address-cells = <1>;", "#address-cells"],
+    ["a name that starts with #if", "#if-cells = <1>;", "#if-cells"],
+    ["a name that starts with #define", "#define-cells = <1>;", "#define-cells"],
+    ["a name after another property on its line", 'compatible = "x"; #binding-cells = <0>;', "#binding-cells"],
+  ];
+  for (const [what, text, name] of hashProperties) {
+    const node = readDevicetree(`/ {\n    n {\n        ${text}\n    };\n};\n`).blocks[0].children[0];
+    assert.ok(
+      node.properties.some((p) => p.name === name),
+      `${what} is a property of the node, not a directive`,
+    );
+  }
+
+  // MUTATION: the reader evaluates no conditional directive, so each one must
+  // stop the read and name its line. A keymap read past an #ifdef is a keymap
+  // that nobody read. One fixture for each directive and each form of it.
+  const unreadDirectives: readonly (readonly [string, RegExp])[] = [
+    ["#if CONFIG_X", /devicetree line 2: the reader does not evaluate #if\b/],
+    ["#ifdef TRACKPAD_WIN_MODE", /devicetree line 2: the reader does not evaluate #ifdef/],
+    ["#ifndef X", /devicetree line 2: the reader does not evaluate #ifndef/],
+    ["#elif 1", /devicetree line 2: the reader does not evaluate #elif/],
+    ["#else", /devicetree line 2: the reader does not evaluate #else/],
+    ["#endif", /devicetree line 2: the reader does not evaluate #endif/],
+    ["#undef X", /devicetree line 2: the reader does not evaluate #undef/],
+    ["#if(X)", /devicetree line 2: the reader does not evaluate #if\b/],
+    ["        #  ifdef X", /devicetree line 2: the reader does not evaluate #ifdef/],
+    ["#pragma once", /devicetree line 2: the reader does not support #pragma/],
+    ["#error stop", /devicetree line 2: the reader does not support #error/],
+    ["#define TWICE(x) x", /devicetree line 2: .*function-like #define TWICE/],
+    ["#define", /devicetree line 2: expected a macro name after #define/],
+    ["#define 3 x", /devicetree line 2: expected a macro name after #define, found "3"/],
+  ];
+  for (const [directive, message] of unreadDirectives) {
+    assert.throws(
+      () => readDevicetree(`/ {\n${directive}\n    n { };\n};`),
+      message,
+      `${directive.trim()} stops the read`,
+    );
+  }
+  assert.throws(
+    () => readDevicetree("#define X 1\n#define X 2\n/ { };"),
+    /devicetree line 2: #define X again/,
+    "a second value for one name stops the read, because nobody knows which one a use meant",
+  );
+  assert.throws(
+    () => readDevicetree("/ { };\n#define X \\"),
+    /devicetree line 2: expected a line after the "\\"/,
+    "a directive that continues past the end of the file stops the read",
+  );
+
+  // MUTATION: the reader must remove the comments as the C preprocessor does.
+  // It joins each line that ends in a "\" to the next line, and then it reads
+  // the text from left to right. A comment marker in a string, in a character
+  // literal, or in a comment starts no comment. A reader that finds the
+  // comments with a pattern drops or keeps text in silence. One fixture for each
+  // form. The comment above each fixture gives the output of
+  // `clang -E -P -x assembler-with-cpp`, the preprocessor that Zephyr runs on
+  // devicetree, with `-dM` for a #define.
+  const cppForms: readonly (readonly [string, string, readonly string[]])[] = [
+    // clang: `/ { a { }; b { }; };`
+    [
+      "a line comment that holds a block comment marker",
+      "// KP_SLASH/*: the keypad keys\n/ { a { }; b { }; };\n/* a note */\n",
+      ["2 /", "2 a", "2 b"],
+    ],
+    // clang: `/ {` `    c { };` `};` — the "\" puts `b { };` into the comment.
+    [
+      'a line comment that ends in a "\\"',
+      "/ {\n// art that ends in a backslash \\\n    b { };\n    c { };\n};\n",
+      ["1 /", "4 c"],
+    ],
+    // clang: `/ {` `    url = "http://x";` `    n { };` `};`
+    [
+      "a line comment marker in a string",
+      '/ {\n    url = "http://x";\n    n { };\n};\n',
+      ["1 /", '2 url = "http://x"', "3 n"],
+    ],
+    // clang: `/ {` `    s = "a /* b";` `    t = "c */ d";` `    n { };` `};`
+    [
+      "a block comment marker in a string",
+      '/ {\n    s = "a /* b";\n    t = "c */ d";\n    n { };\n};\n',
+      ["1 /", '2 s = "a /* b"', '3 t = "c */ d"', "4 n"],
+    ],
+    // clang: `/ {` `                    n { };` `    m { };` `};`
+    [
+      'a line comment marker and a " in a block comment',
+      '/ {\n    /* a // b "c */ n { };\n    m { };\n};\n',
+      ["1 /", "2 n", "3 m"],
+    ],
+    // clang: `/ {` `    p = <1 2>;` `    n { };` `};`
+    [
+      'a value that a "\\" splits over two lines',
+      "/ {\n    p = <1 \\\n        2>;\n    n { };\n};\n",
+      ["1 /", "2 p = <1 2>", "4 n"],
+    ],
+    // clang: `/ {` `    p = <1 2>;` `    n { };` `};`, with the warning
+    // "backslash and newline separated by space".
+    [
+      'a "\\" with blanks after it',
+      "/ {\n    p = <1 \\  \n        2>;\n    n { };\n};\n",
+      ["1 /", "2 p = <1 2>", "4 n"],
+    ],
+    // clang -dM: `#define X ab`. The splice joins the two parts of one word.
+    ["a #define that a \"\\\" splits inside a word", "#define X a\\\nb\n/ { };\n", ["#define X ab", "3 /"]],
+    // clang: `/ {` `    p = <'/*'>;` `    q = <1>;` `    n { };` `};`
+    [
+      "a block comment marker in a character literal",
+      "/ {\n    p = <'/*'>;\n    q = <1>; /* a note */\n    n { };\n};\n",
+      ["1 /", "2 p = <'/*'>", "3 q = <1>", "4 n"],
+    ],
+    // clang -dM: `#define TITLE it's /* kept */ x`. A ' with no partner runs to
+    // the end of its line, and the comment on the next line goes.
+    [
+      "a ' with no partner",
+      "#define TITLE it's /* kept */ x\n/* gone */ / { };\n",
+      ["#define TITLE it's /* kept */ x", "2 /"],
+    ],
+    // clang -dM: `#define S "open /* kept */ x`. A string with no end runs to
+    // the end of its line too.
+    [
+      'a " with no partner',
+      '#define S "open /* kept */ x\n/* gone */ / { };\n',
+      ['#define S "open /* kept */ x', "2 /"],
+    ],
+    // clang -dM: `#define X 1 n { };`, and clang: `/ {` `    m { };` `};`. A
+    // block comment over two lines carries the #define on to the next line.
+    [
+      "a block comment over two lines in a #define",
+      "/ {\n#define X 1 /* a\n b */ n { };\n    m { };\n};\n",
+      ["#define X 1 n { };", "1 /", "4 m"],
+    ],
+  ];
+  for (const [what, source, expected] of cppForms) {
+    assert.deepEqual(outline(source), expected, `${what}: the reader reads what the C preprocessor gives`);
+  }
+  // clang: "3:5: error: unterminated /* comment", and exit code 1.
+  assert.throws(
+    () => readDevicetree("/ {\n    n { };\n    /* open\n    m { };\n};\n"),
+    /devicetree line 3: expected "\*\/" to close the comment that starts on this line, found the end of the file/,
+    "a block comment with no end stops the read and names the line where it starts",
+  );
+  // clang writes `/ { };` with no error, but a file that ends in a "\" lost
+  // the line that the "\" joins, so the reader stops.
+  assert.throws(
+    () => readDevicetree("/ { };\n// art \\"),
+    /devicetree line 2: expected a line after the "\\" at the end of line 2, found the end of the file/,
+    'a line comment that ends the file with a "\\" stops the read',
+  );
+
+  // MUTATION: text that breaks the grammar must stop the read and name its
+  // line. A reader that skips what it cannot read reports "clean" for a keymap
+  // nobody read. One fixture for each form a syntax error arrives in.
+  const syntaxErrors: readonly (readonly [string, string, RegExp])[] = [
+    ["a property with no ;", "/ {\n    a = <1>\n    b = <2>;\n};", /devicetree line 3: expected "," or ";" after a value of a, found "b"/],
+    ["a node with no ; after its }", "/ {\n    n {\n    }\n    m { };\n};", /devicetree line 4: expected ";" after the "}" of the node n, found "m"/],
+    ["a block with no ; after its }", "/ {\n}\n", /devicetree line 3: expected ";" after the "}" of the node \/, found the end of the file/],
+    ["a node with no }", "/ {\n    n {\n        a;\n};\n", /devicetree line 5: expected "}" to close the node \/ from line 1, found the end of the file/],
+    ["an extra }", "/ {\n};\n};\n", /devicetree line 3: expected "\/ \{" or "&label \{" to start a block, found "}"/],
+    ["text outside every block", "nothing here", /devicetree line 1: expected "\/ \{" or "&label \{" to start a block, found "nothing"/],
+    ["a property outside every block", "#binding-cells = <2>;", /devicetree line 1: expected "\/ \{" or "&label \{"/],
+    ["a directive of the compiler", "/dts-v1/;\n/ { };", /devicetree line 1: expected "\{" after "\/", found "dts-v1"/],
+    ["an & with no label", "& { };", /devicetree line 1: expected a label after "&", found "\{"/],
+    ["an override with no {", "&sensors triggers;", /devicetree line 1: expected "\{" after "&sensors", found "triggers"/],
+    ["a cell array with no >", "/ {\n    a = <1 2;\n};", /devicetree line 2: expected ">" to close the cell array of a from line 2, found ";"/],
+    ["a cell array cut off by the end of the file", "/ {\n    a = <1", /devicetree line 2: expected ">" to close the cell array of a from line 2, found the end of the file/],
+    ["a ( with no )", "/ {\n    a = <LC(A>;\n};\n", /devicetree line 4: expected "\)" to close the parenthesis from line 2, found the end of the file/],
+    ["a ) with no (", "/ {\n    a = <A)>;\n};", /devicetree line 2: expected "\(" before "\)" in the cell array of a, found "\)"/],
+    ["a string with no end", '/ {\n    a = "open;\n};\n', /devicetree line 4: expected '"' to close the string of a from line 2, found the end of the file/],
+    ["a byte string with no ]", "/ {\n    a = [00;\n};\n", /devicetree line 4: expected "]" to close the byte string of a from line 2, found the end of the file/],
+    ["a byte string of an odd count of digits", "/ {\n    a = [0];\n};", /devicetree line 2: expected pairs of hex digits in the byte string of a, found "0"/],
+    ["a byte string that is not hex", "/ {\n    a = [zz];\n};", /devicetree line 2: expected pairs of hex digits in the byte string of a, found "zz"/],
+    ["a value of no kind", "/ {\n    a = 3;\n};", /devicetree line 2: expected "<", '"', or "\[" to start a value of a, found "3"/],
+    ["a node with no name", "/ {\n    { };\n};", /devicetree line 2: expected a property, a node, or "}" in the node \/, found "\{"/],
+    ["a name with no =, ;, or {", "/ {\n    a b;\n};", /devicetree line 2: expected "=", ";", or "\{" after a, found "b"/],
+    ["a label that starts with a digit", "/ {\n    1x: n { };\n};", /devicetree line 2: expected a label of letters, digits, and "_" before ":", found "1x"/],
+    ["a label with no node name", "/ {\n    l: { };\n};", /devicetree line 2: expected a node name after the label l, found "\{"/],
+    ["a label on a property", "/ {\n    l: p = <1>;\n};", /devicetree line 2: expected "\{" after the node name p, found "="/],
+    ["an @ with no unit address", "/ {\n    n@ { };\n};", /devicetree line 2: expected a node name and a unit address around "@", found "n@"/],
+    ["an @ with no node name", "/ {\n    @1 { };\n};", /devicetree line 2: expected a node name and a unit address around "@", found "@1"/],
+    ["one property twice in one node", "/ {\n    a;\n    a = <1>;\n};", /devicetree line 3: the node \/ holds the property a twice, on line 2 and line 3/],
+    ["one node twice in one node", "/ {\n    n@1 { };\n    n@1 { };\n};", /devicetree line 3: the node \/ holds the node n@1 twice, on line 2 and line 3/],
+    ["an error after a comment of many lines", "/*\n * one\n * two\n */\n// three\n/ {\n    a = <1>\n};", /devicetree line 8: expected "," or ";"/],
+    ["an error after a define of two lines", "#define LONG \\\n    4\n/ {\n    a = <1>\n};", /devicetree line 5: expected "," or ";"/],
+    ["an error after an include", "#include <a.h>\n/ {\n    a = <1>\n};", /devicetree line 4: expected "," or ";"/],
+  ];
+  for (const [what, source, message] of syntaxErrors) {
+    assert.throws(() => readDevicetree(source), message, `${what} stops the read and names the line`);
+  }
+
+  // Two nodes with one name but other unit addresses are two nodes.
+  assert.deepEqual(
+    readDevicetree("/ {\n    n@1 { };\n    n@2 { };\n};").blocks[0].children.map((c) => c.unitAddress),
+    ["1", "2"],
+    "a unit address tells two nodes of one name apart",
+  );
+  assert.deepEqual(
+    readDevicetree("/ {\r\n    a = <1>;\r\n};\r\n").blocks[0].properties.map((p) => [p.name, p.line]),
+    [["a", 2]],
+    "Windows line ends read the same as plain ones",
+  );
+
+  // A property of cell arrays turns into ZMK bindings, one for each `&`
+  // reference. One fixture for each form a bindings property arrives in.
+  const bindingForms: readonly (readonly [string, string, readonly string[]])[] = [
+    ["one cell array of many bindings", "<&kp TAB &hm LCTRL A &mo 1>", ["kp TAB", "hm LCTRL A", "mo 1"]],
+    ["two cell arrays", "<&msc SCRL_UP>, <&msc SCRL_DOWN>", ["msc SCRL_UP", "msc SCRL_DOWN"]],
+    ["bindings over many lines", "<\n&kp TAB     &kp Q\n        &trans\n>", ["kp TAB", "kp Q", "trans"]],
+    ["a binding with no parameter in each cell array", "<&kp>, <&kp>", ["kp", "kp"]],
+    ["a parameter in parentheses", "<&kp LC(MINUS)>, <&kp LC(LG(UP))>", ["kp LC(MINUS)", "kp LC(LG(UP))"]],
+    [
+      "two cell arrays over many lines",
+      "\n    <&inc_dec_kp LEFT_ARROW RIGHT_ARROW>,\n    <&inc_dec_kp UP_ARROW DOWN_ARROW>",
+      ["inc_dec_kp LEFT_ARROW RIGHT_ARROW", "inc_dec_kp UP_ARROW DOWN_ARROW"],
+    ],
+  ];
+  for (const [what, value, bindings] of bindingForms) {
+    assert.deepEqual(zmkBindings(firstProperty(`/ { n { p = ${value}; }; };`)), bindings, what);
+  }
+
+  // A behavior node of a sensor holds two cell arrays in its `bindings`, one for
+  // each direction. Both must read back, and the node's other properties too.
+  const scrollEncoder = readDevicetree(
+    [
+      "/ {",
+      "    behaviors {",
+      "        scroll_enc: scroll_enc {",
+      '            compatible = "zmk,behavior-sensor-rotate";',
+      "            #sensor-binding-cells = <0>;",
+      "            bindings = <&msc SCRL_UP>, <&msc SCRL_DOWN>;",
+      "            tap-ms = <30>;",
+      "        };",
+      "    };",
+      "};",
+    ].join("\n"),
+  ).blocks[0].children[0].children[0];
+  assert.equal(scrollEncoder.label, "scroll_enc", "the behavior keeps its label");
+  assert.deepEqual(
+    zmkBindings(propertyNamed(scrollEncoder, "bindings")),
+    ["msc SCRL_UP", "msc SCRL_DOWN"],
+    "a two-array bindings property of a behavior reads back as two bindings",
+  );
+  assert.deepEqual(
+    [propertyNamed(scrollEncoder, "#sensor-binding-cells").values, propertyNamed(scrollEncoder, "tap-ms").values],
+    [[{ kind: CELLS, cells: ["0"] }], [{ kind: CELLS, cells: ["30"] }]],
+    "the other properties of the behavior read back too",
+  );
+
+  // MUTATION: a bindings property that is not a list of `&` references must
+  // stop the run. A parameter with no behavior would join the binding before
+  // it, and the count would hide the damage. One fixture for each form.
+  const badBindings: readonly (readonly [string, string, RegExp])[] = [
+    ["a cell array that starts with a parameter", " = <kp TAB>", /holds a cell array that starts with "kp", not with a & reference/],
+    ["a cell array that starts with a number", " = <1 2>", /holds a cell array that starts with "1", not with a & reference/],
+    ["a second cell array that starts with a parameter", " = <&kp A>, <B>", /holds a cell array that starts with "B", not with a & reference/],
+    ["an empty cell array", " = <>", /holds a cell array that starts with nothing, not with a & reference/],
+    ["a string", ' = "kp TAB"', /holds a string, not a cell array/],
+    ["a byte string", " = [00]", /holds a byte string, not a cell array/],
+    ["a boolean property", "", /holds no value/],
+    ["an & with no label", " = <& kp TAB>", /holds the reference "&", which names no label/],
+    ["an & with a label that starts with a digit", " = <&1x TAB>", /holds the reference "&1x", which names no label/],
+  ];
+  for (const [what, value, message] of badBindings) {
+    assert.throws(
+      () => zmkBindings(firstProperty(`/ {\n    n {\n        p${value};\n    };\n};`)),
+      new RegExp(`devicetree line 3: p ${message.source}`),
+      `${what} is no list of bindings`,
+    );
+  }
+
+  // The layer properties can stand in any order, and a layer needs no name for
+  // display. A layer that holds `sensor-bindings` must still give its own 42
+  // bindings, wherever the sensor property stands. One fixture for each form.
+  const sensorOnOneLine = "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &inc_dec_kp UP DOWN>;";
+  const sensorOnManyLines =
+    "sensor-bindings =\n    <&inc_dec_kp LEFT_ARROW RIGHT_ARROW>,\n    <&inc_dec_kp UP_ARROW DOWN_ARROW>;";
+  const layerForms: readonly (readonly [string, string])[] = [
+    ["sensor-bindings before bindings", `${sensorOnOneLine}\n${transparentBindings()}`],
+    ["sensor-bindings of two cell arrays before bindings", `${sensorOnManyLines}\n${transparentBindings()}`],
+    ["sensor-bindings after bindings", `${transparentBindings()}\n${sensorOnOneLine}`],
+    ["sensor-bindings and bindings on one line", `${sensorOnOneLine} ${transparentBindings()}`],
+    ["no display-name", transparentBindings()],
+    ["display-name after bindings", `${transparentBindings()}\ndisplay-name = "Base";`],
+  ];
+  for (const [what, text] of layerForms) {
+    const layers = parseKeymap(keymapWithLayers(() => text));
+    assert.deepEqual(Object.keys(layers), [...CORNE_LAYERS], `${what}: all 5 layers`);
+    assert.deepEqual(layers.DEF, blankLayer(), `${what}: the layer gives its own 42 bindings`);
+  }
+
+  // A whole keymap file holds more than the keymap node. A behavior before it
+  // holds `bindings` of its own, a conditional layer after it holds cells, and
+  // directives and overrides stand around it. None of them is a layer.
+  const wholeFile = keymapWithLayers(
+    () => transparentBindings(),
+    [
+      "#include <behaviors.dtsi>",
+      "#define NAV 1",
+      "&sensors { triggers-per-rotation = <30>; };",
+      "/ {",
+      "    behaviors {",
+      "        hm: homerow_mods {",
+      '            compatible = "zmk,behavior-hold-tap";',
+      "            #binding-cells = <2>;",
+      "            bindings = <&kp>, <&kp>;",
+      "        };",
+      "    };",
+      "};",
+      "",
+    ].join("\n"),
+    [
+      "/ {",
+      "    conditional_layers {",
+      '        compatible = "zmk,conditional-layers";',
+      "        l3 {",
+      "            if-layers = <1 2>;",
+      "            then-layer = <3>;",
+      "        };",
+      "    };",
+      "};",
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual(Object.keys(parseKeymap(wholeFile)), [...CORNE_LAYERS], "the other nodes of the file are no layers");
+  assert.deepEqual(parseKeymap(wholeFile).NAV, blankLayer(), "a #define of a layer name leaves the layer alone");
+
+  // MUTATION: a layer that holds no bindings must stop the run and name the
+  // layer. It must never read `sensor-bindings` in place of `bindings`.
+  assert.throws(
+    () => parseKeymap(keymapWithLayers((n) => (n === "NAV" ? sensorOnOneLine : transparentBindings()))),
+    /layer NAV: no bindings property/,
+    "a layer with sensor-bindings and no bindings stops the run",
+  );
+  assert.throws(
+    () => parseKeymap(keymapWithLayers((n) => (n === "SYM" ? 'display-name = "Symbols";' : transparentBindings()))),
+    /layer SYM: no bindings property/,
+    "a layer with no property of bindings at all stops the run",
+  );
+
+  // MUTATION: two keymap nodes are two answers, and the run must not pick one.
+  const secondKeymapLine = keymapFixture().split("\n").length + 1;
+  assert.throws(
+    () => parseKeymap(keymapFixture() + keymapFixture()),
+    new RegExp(`2 nodes carry ${KEYMAP_NODE}, on lines 2 and ${secondKeymapLine}`),
+    "two keymap nodes stop the run",
+  );
+
+  // MUTATION: a keymap that the reader cannot read must stop the run with the
+  // line, and say that the format changed. One fixture for each place a break
+  // can stand: the grammar, a directive, and the bindings of a layer.
+  const unreadKeymaps: readonly (readonly [string, string, RegExp])[] = [
+    [
+      "a layer with no ; after its bindings",
+      keymapWithLayers(() => "bindings = <&trans>"),
+      /devicetree line \d+: expected "," or ";" .*did the keymap format change/,
+    ],
+    ["a conditional directive", `#ifdef X\n${keymapFixture()}`, /devicetree line 1: .*#ifdef.*did the keymap format change/],
+    [
+      "bindings that start with a parameter",
+      keymapWithLayers(() => `bindings = <${TRANSPARENT} ${transparentCells(SHARED_PER_LAYER - 1)}>;`),
+      /layer DEF: devicetree line \d+: bindings holds a cell array that starts with "trans"/,
+    ],
+  ];
+  for (const [what, source, message] of unreadKeymaps) {
+    assert.throws(() => parseKeymap(source), message, `${what} stops the run`);
+  }
+
+  // The same reader serves a keymap of another shape, with other layer names
+  // and 60 bindings on each layer. The Corne is one call of it.
+  const wideCount = 60;
+  const wide = keymapWithLayers(() => transparentBindings(wideCount), "", "", ["BASE", "LOWER"]);
+  assert.deepEqual(
+    readKeymap(wide, ["BASE", "LOWER"], wideCount),
+    {
+      BASE: Array.from({ length: wideCount }, () => TRANSPARENT),
+      LOWER: Array.from({ length: wideCount }, () => TRANSPARENT),
+    },
+    "a keymap of other layers and 60 bindings each",
+  );
+  assert.throws(
+    () => readKeymap(wide, ["BASE", "LOWER"], SHARED_PER_LAYER),
+    /layer BASE: expected 42 bindings, got 60/,
+    "the count is the caller's, not the Corne's",
+  );
+  assert.throws(
+    () => readKeymap(wide, CORNE_LAYERS, wideCount),
+    /expected the layers DEF, NAV, SYM, ADJ, EXTRA, found BASE, LOWER/,
+    "the layer names are the caller's, not the Corne's",
+  );
+
   // A new reachable Sofle layer must show up, so nobody compares half a keymap.
   assert.deepEqual(layerReferences([vilLayer("MO(2)"), vilLayer("MO(3)")]), [2, 3], "layers reached");
   assert.deepEqual(layerReferences([vilLayer("LT(1,KC_A)")]), [1], "a layer tap names a layer");
@@ -901,7 +4258,8 @@ function selfTest(): void {
   }
 
   // A key the Corne holds where the Sofle is transparent is correct, not a
-  // mismatch. `&mo 3` on the NAV thumb is the only route to the Bluetooth keys.
+  // mismatch. `&mo 3` on the NAV thumb is one route to the Bluetooth keys. The
+  // conditional layer of the Corne is the other.
   const bare = blankLayer();
   const richer = blankLayer();
   richer[39] = "mo 3";
@@ -916,6 +4274,1397 @@ function selfTest(): void {
   assert.throws(() => compare("DEF", [], blankLayer()), /expected 42 bindings/);
   assert.throws(() => compare("DEF", blankLayer(), []), /expected 42 bindings/);
 
+  // MUTATION: the position table of the wireless Sofle must hold each of the
+  // 60 matrix cells exactly once. A cell that the table skips is a key that
+  // nobody compares, and a cell that it holds twice compares one key at two
+  // positions. One fixture for each form a broken table takes.
+  assert.equal(SOFLE_KEYS, SOFLE_ROWS * SOFLE_COLUMNS * 2, "60 positions on each Sofle layer");
+  assert.ok(coversEachCellOnce(SOFLE_MATRIX_ORDER), "the position table holds each of the 60 matrix cells once");
+  const brokenTables: readonly (readonly [string, readonly (readonly [number, number])[]])[] = [
+    ["one cell twice", [...SOFLE_MATRIX_ORDER.slice(0, -1), SOFLE_MATRIX_ORDER[0]]],
+    ["one cell short", SOFLE_MATRIX_ORDER.slice(0, -1)],
+    ["one cell more", [...SOFLE_MATRIX_ORDER, SOFLE_MATRIX_ORDER[0]]],
+    ["a cell outside the matrix", [...SOFLE_MATRIX_ORDER.slice(0, -1), [SOFLE_ROWS * 2, 0]]],
+  ];
+  for (const [what, table] of brokenTables) {
+    assert.equal(coversEachCellOnce(table), false, `a table with ${what} does not hold each cell once`);
+  }
+
+  // One translation of `MO(2)` serves both keyboards. So each layer that
+  // LAYER_PAIRS names must stand at one index in both keymaps, or the Sofle
+  // comparison reads each layer key as the wrong layer.
+  for (const [, name] of LAYER_PAIRS) {
+    assert.ok(SOFLE_LAYERS.includes(name), `the wireless Sofle keymap holds the layer ${name}`);
+    assert.equal(
+      SOFLE_LAYERS.indexOf(name),
+      CORNE_LAYERS.indexOf(name),
+      `${name} stands at one index in both keymaps`,
+    );
+  }
+
+  // The codes that only the wired Sofle holds, one fixture for each form.
+  assert.equal(translate("KC_BTN1"), "mkp LCLK", "a mouse click");
+  assert.equal(translate("KC_BTN2"), "mkp RCLK", "the other mouse click");
+  assert.equal(translate("KC_LCTRL"), "kp LCTRL", "an outer thumb modifier");
+  assert.equal(translate("KC_LALT"), "kp LALT", "a left thumb modifier");
+  assert.equal(translate("KC_RCTRL"), "kp RCTRL", "a right outer thumb modifier");
+  assert.equal(translate("KC_RALT"), "kp RALT", "a right thumb modifier");
+
+  // The 60 Sofle positions are the physical rows, with the two encoder pushes
+  // in the middle of the bottom row of letters. This fixture derives the order
+  // from `physicalRows`, not from the table, so each one checks the other. The
+  // encoder pushes are index 5 (left) and index 6 (right) of the physical
+  // thumb row, and the thumb keys stand on each side of them.
+  const unique = uniqueVilLayer();
+  assert.equal(new Set(unique.flat().map(translate)).size, SOFLE_KEYS, "the fixture gives 60 different bindings");
+  const rows = physicalRows(unique).map((row) => row.map(translate));
+  const thumbRow = rows[THUMB_ROW];
+  const [leftPush, rightPush] = [5, 6];
+  assert.deepEqual(
+    sofleBindings(unique),
+    [
+      ...rows[0],
+      ...rows[1],
+      ...rows[2],
+      ...rows[3].slice(0, SOFLE_COLUMNS),
+      thumbRow[leftPush],
+      thumbRow[rightPush],
+      ...rows[3].slice(SOFLE_COLUMNS),
+      ...thumbRow.slice(0, leftPush),
+      ...thumbRow.slice(rightPush + 1),
+    ],
+    "the Sofle positions are the physical rows, with the encoder pushes in the middle of the bottom row of letters",
+  );
+
+  // The 42 shared bindings of a Sofle layer are the 42 that the Corne compares,
+  // in Corne order. The next comparison of a Sofle layer against a Corne layer
+  // stands on this.
+  assert.deepEqual(
+    sofleSharedBindings(sofleBindings(unique)),
+    sharedBindings(unique),
+    "the shared bindings of a Sofle layer are the Corne selection of the same Vial layer",
+  );
+  const positionLabels = Array.from({ length: SOFLE_KEYS }, (_, i) => `p${i}`);
+  const labelSpan = (from: number, to: number): string[] => positionLabels.slice(from, to);
+  assert.deepEqual(
+    sofleSharedBindings(positionLabels),
+    [...labelSpan(12, 42), ...labelSpan(44, 50), ...labelSpan(52, 58)],
+    "the shared positions: the rows of letters without the encoder pushes, and the inner 3 thumbs of each half",
+  );
+  assert.throws(
+    () => sofleSharedBindings(positionLabels.slice(1)),
+    /expected 60 Sofle bindings, got 59/,
+    "a Sofle layer of the wrong count stops the run",
+  );
+
+  // MUTATION: a Vial layer that the Sofle order cannot read must stop the run,
+  // and so must a code with no translation, also outside the shared keys.
+  assert.throws(
+    () => sofleBindings(undefined),
+    /the export holds no such layer/,
+    "a missing layer stops the Sofle order too",
+  );
+  assert.throws(() => sofleBindings(shortRow), /expected 6 columns/, "a short row stops the Sofle order");
+  const unknownPush = vilLayer();
+  unknownPush[THUMB_ROW][SOFLE_COLUMNS - 1] = "KC_MUTE";
+  assert.throws(
+    () => sofleBindings(unknownPush),
+    /no translation for the QMK keycode KC_MUTE/,
+    "an encoder push with no translation stops the run, outside the shared keys too",
+  );
+
+  // Each Sofle position carries its own name, so a report line names the key
+  // that moved. The shared keys carry the names that the Corne gives them.
+  const alphaKeys = ALPHA_ROWS.length * SOFLE_COLUMNS * 2;
+  assert.equal(SOFLE_POSITION_NAMES.length, SOFLE_KEYS, "one name for every Sofle position");
+  assert.equal(new Set(SOFLE_POSITION_NAMES).size, SOFLE_KEYS, "every Sofle position carries its own name");
+  assert.deepEqual(
+    [SOFLE_POSITION_NAMES[42], SOFLE_POSITION_NAMES[43]],
+    ["enc L push", "enc R push"],
+    "the encoder pushes stand at position 42 and position 43",
+  );
+  assert.deepEqual(
+    sofleSharedBindings([...SOFLE_POSITION_NAMES]).slice(0, alphaKeys),
+    POSITION_NAMES.slice(0, alphaKeys),
+    "each shared key of the rows of letters carries one name on both keyboards",
+  );
+  assert.deepEqual(
+    sofleSharedBindings([...SOFLE_POSITION_NAMES]).slice(alphaKeys),
+    ["thumb LGUI", "thumb BSPC", "thumb NAV", "thumb SYM", "thumb SPACE", "thumb RGUI"],
+    "the shared thumbs carry the names of their base layer legends",
+  );
+
+  // The wireless Sofle keymap holds 4 layers of 60 bindings.
+  const allTransparent = (): string[] => Array.from({ length: SOFLE_KEYS }, () => TRANSPARENT);
+  const plainSofle = parseSofleKeymap(sofleKeymap());
+  assert.deepEqual(Object.keys(plainSofle.layers), [...SOFLE_LAYERS], "all 4 Sofle layers");
+  assert.deepEqual(plainSofle.layers.ADJ, allTransparent(), "60 bindings on each Sofle layer");
+
+  // MUTATION: a keymap that is not the wireless Sofle's must throw, not
+  // compare. One fixture for each form.
+  const notSofle: readonly (readonly [string, string, RegExp])[] = [
+    [
+      "a layer of 59 bindings",
+      sofleKeymap((n) => sofleLayer({}, n === "NAV" ? SOFLE_KEYS - 1 : SOFLE_KEYS)),
+      /layer NAV: expected 60 bindings, got 59/,
+    ],
+    [
+      "a layer of 61 bindings",
+      sofleKeymap((n) => sofleLayer({}, n === "SYM" ? SOFLE_KEYS + 1 : SOFLE_KEYS)),
+      /layer SYM: expected 60 bindings, got 61/,
+    ],
+    [
+      "a keymap without ADJ",
+      sofleKeymap(undefined, "", "", ["DEF", "NAV", "SYM"]),
+      /expected the layers DEF, NAV, SYM, ADJ, found DEF, NAV, SYM$/,
+    ],
+    [
+      "the layer names of the vendor keymap",
+      sofleKeymap(undefined, "", "", ["default_layer", "lower_layer", "raise_layer", "adjust_layer"]),
+      /expected the layers DEF, NAV, SYM, ADJ, found default_layer, lower_layer, raise_layer, adjust_layer/,
+    ],
+    ["the Corne keymap", keymapFixture(), /layer DEF: expected 60 bindings, got 42/],
+    ["text that is no keymap", "nothing here", /did the keymap format change/],
+  ];
+  for (const [what, source, message] of notSofle) {
+    assert.throws(() => parseSofleKeymap(source), message, `${what} stops the run`);
+  }
+
+  // MUTATION: the devicetree compiler merges the blocks, and the later value
+  // wins. The reader merges no blocks, so another block that changes the keymap
+  // or a layer must stop the run. Else the check compares bindings that the
+  // firmware does not hold. One fixture for each form of such a block.
+  const zFirst = sofleLayer({ 0: "kp Z" });
+  const volumeKnob = "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &trans>;";
+  const mergedKeymaps: readonly (readonly [string, string, RegExp])[] = [
+    [
+      "an override of a layer that changes its bindings",
+      labeledSofleKeymap(`&def { ${zFirst} };\n`),
+      /devicetree line \d+: an override of &def changes the layer DEF, and the reader merges no blocks, so it cannot read the result/,
+    ],
+    [
+      "a second root block that changes the bindings of a layer",
+      labeledSofleKeymap(`/ { keymap { DEF { ${zFirst} }; }; };\n`),
+      /devicetree line \d+: another root block holds the keymap node \/keymap, and the reader merges no blocks, so it cannot read the result/,
+    ],
+    [
+      "an override of a layer that changes its sensor bindings",
+      labeledSofleKeymap(`&def { ${volumeKnob} };\n`),
+      /an override of &def changes the layer DEF,/,
+    ],
+    [
+      "an override of the keymap node",
+      labeledSofleKeymap(`&km { DEF { ${zFirst} }; };\n`),
+      /an override of &km changes the keymap,/,
+    ],
+    [
+      "an override of a node that holds the keymap node",
+      labeledSofleKeymap(`&wrap { keymap { DEF { ${zFirst} }; }; };\n`, "wrap: wrapper"),
+      /an override of &wrap changes a node that holds the keymap,/,
+    ],
+    [
+      "an override of a label that another root block puts on a node that holds the keymap node",
+      labeledSofleKeymap(`/ { w: wrapper { }; };\n&w { keymap { DEF { ${zFirst} }; }; };\n`, "wrapper"),
+      /an override of &w changes a node that holds the keymap,/,
+    ],
+    [
+      "a second root block that adds a layer",
+      labeledSofleKeymap(`/ { keymap { EXTRA { ${zFirst} }; }; };\n`),
+      /another root block holds the keymap node \/keymap,/,
+    ],
+    [
+      "a second root block that changes a keymap node inside another node",
+      labeledSofleKeymap(`/ { wrapper { keymap { DEF { ${zFirst} }; }; }; };\n`, "wrapper"),
+      /another root block holds the keymap node \/wrapper\/keymap,/,
+    ],
+    [
+      "a root block before the block of the keymap that adds sensor bindings to a layer",
+      `/ { keymap { DEF { ${volumeKnob} }; }; };\n${labeledSofleKeymap()}`,
+      /devicetree line 1: another root block holds the keymap node \/keymap,/,
+    ],
+    [
+      "a keymap node inside a reference override",
+      labeledSofleKeymap("", "", "&wrap"),
+      /devicetree line 1: the keymap node is in the override &wrap, and the reader merges no blocks, so it cannot tell which blocks change the keymap/,
+    ],
+  ];
+  for (const [what, source, message] of mergedKeymaps) {
+    assert.throws(() => parseSofleKeymap(source), message, `${what} stops the run`);
+  }
+  const corneMerge = `/ { keymap { NAV { ${transparentBindings()} }; }; };\n`;
+  assert.throws(
+    () => parseKeymap(keymapWithLayers(() => transparentBindings(), "", corneMerge)),
+    /another root block holds the keymap node \/keymap,/,
+    "a second root block that changes a Corne layer stops the run",
+  );
+
+  // An override of another label, and a root block of other nodes, change no
+  // layer, so the keymap still reads. The node keymap@1 is not the node keymap,
+  // because the unit address is a part of the path.
+  const unmergedKeymaps: readonly (readonly [string, string])[] = [
+    [
+      "overrides of other labels and root blocks of other nodes",
+      labeledSofleKeymap(
+        [
+          "&sensors { triggers-per-rotation = <20>; };",
+          "/ { chosen { }; keymap@1 { }; };",
+          "/ { behaviors { hm: homerow_mods { }; }; };",
+          "&hm { tapping-term-ms = <200>; };",
+          "",
+        ].join("\n"),
+      ),
+    ],
+    [
+      "a root block that adds a node beside the keymap node",
+      labeledSofleKeymap("/ { wrapper { other { }; }; };\n", "wrap: wrapper"),
+    ],
+  ];
+  for (const [what, source] of unmergedKeymaps) {
+    assert.deepEqual(parseSofleKeymap(source).layers.DEF, allTransparent(), `${what} still read`);
+  }
+
+  // The comparison takes the names of the positions, and their count is the
+  // count that each side must hold. The Corne names stay the default.
+  assert.equal(
+    compare("DEF", allTransparent(), allTransparent(), SOFLE_POSITION_NAMES).compared,
+    SOFLE_KEYS,
+    "60 compared on a Sofle layer",
+  );
+  assert.throws(
+    () => compare("DEF", blankLayer(), allTransparent(), SOFLE_POSITION_NAMES),
+    /layer DEF, wired: expected 60 bindings, got 42/,
+    "a Corne layer is no Sofle layer",
+  );
+  assert.throws(
+    () => compare("DEF", allTransparent(), [], SOFLE_POSITION_NAMES),
+    /layer DEF, wireless: expected 60 bindings, got 0/,
+    "an empty wireless Sofle layer stops the run",
+  );
+
+  // MUTATION: one fixture for each form a binding arrives in, at two positions
+  // outside the 42 shared ones and at one inside. Each fixture runs the whole
+  // chain: a Vial layer, a Sofle keymap, and the comparison. The right half
+  // positions prove that the mirror of the export comes back in order.
+  const sofleForms: readonly (readonly [string, string, string, string])[] = [
+    ["a plain key", "KC_TAB", "kp TAB", "kp ENTER"],
+    ["a home row mod", "LCTL_T(KC_A)", "hm LCTRL A", "kp A"],
+    ["a mouse click", "KC_BTN1", "mkp LCLK", "mkp RCLK"],
+    ["a layer key", "MO(2)", "mo 1", "mo 2"],
+    ["a key the wireless Sofle dropped", "KC_HOME", "kp HOME", TRANSPARENT],
+  ];
+  const sofleSpots: readonly (readonly [string, readonly [number, number], number, string])[] = [
+    ["the number row, outside the shared keys", [0, 0], 0, "num BTN1"],
+    ["the outer right thumb, outside the shared keys", [9, 0], 59, "thumb RCTRL"],
+    ["the top row of the right half, a shared key", [6, 1], 22, "top P"],
+  ];
+  for (const [what, code, wired, wrong] of sofleForms) {
+    for (const [where, [row, column], position, name] of sofleSpots) {
+      const vial = vilLayer();
+      vial[row][column] = code;
+      const wireless = (binding: string): readonly string[] =>
+        parseSofleKeymap(sofleKeymap((n) => sofleLayer(n === "NAV" ? { [position]: binding } : {}))).layers.NAV;
+      const agree = compare("NAV", sofleBindings(vial), wireless(wired), SOFLE_POSITION_NAMES);
+      assert.deepEqual(
+        [agree.mismatches, agree.extras],
+        [[], []],
+        `${what} at ${where} matches when the wireless Sofle holds it`,
+      );
+      const parted = compare("NAV", sofleBindings(vial), wireless(wrong), SOFLE_POSITION_NAMES);
+      assert.deepEqual(
+        parted.mismatches.map((m) => ({ ...m })),
+        [{ layer: "NAV", position: name, wired, wireless: wrong }],
+        `caught ${what} at ${where}, and named its position`,
+      );
+      assert.equal(parted.extras.length, 0, `${what} at ${where} is not an extra`);
+    }
+  }
+
+  // A key the wireless Sofle holds where the wired Sofle is transparent is
+  // correct, not a mismatch. The encoder push is one such position.
+  const pushKept = compare(
+    "DEF",
+    sofleBindings(vilLayer()),
+    parseSofleKeymap(sofleKeymap((n) => sofleLayer(n === "DEF" ? { 42: "kp C_MUTE" } : {}))).layers.DEF,
+    SOFLE_POSITION_NAMES,
+  );
+  assert.deepEqual(pushKept.mismatches, [], "a Sofle extra is not a mismatch");
+  assert.deepEqual(
+    pushKept.extras.map((e) => [e.position, e.wireless]),
+    [["enc L push", "kp C_MUTE"]],
+    "the Sofle extra is reported and named",
+  );
+
+  // The four encoder directions carry names of their own, and no position
+  // carries one of them, so a report line names the direction that moved.
+  assert.deepEqual(
+    ENCODER_NAMES,
+    ["enc L cw", "enc L ccw", "enc R cw", "enc R ccw"],
+    "the four encoder directions: the left encoder first, and clockwise first",
+  );
+  assert.equal(
+    new Set([...SOFLE_POSITION_NAMES, ...ENCODER_NAMES]).size,
+    SOFLE_KEYS + 4,
+    "the 60 positions and the 4 encoder directions each carry their own name",
+  );
+
+  // The encoder codes of the wired Sofle, one fixture for each form.
+  assert.equal(translate("KC_VOLU"), "kp C_VOL_UP", "a consumer key");
+  assert.equal(translate("KC_VOLD"), "kp C_VOL_DN", "the other consumer key");
+  assert.equal(translate("KC_WH_U"), "msc SCRL_UP", "a scroll");
+  assert.equal(translate("KC_WH_D"), "msc SCRL_DOWN", "the other scroll");
+
+  // Vial writes each encoder as [counterclockwise, clockwise], the left
+  // encoder first. Layer 0 of the wired Sofle export holds these encoders.
+  const vialDefEncoders = [
+    ["KC_VOLD", "KC_VOLU"],
+    ["KC_WH_D", "KC_WH_U"],
+  ];
+  const vialBlankEncoders = [
+    ["KC_TRNS", "KC_TRNS"],
+    ["KC_TRNS", "KC_TRNS"],
+  ];
+  const defEncoders = ["kp C_VOL_UP", "kp C_VOL_DN", "msc SCRL_UP", "msc SCRL_DOWN"];
+  const blankEncoders = [TRANSPARENT, TRANSPARENT, TRANSPARENT, TRANSPARENT];
+  assert.deepEqual(vialEncoders(vialDefEncoders), defEncoders, "each Vial encoder turns around to clockwise first");
+  assert.deepEqual(vialEncoders(vialBlankEncoders), blankEncoders, "a transparent encoder layer");
+
+  // MUTATION: an encoder layer of the export that is not 2 encoders of 2
+  // directions must stop the run, not compare half of it. One fixture for each
+  // form. The message names the form: `typeof` gives `object` for null.
+  const badVialEncoders: readonly (readonly [string, unknown, RegExp])[] = [
+    ["a layer past the end of the block", undefined, /expected 2 encoders, got undefined — the export holds no such encoder layer/],
+    ["a layer the export writes as null", null, /expected 2 encoders, got null — the export holds no such encoder layer/],
+    ["one encoder", [["KC_VOLD", "KC_VOLU"]], /expected 2 encoders, got 1/],
+    ["three encoders", [...vialDefEncoders, ["KC_VOLD", "KC_VOLU"]], /expected 2 encoders, got 3/],
+    ["an encoder of one direction", [["KC_VOLU"], ["KC_WH_D", "KC_WH_U"]], /expected 2 directions for each encoder, got 1/],
+    ["an encoder of three directions", [["KC_VOLD", "KC_VOLU", "KC_MUTE"], ["KC_WH_D", "KC_WH_U"]], /expected 2 directions for each encoder, got 3/],
+    ["an encoder that is no list", ["KC_VOLU", ["KC_WH_D", "KC_WH_U"]], /expected 2 directions for each encoder, got string/],
+    ["an encoder that is null", [null, ["KC_WH_D", "KC_WH_U"]], /expected 2 directions for each encoder, got null/],
+    ["a code with no translation", [["KC_MUTE", "KC_VOLU"], ["KC_WH_D", "KC_WH_U"]], /no translation for the QMK keycode KC_MUTE/],
+    ["a counterclockwise code that is a number", [[5, "KC_VOLU"], ["KC_WH_D", "KC_WH_U"]], /expected a QMK keycode string, got number/],
+    ["a clockwise code that is a list", [["KC_VOLD", ["KC_VOLU"]], ["KC_WH_D", "KC_WH_U"]], /expected a QMK keycode string, got array/],
+    ["a code that is null", [["KC_VOLD", "KC_VOLU"], [null, "KC_WH_U"]], /expected a QMK keycode string, got null/],
+  ];
+  for (const [what, layer, message] of badVialEncoders) {
+    assert.throws(() => vialEncoders(layer), message, `${what} stops the run`);
+  }
+
+  // A Vial export gives each block by its name, as a list of layers.
+  const layoutBlock = [vilLayer(), vilLayer("MO(2)")];
+  const encoderBlock = [vialDefEncoders, vialBlankEncoders];
+  const vialExport = { version: 1, [LAYOUT_BLOCK]: layoutBlock, [ENCODER_LAYOUT_BLOCK]: encoderBlock };
+  assert.deepEqual(vialBlock(vialExport, LAYOUT_BLOCK), layoutBlock, "the layout block");
+  assert.deepEqual(vialBlock(vialExport, ENCODER_LAYOUT_BLOCK), encoderBlock, "the encoder_layout block");
+
+  // MUTATION: an export that is not a JSON object, or a block that is missing
+  // or is not a list, must stop the run with a named error. Without the check,
+  // the run dies on a TypeError such as "Cannot read properties of null". One
+  // fixture for each form that JSON can give.
+  const badExports: readonly (readonly [string, unknown, VialBlockName, RegExp])[] = [
+    ["an export that is null", null, LAYOUT_BLOCK, /expected the Vial export to be a JSON object, got null/],
+    ["an export that is a list", [layoutBlock], LAYOUT_BLOCK, /expected the Vial export to be a JSON object, got array/],
+    ["an export that is a number", 1, LAYOUT_BLOCK, /expected the Vial export to be a JSON object, got number/],
+    ["an export that is a string", LAYOUT_BLOCK, LAYOUT_BLOCK, /expected the Vial export to be a JSON object, got string/],
+    ["an export that is a boolean", true, LAYOUT_BLOCK, /expected the Vial export to be a JSON object, got boolean/],
+    [
+      "an export with no layout block",
+      { version: 1 },
+      LAYOUT_BLOCK,
+      /expected the layout block of the Vial export to be a list of layers, got undefined/,
+    ],
+    ["a layout block that is null", { [LAYOUT_BLOCK]: null }, LAYOUT_BLOCK, /the layout block .* got null/],
+    ["a layout block that is an object", { [LAYOUT_BLOCK]: { 0: vilLayer() } }, LAYOUT_BLOCK, /the layout block .* got object/],
+    ["a layout block that is a string", { [LAYOUT_BLOCK]: "MO(2)" }, LAYOUT_BLOCK, /the layout block .* got string/],
+    [
+      "an export with no encoder_layout block",
+      { [LAYOUT_BLOCK]: layoutBlock },
+      ENCODER_LAYOUT_BLOCK,
+      /expected the encoder_layout block of the Vial export to be a list of layers, got undefined/,
+    ],
+    [
+      "an encoder_layout block that is an object",
+      { [LAYOUT_BLOCK]: layoutBlock, [ENCODER_LAYOUT_BLOCK]: {} },
+      ENCODER_LAYOUT_BLOCK,
+      /the encoder_layout block .* got object/,
+    ],
+  ];
+  for (const [what, exported, block, message] of badExports) {
+    assert.throws(() => vialBlock(exported, block), message, `${what} stops the run`);
+  }
+
+  // A layer of the wireless Sofle gives its two encoders, left first, each one
+  // clockwise first. One fixture for each form a sensor binding arrives in.
+  const quoted = (text: string): string => `"${text}"`;
+  const scroll = (bindings = "<&msc SCRL_UP>, <&msc SCRL_DOWN>"): string =>
+    behaviorBlock("scroll", quoted(SENSOR_ROTATE), bindings);
+  const volume = (bindings = "<&kp>, <&kp>"): string => behaviorBlock("vol", quoted(SENSOR_ROTATE_VAR), bindings);
+  const volumeAndScroll = "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &scroll>;";
+  const sensorForms: readonly (readonly [string, string, string, string, readonly string[]])[] = [
+    ["a layer with no sensor-bindings is transparent", "", "", "", blankEncoders],
+    [
+      "inc_dec_kp on both encoders, in one cell array",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &inc_dec_kp PG_UP PG_DN>;",
+      "",
+      "",
+      ["kp C_VOL_UP", "kp C_VOL_DN", "kp PG_UP", "kp PG_DN"],
+    ],
+    [
+      "inc_dec_kp on both encoders, in two cell arrays over many lines",
+      "sensor-bindings =\n    <&inc_dec_kp C_VOL_UP C_VOL_DN>,\n    <&inc_dec_kp PG_UP PG_DN>;",
+      "",
+      "",
+      ["kp C_VOL_UP", "kp C_VOL_DN", "kp PG_UP", "kp PG_DN"],
+    ],
+    [
+      "inc_dec_cp, the second label of the node of inc_dec_kp",
+      "sensor-bindings = <&inc_dec_cp C_VOL_UP C_VOL_DN &inc_dec_kp PG_UP PG_DN>;",
+      "",
+      "",
+      ["kp C_VOL_UP", "kp C_VOL_DN", "kp PG_UP", "kp PG_DN"],
+    ],
+    ["&trans on both encoders is transparent", "sensor-bindings = <&trans &trans>;", "", "", blankEncoders],
+    ["a sensor-rotate behavior before the keymap", volumeAndScroll, scroll(), "", defEncoders],
+    ["a sensor-rotate behavior after the keymap", volumeAndScroll, "", scroll(), defEncoders],
+    ["a sensor-rotate behavior with its bindings in one cell array", volumeAndScroll, scroll("<&msc SCRL_UP &msc SCRL_DOWN>"), "", defEncoders],
+    ["a sensor-rotate-var behavior of the keymap", "sensor-bindings = <&vol C_VOL_UP C_VOL_DN &scroll>;", volume() + scroll(), "", defEncoders],
+    [
+      "&trans on the left encoder",
+      "sensor-bindings = <&trans &scroll>;",
+      scroll(),
+      "",
+      [TRANSPARENT, TRANSPARENT, "msc SCRL_UP", "msc SCRL_DOWN"],
+    ],
+  ];
+  for (const [what, sensor, before, after, encoders] of sensorForms) {
+    const read = sensorKeymap(sensor, before, after);
+    assert.deepEqual(read.encoders.DEF, encoders, what);
+    assert.deepEqual(Object.keys(read.encoders), [...SOFLE_LAYERS], `${what}: each layer gives its encoders`);
+    assert.deepEqual(read.encoders.NAV, blankEncoders, `${what}: a layer with no sensor-bindings is transparent`);
+  }
+
+  // The encoders of the issue match the export on DEF.
+  const rightEncoders = compare(
+    "DEF",
+    vialEncoders(vialDefEncoders),
+    sensorKeymap(volumeAndScroll, scroll()).encoders.DEF,
+    ENCODER_NAMES,
+  );
+  assert.deepEqual([rightEncoders.mismatches, rightEncoders.extras], [[], []], "the DEF encoders match the export");
+
+  // MUTATION: an encoder with its two directions swapped must be caught, in
+  // each form a sensor binding arrives in. A layer with no sensor-bindings
+  // reads as transparent, so it parts from DEF, whose encoders the export
+  // fills.
+  const encoderMutations: readonly (readonly [string, string, string, readonly (readonly [string, string, string])[]])[] = [
+    [
+      "the left encoder swapped, in the inc_dec_kp form",
+      "sensor-bindings = <&inc_dec_kp C_VOL_DN C_VOL_UP &scroll>;",
+      scroll(),
+      [
+        ["enc L cw", "kp C_VOL_UP", "kp C_VOL_DN"],
+        ["enc L ccw", "kp C_VOL_DN", "kp C_VOL_UP"],
+      ],
+    ],
+    [
+      "the right encoder swapped, in the sensor-rotate form",
+      volumeAndScroll,
+      scroll("<&msc SCRL_DOWN>, <&msc SCRL_UP>"),
+      [
+        ["enc R cw", "msc SCRL_UP", "msc SCRL_DOWN"],
+        ["enc R ccw", "msc SCRL_DOWN", "msc SCRL_UP"],
+      ],
+    ],
+    [
+      "the left encoder swapped, in the sensor-rotate-var form",
+      "sensor-bindings = <&vol C_VOL_DN C_VOL_UP &scroll>;",
+      volume() + scroll(),
+      [
+        ["enc L cw", "kp C_VOL_UP", "kp C_VOL_DN"],
+        ["enc L ccw", "kp C_VOL_DN", "kp C_VOL_UP"],
+      ],
+    ],
+    [
+      "the two encoders swapped",
+      "sensor-bindings = <&scroll &inc_dec_kp C_VOL_UP C_VOL_DN>;",
+      scroll(),
+      [
+        ["enc L cw", "kp C_VOL_UP", "msc SCRL_UP"],
+        ["enc L ccw", "kp C_VOL_DN", "msc SCRL_DOWN"],
+        ["enc R cw", "msc SCRL_UP", "kp C_VOL_UP"],
+        ["enc R ccw", "msc SCRL_DOWN", "kp C_VOL_DN"],
+      ],
+    ],
+    [
+      "no sensor-bindings on DEF",
+      "",
+      "",
+      defEncoders.map((wired, i) => [ENCODER_NAMES[i], wired, TRANSPARENT] as const),
+    ],
+  ];
+  for (const [what, sensor, before, expected] of encoderMutations) {
+    const result = compare("DEF", vialEncoders(vialDefEncoders), sensorKeymap(sensor, before).encoders.DEF, ENCODER_NAMES);
+    assert.deepEqual(
+      result.mismatches.map((m) => ({ ...m })),
+      expected.map(([position, wired, wireless]) => ({ layer: "DEF", position, wired, wireless })),
+      `caught ${what}, and named each direction`,
+    );
+    assert.equal(result.extras.length, 0, `${what} holds no extra`);
+  }
+
+  // An encoder that the wireless Sofle fills where the export is transparent
+  // is correct, not a mismatch.
+  const encoderKept = compare(
+    "NAV",
+    vialEncoders(vialBlankEncoders),
+    sensorKeymap("sensor-bindings = <&inc_dec_kp PG_UP PG_DN &trans>;", "", "", "NAV").encoders.NAV,
+    ENCODER_NAMES,
+  );
+  assert.deepEqual(encoderKept.mismatches, [], "an encoder extra is not a mismatch");
+  assert.deepEqual(
+    encoderKept.extras.map((e) => [e.position, e.wireless]),
+    [
+      ["enc L cw", "kp PG_UP"],
+      ["enc L ccw", "kp PG_DN"],
+    ],
+    "the encoder extras are reported and named",
+  );
+
+  // MUTATION: a sensor binding that the script cannot resolve must stop the
+  // run and name the layer. It must never read as transparent. One fixture for
+  // each form.
+  const caps = behaviorBlock("caps", quoted("zmk,behavior-caps-word"), "");
+  const badSensors: readonly (readonly [string, string, string, string, RegExp])[] = [
+    [
+      "an unknown sensor label",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &nope>;",
+      "",
+      "",
+      /layer DEF: the sensor binding &nope names no behavior of the keymap and no sensor behavior that ZMK builds in/,
+    ],
+    [
+      "one sensor binding",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN>;",
+      "",
+      "",
+      /layer DEF: devicetree line \d+: sensor-bindings holds 1 binding\(s\), and the Sofle has 2 encoders/,
+    ],
+    ["three sensor bindings", "sensor-bindings = <&trans &trans &trans>;", "", "", /sensor-bindings holds 3 binding\(s\), and the Sofle has 2 encoders/],
+    ["an empty sensor-bindings", "sensor-bindings = <>;", "", "", /layer DEF: devicetree line \d+: sensor-bindings holds a cell array that starts with nothing/],
+    [
+      "inc_dec_kp with one parameter",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP &trans>;",
+      "",
+      "",
+      /the sensor binding &inc_dec_kp C_VOL_UP holds 1 parameter\(s\), and a zmk,behavior-sensor-rotate-var takes 2/,
+    ],
+    [
+      "inc_dec_kp with three parameters",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN C_MUTE &trans>;",
+      "",
+      "",
+      /holds 3 parameter\(s\), and a zmk,behavior-sensor-rotate-var takes 2/,
+    ],
+    [
+      "a sensor-rotate behavior with a parameter",
+      "sensor-bindings = <&trans &scroll SCRL_UP>;",
+      scroll(),
+      "",
+      /the sensor binding &scroll SCRL_UP holds 1 parameter\(s\), and a zmk,behavior-sensor-rotate takes 0/,
+    ],
+    [
+      "&trans with a parameter",
+      "sensor-bindings = <&trans X &trans>;",
+      "",
+      "",
+      /the sensor binding &trans X holds 1 parameter\(s\), and &trans takes 0/,
+    ],
+    [
+      "a behavior of another compatible",
+      "sensor-bindings = <&trans &caps>;",
+      caps,
+      "",
+      /devicetree line \d+: the behavior caps carries compatible = "zmk,behavior-caps-word", and a sensor binding needs "zmk,behavior-sensor-rotate" or "zmk,behavior-sensor-rotate-var"/,
+    ],
+    [
+      "a behavior of two compatibles",
+      "sensor-bindings = <&trans &scroll>;",
+      behaviorBlock("scroll", `${quoted(SENSOR_ROTATE)}, "x"`, "<&msc SCRL_UP>, <&msc SCRL_DOWN>"),
+      "",
+      /the behavior scroll carries compatible = "zmk,behavior-sensor-rotate", "x", and a sensor binding needs/,
+    ],
+    [
+      "a behavior with no compatible",
+      "sensor-bindings = <&trans &scroll>;",
+      behaviorBlock("scroll", "", "<&msc SCRL_UP>, <&msc SCRL_DOWN>"),
+      "",
+      /the behavior scroll carries no compatible, and a sensor binding needs/,
+    ],
+    [
+      "a sensor-rotate behavior of one binding",
+      volumeAndScroll,
+      scroll("<&msc SCRL_UP>"),
+      "",
+      /devicetree line \d+: the behavior scroll: bindings holds 1 binding\(s\), and a sensor behavior holds 2, clockwise first/,
+    ],
+    [
+      "a sensor-rotate behavior of three bindings",
+      volumeAndScroll,
+      scroll("<&msc SCRL_UP>, <&msc SCRL_DOWN>, <&kp A>"),
+      "",
+      /the behavior scroll: bindings holds 3 binding\(s\), and a sensor behavior holds 2/,
+    ],
+    [
+      "a sensor-rotate behavior with no bindings",
+      volumeAndScroll,
+      behaviorBlock("scroll", quoted(SENSOR_ROTATE), ""),
+      "",
+      /the behavior scroll: no bindings property/,
+    ],
+    [
+      "a sensor-rotate-var behavior whose binding holds a parameter",
+      "sensor-bindings = <&vol C_VOL_UP C_VOL_DN &trans>;",
+      volume("<&kp A>, <&kp>"),
+      "",
+      /the behavior vol: the binding &kp A holds a parameter, and a zmk,behavior-sensor-rotate-var takes each parameter from the sensor binding/,
+    ],
+    [
+      "two behaviors with one label",
+      volumeAndScroll,
+      scroll() + scroll(),
+      "",
+      /the label scroll names 2 behaviors, on line \d+ and on line \d+ — .*the run must not pick one/,
+    ],
+    [
+      "a behavior of the keymap with the label of a built-in",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &trans>;",
+      behaviorBlock("inc_dec_kp", quoted(SENSOR_ROTATE_VAR), "<&kp>, <&kp>"),
+      "",
+      /the label inc_dec_kp names 2 behaviors, in ZMK itself and on line \d+/,
+    ],
+    [
+      "an override that changes the bindings of a behavior",
+      volumeAndScroll,
+      scroll(),
+      "&scroll { bindings = <&msc SCRL_DOWN>, <&msc SCRL_UP>; };\n",
+      /devicetree line \d+: an override of &scroll changes the behavior scroll, and the reader merges no blocks/,
+    ],
+    [
+      "an override that changes a built-in",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &trans>;",
+      "",
+      "&inc_dec_kp { bindings = <&kp>, <&mkp>; };\n",
+      /an override of &inc_dec_kp changes the ZMK behavior inc_dec_kp,/,
+    ],
+    [
+      "an override of the second label of a built-in",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &trans>;",
+      "",
+      "&inc_dec_cp { bindings = <&kp>, <&mkp>; };\n",
+      /devicetree line \d+: an override of &inc_dec_cp changes the ZMK behavior inc_dec_kp, and the reader merges no blocks/,
+    ],
+    [
+      "a root block that holds a node at the path of a built-in",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &trans>;",
+      "",
+      "/ { behaviors { enc_key_press { bindings = <&kp>, <&mkp>; }; }; };\n",
+      /devicetree line \d+: another root block holds the ZMK behavior inc_dec_kp node \/behaviors\/enc_key_press, and the reader merges no blocks, so it cannot read the result/,
+    ],
+    [
+      "a behavior of the keymap with the second label of a built-in",
+      "sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN &trans>;",
+      behaviorBlock("inc_dec_cp", quoted(SENSOR_ROTATE_VAR), "<&kp>, <&kp>"),
+      "",
+      /the label inc_dec_kp names 2 behaviors, in ZMK itself and on line \d+ as inc_dec_cp — .*the run must not pick one/,
+    ],
+    [
+      "an override that changes the compatible of a behavior",
+      volumeAndScroll,
+      scroll(),
+      `&scroll { compatible = ${quoted(SENSOR_ROTATE_VAR)}; };\n`,
+      /an override of &scroll changes the behavior scroll,/,
+    ],
+    [
+      "an override that leaves the bindings alone",
+      volumeAndScroll,
+      scroll(),
+      "&scroll { tap-ms = <10>; };\n",
+      /devicetree line \d+: an override of &scroll changes the behavior scroll, and the reader merges no blocks/,
+    ],
+    [
+      "a second root block that changes the bindings of a behavior",
+      volumeAndScroll,
+      scroll(),
+      "/ { behaviors { scroll_behavior { bindings = <&msc SCRL_DOWN>, <&msc SCRL_UP>; }; }; };\n",
+      /devicetree line \d+: another root block holds the behavior scroll node \/behaviors\/scroll_behavior, and the reader merges no blocks, so it cannot read the result/,
+    ],
+    [
+      "a behavior inside a reference override",
+      volumeAndScroll,
+      scroll().replace(ROOT_NAME, "&wrap"),
+      "",
+      /devicetree line 1: the behavior scroll node is in the override &wrap, and the reader merges no blocks, so it cannot tell which blocks change the behavior scroll/,
+    ],
+  ];
+  for (const [what, sensor, before, after, message] of badSensors) {
+    assert.throws(() => sensorKeymap(sensor, before, after), message, `${what} stops the run`);
+  }
+  assert.throws(
+    () => sensorKeymap("sensor-bindings = <&nope &trans>;", "", "", "ADJ"),
+    /layer ADJ: the sensor binding &nope names no behavior/,
+    "an encoder that the script cannot resolve stops the run on ADJ too, which the export does not compare",
+  );
+
+  // The Sofle ADJ layer must hold the Corne ADJ layer at the 42 shared
+  // positions, so the Bluetooth keys stand at the same positions on both
+  // keyboards. Each fixture gives each binding at its position on its own
+  // keyboard, so the Corne order and the Sofle order check each other. Each
+  // fixture runs the whole chain: a keymap text, the reader, and the
+  // comparison.
+  const btSel0 = "bt BT_SEL 0";
+  const btSel1 = "bt BT_SEL 1";
+  const bootloader = "bootloader";
+  const functionKeys = (first: number): Record<number, string> =>
+    Object.fromEntries(Array.from({ length: 10 }, (_, i) => [first + i, `kp F${i + 1}`]));
+  const corneAdjKeys: Readonly<Record<number, string>> = {
+    ...functionKeys(1),
+    13: "kp F11",
+    14: "kp F12",
+    17: "studio_unlock",
+    25: btSel0,
+    26: btSel1,
+    27: "bt BT_SEL 2",
+    28: "bt BT_CLR",
+    29: "bt BT_CLR_ALL",
+    34: bootloader,
+  };
+  const sofleAdjKeys: Readonly<Record<number, string>> = {
+    ...functionKeys(13),
+    25: "kp F11",
+    26: "kp F12",
+    29: "studio_unlock",
+    37: btSel0,
+    38: btSel1,
+    39: "bt BT_SEL 2",
+    40: "bt BT_CLR",
+    41: "bt BT_CLR_ALL",
+    48: bootloader,
+  };
+  const corneAdjOf = (keys: Readonly<Record<number, string>>): readonly string[] =>
+    parseKeymap(
+      keymapWithLayers((n) => (n === ADJ_LAYER ? sofleLayer(keys, SHARED_PER_LAYER) : transparentBindings())),
+    )[ADJ_LAYER];
+  const sofleAdjOf = (keys: Readonly<Record<number, string>>): readonly string[] =>
+    parseSofleKeymap(sofleKeymap((n) => sofleLayer(n === ADJ_LAYER ? keys : {}))).layers[ADJ_LAYER];
+  const corneAdj = corneAdjOf(corneAdjKeys);
+  assert.deepEqual(
+    { ...compareAdj(corneAdj, sofleAdjOf(sofleAdjKeys)) },
+    { compared: SHARED_PER_LAYER, mismatches: [] },
+    "two equal ADJ layers hold no mismatch",
+  );
+
+  // The 18 positions that only the Sofle has are not compared: the number row,
+  // the two encoder pushes, and the outer 2 thumbs of each half.
+  const sofleOnlyPositions = [...Array.from({ length: SOFLE_COLUMNS * 2 }, (_, i) => i), 42, 43, 50, 51, 58, 59];
+  assert.equal(new Set(sofleOnlyPositions).size, SOFLE_KEYS - SHARED_PER_LAYER, "18 positions only the Sofle has");
+  const keysOutside = Object.fromEntries(sofleOnlyPositions.map((position) => [position, "kp A"]));
+  assert.deepEqual(
+    compareAdj(corneAdj, sofleAdjOf({ ...sofleAdjKeys, ...keysOutside })).mismatches,
+    [],
+    "a key at each of the 18 positions that only the Sofle has is no mismatch",
+  );
+
+  // MUTATION: one fixture for each form a broken ADJ layer takes. A Bluetooth
+  // key that moves is a key that the hand does not find. The comparison is
+  // strict, so a key where the other side holds &trans is a mismatch, not a
+  // key to keep, from each side.
+  const adjMutations: readonly (readonly [
+    string,
+    Readonly<Record<number, string>>,
+    Readonly<Record<number, string>>,
+    readonly AdjDifference[],
+  ])[] = [
+    [
+      "&bt BT_SEL 0 moved one position to the right",
+      corneAdjKeys,
+      { ...sofleAdjKeys, 37: TRANSPARENT, 38: btSel0 },
+      [
+        { position: "low Z", corne: btSel0, sofle: TRANSPARENT },
+        { position: "low X", corne: btSel1, sofle: btSel0 },
+      ],
+    ],
+    [
+      "&bt BT_SEL 0 moved to a position that only the Sofle has",
+      corneAdjKeys,
+      { ...sofleAdjKeys, 37: TRANSPARENT, 50: btSel0 },
+      [{ position: "low Z", corne: btSel0, sofle: TRANSPARENT }],
+    ],
+    [
+      "a key where the Corne holds &trans",
+      corneAdjKeys,
+      { ...sofleAdjKeys, 12: "kp A" },
+      [{ position: "top TAB", corne: TRANSPARENT, sofle: "kp A" }],
+    ],
+    [
+      "&bootloader dropped to &trans",
+      corneAdjKeys,
+      { ...sofleAdjKeys, 48: TRANSPARENT },
+      [{ position: "low FSLH", corne: bootloader, sofle: TRANSPARENT }],
+    ],
+    [
+      "&bt BT_SEL 0 moved one position to the left on the Corne",
+      { ...corneAdjKeys, 24: btSel0, 25: TRANSPARENT },
+      sofleAdjKeys,
+      [
+        { position: "low GRAVE", corne: btSel0, sofle: TRANSPARENT },
+        { position: "low Z", corne: TRANSPARENT, sofle: btSel0 },
+      ],
+    ],
+  ];
+  for (const [what, corneKeys, sofleKeys, expected] of adjMutations) {
+    const result = compareAdj(corneAdjOf(corneKeys), sofleAdjOf(sofleKeys));
+    assert.deepEqual(
+      result.mismatches.map((m) => ({ ...m })),
+      expected,
+      `caught ${what}, and named each position`,
+    );
+    assert.equal(result.compared, SHARED_PER_LAYER, `${what}: 42 compared`);
+  }
+
+  // MUTATION: an ADJ layer of the wrong count must stop the run, never compare
+  // part of a layer.
+  assert.throws(
+    () => compareAdj(corneAdj.slice(1), sofleAdjOf(sofleAdjKeys)),
+    /layer ADJ, Corne: expected 42 bindings, got 41/,
+    "a Corne ADJ of 41 bindings stops the run",
+  );
+  assert.throws(
+    () => compareAdj(corneAdj, sofleAdjOf(sofleAdjKeys).slice(1)),
+    /layer ADJ, Sofle: expected 60 Sofle bindings, got 59/,
+    "a Sofle ADJ of 59 bindings stops the run",
+  );
+
+  // A route must reach ADJ from DEF, or the Bluetooth keys are out of reach.
+  // A route is a sequence of presses and releases that the keyboard can do. A
+  // press resolves from the highest layer that is on, a held key cannot be
+  // pressed again, and the conditional layers settle after each change. DEF
+  // holds &mo 1 and &mo 2 on its inner thumbs, as the port does, unless a
+  // fixture says otherwise. One fixture for each form a route arrives in, and
+  // for each rule that a route needs: a tap or a release that frees a key, a
+  // toggle that turns a layer off, and the passes of the conditional layers.
+  const layerDefines = "#define DEF 0\n#define NAV 1\n#define SYM 2\n#define ADJ 3\n";
+  const navThumb = 54;
+  const symThumb = 55;
+  const defKeys: Readonly<Record<number, string>> = { [navThumb]: "mo 1", [symThumb]: "mo 2" };
+  const navOnly: Readonly<Record<number, string>> = { [navThumb]: "mo 1" };
+  type RouteLayers = Readonly<Record<string, Readonly<Record<number, string>>>>;
+  const routeSource = (layers: RouteLayers, before = "", after = ""): string =>
+    sofleKeymap((n) => sofleLayer(layers[n] ?? {}), before, after);
+  const routeOf = (layers: RouteLayers, before = "", after = ""): LayerRoute | undefined =>
+    parseSofleKeymap(routeSource(layers, before, after)).adjRoute;
+  const byConditional: LayerRoute = { kind: CONDITIONAL_ROUTE, node: "adj_layer", ifLayers: ["NAV", "SYM"] };
+  const byKey = (layer: string, position: string, binding: string): LayerRoute => ({
+    kind: KEY_ROUTE,
+    layer,
+    position,
+    binding,
+  });
+  const navKey = (binding: string): RouteLayers => ({ DEF: defKeys, NAV: { [symThumb]: binding } });
+  const adjLayer = conditionalBlock(conditionalLayer("1 2", "3"));
+  /** A combo whose bindings hold &kp A, at the given cells, with more property text. */
+  const kpCombo = (positions: string, more = ""): string =>
+    comboBlock(`${KEY_POSITIONS} = <${positions}>; ${BINDINGS} = <&kp A>;${more}`);
+  const routeForms:readonly (readonly [string, RouteLayers, string, string, LayerRoute])[] = [
+    ["a conditional layer of numbers", { DEF: defKeys }, "", conditionalBlock(conditionalLayer("1 2", "3")), byConditional],
+    [
+      "a conditional layer of #define names",
+      { DEF: defKeys },
+      layerDefines,
+      conditionalBlock(conditionalLayer("NAV SYM", "ADJ")),
+      byConditional,
+    ],
+    [
+      "a conditional layer before the keymap",
+      { DEF: defKeys },
+      layerDefines + conditionalBlock(conditionalLayer("NAV SYM", "ADJ")),
+      "",
+      byConditional,
+    ],
+    [
+      "a conditional layer whose if-layers stand in two cell arrays",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(`${IF_LAYERS} = <1>, <2>; ${THEN_LAYER} = <3>;`),
+      byConditional,
+    ],
+    [
+      "a conditional layer whose if-layers turn on through a chain of keys",
+      { DEF: navOnly, NAV: { [symThumb]: "tog 2" } },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "3")),
+      byConditional,
+    ],
+    [
+      "a conditional layer of one if-layer",
+      { DEF: navOnly },
+      "",
+      conditionalBlock(conditionalLayer("1", "3")),
+      { kind: CONDITIONAL_ROUTE, node: "adj_layer", ifLayers: ["NAV"] },
+    ],
+    ["&mo 3 on NAV, and no conditional layer", navKey("mo 3"), "", "", byKey("NAV", "thumb SYM", "mo 3")],
+    ["&mo ADJ on NAV, a #define name", navKey("mo ADJ"), layerDefines, "", byKey("NAV", "thumb SYM", "mo ADJ")],
+    ["&lt 3 SPACE on NAV", navKey("lt 3 SPACE"), "", "", byKey("NAV", "thumb SYM", "lt 3 SPACE")],
+    ["&tog 3 on NAV", navKey("tog 3"), "", "", byKey("NAV", "thumb SYM", "tog 3")],
+    ["&to 3 on NAV", navKey("to 3"), "", "", byKey("NAV", "thumb SYM", "to 3")],
+    ["&sl 3 on NAV", navKey("sl 3"), "", "", byKey("NAV", "thumb SYM", "sl 3")],
+    ["&mo 3 on DEF", { DEF: { ...defKeys, 12: "mo 3" } }, "", "", byKey("DEF", "top TAB", "mo 3")],
+    [
+      "&tog 1 on DEF, a tap that frees the NAV thumb for &mo 3 on NAV",
+      { DEF: { [navThumb]: "tog 1" }, NAV: { [navThumb]: "mo 3" } },
+      "",
+      "",
+      byKey("NAV", "thumb NAV", "mo 3"),
+    ],
+    [
+      "&tog 2 on DEF, which turns SYM off again, so SYM no longer masks &mo 3 on NAV",
+      { DEF: { [symThumb]: "tog 2" }, NAV: { 12: "mo 3" }, SYM: { [navThumb]: "tog 1", 12: "none" } },
+      "",
+      "",
+      byKey("NAV", "top TAB", "mo 3"),
+    ],
+    [
+      "a release that frees the NAV thumb for &mo 3 on SYM",
+      { DEF: navOnly, NAV: { [symThumb]: "tog 2" }, SYM: { [navThumb]: "mo 3" } },
+      "",
+      "",
+      byKey("SYM", "thumb NAV", "mo 3"),
+    ],
+    [
+      "two conditional layers of ADJ, and only the second one has its if-layers on",
+      { DEF: { [symThumb]: "mo 2" } },
+      "",
+      conditionalBlockOf([
+        ["nav_adj", conditionalLayer("1", "3")],
+        ["sym_adj", conditionalLayer("2", "3")],
+      ]),
+      { kind: CONDITIONAL_ROUTE, node: "sym_adj", ifLayers: ["SYM"] },
+    ],
+    [
+      "three conditional layers of ADJ, and only the first two have their if-layers on",
+      { DEF: { [symThumb]: "mo 2" } },
+      "",
+      conditionalBlockOf([
+        ["sym_adj", conditionalLayer("2", "3")],
+        ["sym_adj_too", conditionalLayer("2", "3")],
+        ["nav_adj", conditionalLayer("1", "3")],
+      ]),
+      { kind: CONDITIONAL_ROUTE, node: "sym_adj", ifLayers: ["SYM"] },
+    ],
+    [
+      "a conditional layer that turns on an if-layer of the next one",
+      { DEF: navOnly },
+      "",
+      conditionalBlockOf([
+        ["nav_sym", conditionalLayer("1", "2")],
+        ["adj_layer", conditionalLayer("1 2", "3")],
+      ]),
+      byConditional,
+    ],
+    [
+      "&to 0 on DEF, which turns DEF on for a conditional layer whose if-layers hold DEF",
+      { DEF: { ...navOnly, 12: "to 0" } },
+      "",
+      conditionalBlock(conditionalLayer("0 1", "3")),
+      { kind: CONDITIONAL_ROUTE, node: "adj_layer", ifLayers: ["DEF", "NAV"] },
+    ],
+    // ZMK fires a combo only when each of its positions is down. The wait
+    // after each press gives the press back to the keymap.
+    [
+      "a combo of the two thumbs, which the wait after each press defeats",
+      { DEF: defKeys },
+      "",
+      adjLayer + kpCombo(`${navThumb} ${symThumb}`),
+      byConditional,
+    ],
+  ];
+  for (const [what, layers, before, after, route] of routeForms) {
+    assert.deepEqual(routeOf(layers, before, after), route, `${what} is a route to ADJ, and the run names it`);
+  }
+
+  // MUTATION: one fixture for each form a missing route takes. Each one leaves
+  // the Bluetooth keys out of reach. A layer that masks a key, a held key, a
+  // release, a &to, and a conditional layer that turns ADJ off again each stop
+  // a sequence that a set of layers alone would allow. The conditional layers
+  // see DEF on only after a key turns it on. A layer key inside a behavior or
+  // in the bindings of a combo is no route. That can only give a false "no
+  // route", never a false green.
+  const combo = comboBlock(`${KEY_POSITIONS} = <${navThumb} ${symThumb}>; ${BINDINGS} = <&mo 3>;`, "combo_adj");
+  const noRoutes: readonly (readonly [string, RouteLayers, string, string])[] = [
+    ["no conditional layer and no layer key", { DEF: defKeys }, "", ""],
+    [
+      "a conditional layer whose then-layer names SYM",
+      { DEF: defKeys },
+      layerDefines,
+      conditionalBlock(conditionalLayer("NAV SYM", "SYM")),
+    ],
+    [
+      "a conditional layer whose if-layers name a layer that no key reaches",
+      { DEF: navOnly },
+      layerDefines,
+      conditionalBlock(conditionalLayer("NAV SYM", "ADJ")),
+    ],
+    ["a conditional layer whose if-layers hold ADJ itself", { DEF: defKeys }, "", conditionalBlock(conditionalLayer("1 3", "3"))],
+    ["&mo 3 only on ADJ itself", { DEF: defKeys, ADJ: { [symThumb]: "mo 3" } }, "", ""],
+    ["&mo 3 only on a layer that no key reaches", { DEF: navOnly, SYM: { [symThumb]: "mo 3" } }, "", ""],
+    ["a key of another behavior with the parameter 3", navKey("kp 3"), "", ""],
+    [
+      "a hold-tap of the keymap whose bindings hold <&mo>",
+      navKey("adj_ht 3 SPACE"),
+      behaviorBlock("adj_ht", '"zmk,behavior-hold-tap"', "<&mo>, <&kp>"),
+      "",
+    ],
+    [
+      "a behavior of the keymap whose bindings hold &mo 3",
+      navKey("adj_td"),
+      behaviorBlock("adj_td", '"zmk,behavior-tap-dance"', "<&mo 3>, <&kp A>"),
+      "",
+    ],
+    ["a combo whose bindings hold &mo 3", { DEF: defKeys }, combo, ""],
+    [
+      "a masked thumb: NAV holds &kp X at the SYM thumb, and SYM holds &kp Y at the NAV thumb",
+      { DEF: defKeys, NAV: { [symThumb]: "kp X" }, SYM: { [navThumb]: "kp Y" } },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "3")),
+    ],
+    ["a chain on one position: &mo 3 on NAV at the NAV thumb, which is held", { DEF: navOnly, NAV: { [navThumb]: "mo 3" } }, "", ""],
+    [
+      "&mo 2 on NAV at the NAV thumb: the release turns NAV off before the next press",
+      { DEF: navOnly, NAV: { [navThumb]: "mo 2" } },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "3")),
+    ],
+    // Without the &none, a release of the NAV thumb and a new press through
+    // SYM turn NAV on again beside SYM, which is a real route.
+    [
+      "&to 2 on NAV, which turns NAV off, and SYM holds &none at the NAV thumb",
+      { DEF: navOnly, NAV: { [symThumb]: "to 2" }, SYM: { [navThumb]: "none" } },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "3")),
+    ],
+    [
+      "&mo 3 on DEF, and a conditional layer of ADJ whose if-layers no key reaches turns ADJ off",
+      { DEF: { 12: "mo 3" } },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "3")),
+    ],
+    [
+      "a conditional layer whose if-layers hold DEF, and no key turns DEF on",
+      { DEF: navOnly },
+      "",
+      conditionalBlock(conditionalLayer("0 1", "3")),
+    ],
+    // A combo of one position fires at its press, so the keymap never sees
+    // the press. Without the combo, each of these is the route adj_layer.
+    ["a combo of one position at the SYM thumb, which takes the press of &mo 2", { DEF: defKeys }, "", adjLayer + kpCombo(`${symThumb}`)],
+    [
+      "a combo of one position at the SYM thumb, as a #define name",
+      { DEF: defKeys },
+      `#define SYM_THUMB ${symThumb}\n`,
+      adjLayer + kpCombo("SYM_THUMB"),
+    ],
+    [
+      "a combo of one position whose layers hold only ADJ: the search ignores layers, so a combo can only hide a route",
+      { DEF: defKeys },
+      "",
+      adjLayer + kpCombo(`${symThumb}`, " layers = <3>;"),
+    ],
+  ];
+  for (const [what, layers, before, after] of noRoutes) {
+    assert.equal(routeOf(layers, before, after), undefined, `${what} is no route to ADJ`);
+  }
+
+  // MUTATION: a search that cannot finish must stop the run, because it gives
+  // no answer. ZMK loops without end when the conditional layers never settle.
+  // A search past its limit of states did not look at each state. One fixture
+  // for each form.
+  const everyKey = (binding: string): Readonly<Record<number, string>> =>
+    Object.fromEntries(Array.from({ length: SOFLE_KEYS }, (_, position) => [position, binding]));
+  const unfinishedRoutes: readonly (readonly [string, RouteLayers, string, string, RegExp])[] = [
+    [
+      "two conditional layers that turn each other on and off",
+      { DEF: navOnly },
+      "",
+      conditionalBlockOf([
+        ["nav_sym", conditionalLayer("1", "2")],
+        ["sym_nav", conditionalLayer("2", "1")],
+      ]),
+      /the conditional layers never settle from the layer state \{NAV\}: each pass changes a layer, and the state comes back, so ZMK loops without end/,
+    ],
+    [
+      "&mo 1 at each position of DEF, and no key reaches ADJ",
+      { DEF: everyKey("mo 1") },
+      "",
+      "",
+      /the route search to ADJ passed \d+ states of the layers and the held keys, and it did not finish, so nobody knows whether a route reaches ADJ/,
+    ],
+  ];
+  for (const [what, layers, before, after, message] of unfinishedRoutes) {
+    assert.throws(() => routeOf(layers, before, after), message, `${what} stops the run`);
+  }
+
+  // A second root block of conditional layers. The devicetree compiler merges
+  // it into the first block. In one block, sym_gate turns SYM off after each
+  // press of &mo 2, so no route reaches ADJ. Without the check, the reader
+  // gives the false route adj_layer.
+  const symGate = `/ { conditional_layers { sym_gate { ${conditionalLayer("0", "2")} }; }; };\n`;
+  const gatedLayers = conditionalBlock(conditionalLayer("1 2", "3")) + symGate;
+  const symGateLine = routeSource({ DEF: defKeys }, "", gatedLayers).split("\n").indexOf(symGate.trimEnd()) + 1;
+  assert.notEqual(symGateLine, 0, "the fixture holds the second root block on a line of its own");
+
+  // MUTATION: a layer that the script cannot resolve, and a conditional layer
+  // that it cannot read, must stop the run. The script cannot reason about a
+  // route through them. The script reads each layer key, also on a layer that
+  // no key reaches. One fixture for each form.
+  const badRoutes: readonly (readonly [string, RouteLayers, string, string, RegExp])[] = [
+    [
+      "a key that names a layer that no #define gives",
+      navKey("mo ADJUST"),
+      layerDefines,
+      "",
+      /layer NAV, thumb SYM: the binding &mo ADJUST names the layer ADJUST, which is no number, and no #define gives it a value/,
+    ],
+    [
+      "if-layers that name a layer that no #define gives",
+      { DEF: defKeys },
+      layerDefines,
+      conditionalBlock(conditionalLayer("NAV RAISE", "ADJ")),
+      /devicetree line \d+: the conditional layer adj_layer: if-layers names the layer RAISE, which is no number, and no #define gives it a value/,
+    ],
+    [
+      "a then-layer that names a layer that no #define gives",
+      { DEF: defKeys },
+      layerDefines,
+      conditionalBlock(conditionalLayer("NAV SYM", "ADJUST")),
+      /the conditional layer adj_layer: then-layer names the layer ADJUST, which is no number/,
+    ],
+    [
+      "a #define that gives no layer number",
+      navKey("mo ADJUST"),
+      `#define ADJUST ADJ\n${layerDefines}`,
+      "",
+      /the binding &mo ADJUST names the layer ADJUST, and #define ADJUST gives "ADJ", which is no layer number/,
+    ],
+    [
+      "a key that names a layer past the last layer",
+      navKey("mo 4"),
+      "",
+      "",
+      /layer NAV, thumb SYM: the binding &mo 4 names layer 4, and the last layer is 3 \(ADJ\)/,
+    ],
+    [
+      "a #define that gives a layer past the last layer",
+      navKey("tog EXTRA"),
+      "#define EXTRA 4\n",
+      "",
+      /the binding &tog EXTRA names layer EXTRA \(4\), and the last layer is 3 \(ADJ\)/,
+    ],
+    [
+      "a key past the last layer, on a layer that no key reaches",
+      { DEF: navOnly, SYM: { 12: "to 9" } },
+      "",
+      "",
+      /layer SYM, top TAB: the binding &to 9 names layer 9, and the last layer is 3/,
+    ],
+    [
+      "a then-layer past the last layer",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "4")),
+      /the conditional layer adj_layer: then-layer names layer 4, and the last layer is 3 \(ADJ\)/,
+    ],
+    [
+      "if-layers past the last layer",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(conditionalLayer("1 7", "3")),
+      /the conditional layer adj_layer: if-layers names layer 7, and the last layer is 3/,
+    ],
+    ["&mo with no layer", navKey("mo"), "", "", /the binding &mo holds 0 parameter\(s\), and &mo takes 1/],
+    ["&mo with two parameters", navKey("mo 3 4"), "", "", /the binding &mo 3 4 holds 2 parameter\(s\), and &mo takes 1/],
+    ["&lt with no key", navKey("lt 3"), "", "", /the binding &lt 3 holds 1 parameter\(s\), and &lt takes 2/],
+    [
+      "a conditional layer with no then-layer",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(`${IF_LAYERS} = <1 2>;`),
+      /devicetree line \d+: the conditional layer adj_layer: no then-layer property/,
+    ],
+    [
+      "a conditional layer with no if-layers",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(`${THEN_LAYER} = <3>;`),
+      /the conditional layer adj_layer: no if-layers property/,
+    ],
+    [
+      "a then-layer of two layers",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(conditionalLayer("1", "2 3")),
+      /then-layer holds 2 layer\(s\), and a conditional layer turns on 1/,
+    ],
+    [
+      "an empty then-layer",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "")),
+      /then-layer holds 0 layer\(s\), and a conditional layer turns on 1/,
+    ],
+    ["empty if-layers", { DEF: defKeys }, "", conditionalBlock(conditionalLayer("", "3")), /if-layers holds no layer/],
+    [
+      "a then-layer that is a string",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(`${IF_LAYERS} = <1 2>; ${THEN_LAYER} = "ADJ";`),
+      /then-layer holds a string, not a cell array/,
+    ],
+    [
+      "if-layers with no value",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(`${IF_LAYERS}; ${THEN_LAYER} = <3>;`),
+      /if-layers holds no value, not a cell array of layers/,
+    ],
+    [
+      "two nodes of conditional layers",
+      { DEF: defKeys },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "3")) +
+        conditionalBlock(conditionalLayer("1 2", "3"), "adj_layer", "more_layers"),
+      /2 nodes carry compatible = "zmk,conditional-layers", on lines \d+ and \d+ — .*the run must not pick one/,
+    ],
+    [
+      "an override of a conditional layer",
+      { DEF: defKeys },
+      "",
+      `${conditionalBlock(conditionalLayer("1 2", "3"), "adj: adj_layer")}&adj { ${THEN_LAYER} = <2>; };\n`,
+      /devicetree line \d+: an override of &adj changes the conditional layer adj_layer, and the reader merges no blocks/,
+    ],
+    [
+      "an override of the node that holds the conditional layers",
+      { DEF: defKeys },
+      "",
+      `${conditionalBlock(conditionalLayer("1 2", "3"), "adj_layer", "cl: conditional_layers")}&cl { status = "disabled"; };\n`,
+      /an override of &cl changes the conditional layers,/,
+    ],
+    [
+      "an override of a node under a conditional layer",
+      { DEF: defKeys },
+      "",
+      `${conditionalBlock(`${conditionalLayer("1 2", "3")} deep: extra { };`)}&deep { status = "disabled"; };\n`,
+      /devicetree line \d+: an override of &deep changes the conditional layer adj_layer, and the reader merges no blocks/,
+    ],
+    [
+      "a second root block that adds a conditional layer",
+      { DEF: defKeys },
+      "",
+      gatedLayers,
+      new RegExp(
+        `devicetree line ${symGateLine}: another root block holds the conditional layers node /conditional_layers, ` +
+          "and the reader merges no blocks, so it cannot read the result",
+      ),
+    ],
+    [
+      "a second root block that changes the if-layers of a conditional layer",
+      { DEF: defKeys },
+      "",
+      `${conditionalBlock(conditionalLayer("1 2", "3"))}/ { conditional_layers { adj_layer { ${IF_LAYERS} = <1>; }; }; };\n`,
+      /devicetree line \d+: another root block holds the conditional layers node \/conditional_layers,/,
+    ],
+    // A combo that the script cannot read can take the position of a layer
+    // key. One fixture for each form.
+    [
+      "two nodes of combos",
+      { DEF: defKeys },
+      "",
+      kpCombo(`${symThumb}`) + comboBlock(`${KEY_POSITIONS} = <${navThumb}>;`, "combo_b", "more_combos"),
+      /2 nodes carry compatible = "zmk,combos", on lines \d+ and \d+ — .*the run must not pick one/,
+    ],
+    [
+      "a second root block that changes a combo of two positions into a combo of one",
+      { DEF: defKeys },
+      "",
+      `${adjLayer}${kpCombo(`${navThumb} ${symThumb}`)}/ { combos { combo_a { ${KEY_POSITIONS} = <${symThumb}>; }; }; };\n`,
+      /devicetree line \d+: another root block holds the combos node \/combos, and the reader merges no blocks/,
+    ],
+    [
+      "an override of a combo",
+      { DEF: defKeys },
+      "",
+      `${adjLayer}${comboBlock(`${KEY_POSITIONS} = <${navThumb} ${symThumb}>;`, "two: combo_a")}` +
+        `&two { ${KEY_POSITIONS} = <${symThumb}>; };\n`,
+      /devicetree line \d+: an override of &two changes the combo combo_a, and the reader merges no blocks/,
+    ],
+    [
+      "a combo with no key-positions",
+      { DEF: defKeys },
+      "",
+      comboBlock(`${BINDINGS} = <&kp A>;`),
+      /devicetree line \d+: the combo combo_a: no key-positions property/,
+    ],
+    [
+      "key-positions that is a string",
+      { DEF: defKeys },
+      "",
+      comboBlock(`${KEY_POSITIONS} = "${symThumb}";`),
+      /devicetree line \d+: the combo combo_a: key-positions holds a string, not a cell array/,
+    ],
+    [
+      "key-positions with no value",
+      { DEF: defKeys },
+      "",
+      comboBlock(`${KEY_POSITIONS};`),
+      /devicetree line \d+: the combo combo_a: key-positions holds no value, not a cell array of key positions/,
+    ],
+    [
+      "empty key-positions",
+      { DEF: defKeys },
+      "",
+      comboBlock(`${KEY_POSITIONS} = <>;`),
+      /devicetree line \d+: the combo combo_a: key-positions holds no key position/,
+    ],
+    [
+      "a position that no #define gives",
+      { DEF: defKeys },
+      "",
+      kpCombo("SYM_THUMB"),
+      /devicetree line \d+: the combo combo_a: key-positions names the position SYM_THUMB, which is no number, and no #define gives it a value/,
+    ],
+    [
+      "a #define that gives no position number",
+      { DEF: defKeys },
+      "#define SYM_THUMB thumb\n",
+      kpCombo("SYM_THUMB"),
+      /key-positions names the position SYM_THUMB, and #define SYM_THUMB gives "thumb", which is no position number/,
+    ],
+    [
+      "a position past the last position",
+      { DEF: defKeys },
+      "",
+      kpCombo(`${SOFLE_KEYS}`),
+      /devicetree line \d+: the combo combo_a: key-positions names position 60, and the last position is 59 \(thumb RCTRL\)/,
+    ],
+    [
+      "a position past the last position, in a combo of two positions",
+      { DEF: defKeys },
+      "",
+      kpCombo(`${navThumb} ${SOFLE_KEYS}`),
+      /the combo combo_a: key-positions names position 60, and the last position is 59/,
+    ],
+  ];
+  for (const [what, layers, before, after, message] of badRoutes) {
+    assert.throws(() => routeOf(layers, before, after), message, `${what} stops the run`);
+  }
+
   // The mode is the first `--` argument that takes no value of its own, so an
   // option and its value can stand before it. One fixture for each place the
   // mode arrives in.
@@ -924,25 +5673,53 @@ function selfTest(): void {
     ["the mode stands alone", PRINT_MODE, [PRINT_MODE]],
     ["the self-test is a mode too", SELF_TEST_MODE, [SELF_TEST_MODE]],
     ["an option and its value stand before the mode", PRINT_MODE, [KEYMAP_OPTION, "/k", PRINT_MODE]],
+    ["the Sofle option and its value stand before the mode", PRINT_MODE, [SOFLE_KEYMAP_OPTION, "/s", PRINT_MODE]],
     ["the mode stands before an option", CHECK_MODE, [CHECK_MODE, ROOT_OPTION, "/r"]],
     ["an option alone still means a check", CHECK_MODE, [ROOT_OPTION, "/r"]],
-    ["a value that names no option is no mode", CHECK_MODE, [ROOT_OPTION, "/r", "extra"]],
     ["an unknown mode comes back for main to name", "--wat", ["--wat"]],
   ];
   for (const [what, mode, args] of modes) {
     assert.equal(parseArguments(args).mode, mode, what);
   }
 
+  // MUTATION: every argument must mean something, or the run stops. An
+  // argument that the script skips is a request that nobody carries out. On
+  // `main` before the wireless Sofle, `--check --sofle-keymap FILE` compared the
+  // Corne alone, skipped the Sofle option, and exited 0. That is a green check
+  // of a keymap that nobody read. One fixture for each form a skipped argument
+  // takes.
+  const unreadArguments: readonly (readonly [string, RegExp, readonly string[]])[] = [
+    ["an unknown option follows the mode", /--no-such-option is no option of this script/, [CHECK_MODE, "--no-such-option", "x"]],
+    ["an unknown option follows a value", /--bogus is no option of this script/, [CHECK_MODE, ROOT_OPTION, "/r", "--bogus"]],
+    ["a misspelled option follows the mode", /--sofle-keymaps is no option of this script/, [CHECK_MODE, "--sofle-keymaps", "/s"]],
+    ["an unknown option stands before the mode", /--bogus is no mode and no option of this script/, ["--bogus", CHECK_MODE]],
+    ["a second mode follows the first", /--print is a second mode, and --check is the mode already/, [CHECK_MODE, PRINT_MODE]],
+    ["the self-test follows another mode", /--self-test is a second mode/, [PRINT_MODE, SELF_TEST_MODE]],
+    ["a word follows the mode", /extra follows no option that takes a value/, [CHECK_MODE, "extra"]],
+    ["a word follows a value", /extra follows no option that takes a value/, [ROOT_OPTION, "/r", "extra"]],
+    ["a word stands alone", /extra follows no option that takes a value/, ["extra"]],
+    ["an option stands twice", /--root stands twice/, [ROOT_OPTION, "/a", CHECK_MODE, ROOT_OPTION, "/b"]],
+    ["the Sofle option stands twice", /--sofle-keymap stands twice/, [SOFLE_KEYMAP_OPTION, "/a", SOFLE_KEYMAP_OPTION, "/b"]],
+  ];
+  for (const [what, message, args] of unreadArguments) {
+    assert.throws(() => parseArguments(args), message, `the run stops when ${what}`);
+  }
+
   // The values come back as the command line writes them. Nothing here touches
   // the file system, so a test may name any path.
   assert.deepEqual(
-    { ...parseArguments([CHECK_MODE, ROOT_OPTION, "/r", KEYMAP_OPTION, "/k"]) },
-    { mode: CHECK_MODE, root: "/r", keymap: "/k" },
-    "both option values, and the mode between them",
+    { ...parseArguments([CHECK_MODE, ROOT_OPTION, "/r", KEYMAP_OPTION, "/k", SOFLE_KEYMAP_OPTION, "/s"]) },
+    { mode: CHECK_MODE, root: "/r", keymap: "/k", sofleKeymap: "/s" },
+    "every option value, and the mode before them",
+  );
+  assert.deepEqual(
+    { ...parseArguments([SOFLE_KEYMAP_OPTION, "/s", KEYMAP_OPTION, "/k"]) },
+    { mode: CHECK_MODE, root: undefined, keymap: "/k", sofleKeymap: "/s" },
+    "the Sofle keymap and the Corne keymap are two options, in any order",
   );
   assert.deepEqual(
     { ...parseArguments([]) },
-    { mode: CHECK_MODE, root: undefined, keymap: undefined },
+    { mode: CHECK_MODE, root: undefined, keymap: undefined, sofleKeymap: undefined },
     "an option nobody wrote has no value",
   );
 
@@ -957,6 +5734,9 @@ function selfTest(): void {
     ["an empty value follows", ROOT_OPTION, [ROOT_OPTION, ""]],
     ["the other option holds nothing", KEYMAP_OPTION, [PRINT_MODE, KEYMAP_OPTION]],
     ["the mode follows the other option", KEYMAP_OPTION, [KEYMAP_OPTION, SELF_TEST_MODE]],
+    ["the Sofle option holds nothing", SOFLE_KEYMAP_OPTION, [CHECK_MODE, SOFLE_KEYMAP_OPTION]],
+    ["the Corne option follows the Sofle option", SOFLE_KEYMAP_OPTION, [SOFLE_KEYMAP_OPTION, KEYMAP_OPTION, "/k"]],
+    ["an empty value follows the Sofle option", SOFLE_KEYMAP_OPTION, [SOFLE_KEYMAP_OPTION, ""]],
   ];
   for (const [what, option, args] of missingValues) {
     assert.throws(
@@ -1024,26 +5804,244 @@ function selfTest(): void {
 // Entry point
 // ---------------------------------------------------------------------------
 
+/** The line that heads the part of the report about the wireless Sofle. */
+const SOFLE_HEADING = `--- wireless ${SOFLE} ---`;
+
 /**
- * Read both keyboards and compare every layer they share.
+ * The line that heads the part of the report about the comparison of the Sofle
+ * `ADJ` layer with the Corne `ADJ` layer.
+ */
+const ADJ_HEADING = `--- wireless ${SOFLE} ${ADJ_LAYER} against the ${CORNE} ${ADJ_LAYER} ---`;
+
+/** The widths of the layer name and of the position name in a report line. */
+const LAYER_WIDTH = 4;
+const POSITION_WIDTH = 12;
+
+/** What the comparison of one layer found. */
+interface LayerResult {
+  /** The layer name. */
+  readonly layer: string;
+  /** The comparison of the key positions. */
+  readonly keys: Comparison;
+}
+
+/** What the comparison of one layer of the wireless Sofle found. */
+interface SofleLayerResult extends LayerResult {
+  /** The comparison of the 4 encoder directions. */
+  readonly encoders: Comparison;
+}
+
+/** Print each extra of a comparison as a line that `--print` keeps. */
+function printExtras(extras: readonly Difference[]): void {
+  for (const e of extras) console.log(`   keep ${e.position.padEnd(POSITION_WIDTH)} ${e.wireless}`);
+}
+
+/**
+ * Print each mismatch on stderr. Each line names the keyboard, so a reader can
+ * tell a Corne difference from a Sofle one.
  *
- * @param root The directory that holds `vial/` and `zmk-config-corne/`.
- * @param keymapPath The `corne.keymap` file to compare against.
+ * @param keyboard The wireless keyboard that holds the mismatches.
+ * @param mismatches The mismatches of every layer, in layer order.
+ */
+function printMismatches(keyboard: string, mismatches: readonly Difference[]): void {
+  console.error(`\n${mismatches.length} position(s) differ on the wireless ${keyboard}:`);
+  for (const m of mismatches) {
+    console.error(
+      `   ${keyboard} ${m.layer.padEnd(LAYER_WIDTH)} ${m.position.padEnd(POSITION_WIDTH)} ` +
+        `wired ${m.wired} / wireless ${m.wireless}`,
+    );
+  }
+}
+
+/**
+ * Print what the Corne comparison found. The text on stdout is the text that
+ * this script gave before it knew the wireless Sofle, line for line.
+ *
+ * @param exportPath The Vial export.
+ * @param keymapPath The `corne.keymap` file.
+ * @param results The comparison of each layer, in `LAYER_PAIRS` order.
  * @param print True to name every wireless-only key that the comparison keeps.
- * @returns `EXIT_MATCH` when the two keymaps agree at every shared position,
- *   and `EXIT_DIFFER` when any position differs.
+ * @returns True when the Corne matches at every shared position.
+ */
+function reportCorne(
+  exportPath: string,
+  keymapPath: string,
+  results: readonly LayerResult[],
+  print: boolean,
+): boolean {
+  console.log(`wired:    ${exportPath}`);
+  console.log(`wireless: ${keymapPath}`);
+  if (print) {
+    for (const { layer, keys } of results) {
+      console.log(`\n${layer}: ${keys.compared} compared, ${keys.mismatches.length} differ, ${keys.extras.length} kept`);
+      printExtras(keys.extras);
+    }
+  }
+
+  const compared = results.reduce((sum, r) => sum + r.keys.compared, 0);
+  const mismatches = results.flatMap((r) => r.keys.mismatches);
+  const extras = results.flatMap((r) => r.keys.extras);
+  console.log(`\ncompared ${compared} shared positions on ${results.length} layers`);
+  console.log(`${extras.length} wireless-only keys kept, where the wired keymap is transparent`);
+  if (mismatches.length === 0) {
+    console.log("the two keymaps match at every shared position");
+    return true;
+  }
+  printMismatches(CORNE, mismatches);
+  return false;
+}
+
+/**
+ * Print what the wireless Sofle comparison found, under its own heading.
+ *
+ * In the lines of differences, an encoder direction counts as a position, and
+ * its name, such as `enc L cw`, says so.
+ *
+ * @param exportPath The Vial export.
+ * @param sofleKeymapPath The `sofle.keymap` file.
+ * @param results The comparison of each layer, in `LAYER_PAIRS` order.
+ * @param print True to name every wireless-only binding that the comparison
+ *   keeps, the encoder directions too.
+ * @returns True when the wireless Sofle matches at every position and every
+ *   encoder direction.
+ */
+function reportSofle(
+  exportPath: string,
+  sofleKeymapPath: string,
+  results: readonly SofleLayerResult[],
+  print: boolean,
+): boolean {
+  const mismatchesOf = (r: SofleLayerResult): Difference[] => [...r.keys.mismatches, ...r.encoders.mismatches];
+  const extrasOf = (r: SofleLayerResult): Difference[] => [...r.keys.extras, ...r.encoders.extras];
+
+  console.log(`\n${SOFLE_HEADING}`);
+  console.log(`wired:    ${exportPath}`);
+  console.log(`wireless: ${sofleKeymapPath}`);
+  if (print) {
+    for (const r of results) {
+      console.log(
+        `\n${r.layer}: ${r.keys.compared} positions and ${r.encoders.compared} encoder directions compared, ` +
+          `${mismatchesOf(r).length} differ, ${extrasOf(r).length} kept`,
+      );
+      printExtras(extrasOf(r));
+    }
+  }
+
+  const positions = results.reduce((sum, r) => sum + r.keys.compared, 0);
+  const directions = results.reduce((sum, r) => sum + r.encoders.compared, 0);
+  const mismatches = results.flatMap(mismatchesOf);
+  const extras = results.flatMap(extrasOf);
+  console.log(`\ncompared ${positions} positions and ${directions} encoder directions on ${results.length} layers`);
+  console.log(`${extras.length} wireless-only bindings kept, where the wired keymap is transparent`);
+  if (mismatches.length === 0) {
+    console.log(`the wired and the wireless ${SOFLE} match at every position and every encoder direction`);
+    return true;
+  }
+  printMismatches(SOFLE, mismatches);
+  return false;
+}
+
+/**
+ * The words that name one step that turns a layer on, such as
+ * `&mo 3 at thumb SYM on NAV` or
+ * `the conditional layer adj_layer, when NAV and SYM are on`.
+ */
+function routeText(route: LayerRoute): string {
+  if (route.kind === KEY_ROUTE) return `${REFERENCE}${route.binding} at ${route.position} on ${route.layer}`;
+  const verb = route.ifLayers.length === 1 ? "is" : "are";
+  return `the conditional layer ${route.node}, when ${route.ifLayers.join(" and ")} ${verb} on`;
+}
+
+/**
+ * Print what the comparison of the Sofle `ADJ` layer with the Corne `ADJ`
+ * layer found, and the route to the Sofle `ADJ`, under their own heading.
+ *
+ * Each line of differences on stderr starts with `Sofle ADJ` and names the
+ * binding of each keyboard, so a reader can tell it from a line of the two
+ * comparisons with the export. A route that exists stands on stdout. A route
+ * that does not exist stands on stderr, because it leaves the Bluetooth keys
+ * out of reach.
+ *
+ * @param keymapPath The `corne.keymap` file.
+ * @param sofleKeymapPath The `sofle.keymap` file.
+ * @param adj The comparison of the two `ADJ` layers.
+ * @param route The step that turns the Sofle `ADJ` on, or undefined when no
+ *   route reaches it.
+ * @returns True when the two layers match at every shared position, and a
+ *   route reaches the Sofle `ADJ`.
+ */
+function reportAdj(
+  keymapPath: string,
+  sofleKeymapPath: string,
+  adj: AdjComparison,
+  route: LayerRoute | undefined,
+): boolean {
+  const matches = adj.mismatches.length === 0;
+  console.log(`\n${ADJ_HEADING}`);
+  console.log(`${CORNE}: ${keymapPath}`);
+  console.log(`${SOFLE}: ${sofleKeymapPath}`);
+  console.log(`\ncompared ${adj.compared} shared positions on the ${ADJ_LAYER} layer`);
+  if (matches) console.log(`the ${SOFLE} ${ADJ_LAYER} and the ${CORNE} ${ADJ_LAYER} match at every shared position`);
+  if (route !== undefined) console.log(`route to the ${SOFLE} ${ADJ_LAYER}: ${routeText(route)}`);
+
+  if (!matches) {
+    console.error(
+      `\n${adj.mismatches.length} position(s) differ between the ${SOFLE} ${ADJ_LAYER} and the ${CORNE} ${ADJ_LAYER}:`,
+    );
+    for (const m of adj.mismatches) {
+      console.error(
+        `   ${SOFLE} ${ADJ_LAYER.padEnd(LAYER_WIDTH)} ${m.position.padEnd(POSITION_WIDTH)} ` +
+          `${CORNE} ${m.corne} / ${SOFLE} ${m.sofle}`,
+      );
+    }
+  }
+  if (route === undefined) {
+    console.error(
+      `\nno key and no conditional layer reaches the ${SOFLE} ${ADJ_LAYER} layer, ` +
+        "so the Bluetooth keys are out of reach",
+    );
+  }
+  return matches && route !== undefined;
+}
+
+/**
+ * Read the three keymaps and compare each wireless keymap with the wired one.
+ * Then compare the Sofle `ADJ` layer with the Corne `ADJ` layer, and look for
+ * a route to the Sofle `ADJ`.
+ *
+ * The run reads and compares everything before it prints a line. So a keymap
+ * that it cannot read or understand stops the run with one line and no half
+ * report.
+ *
+ * @param root The directory that holds `vial/`.
+ * @param keymapPath The `corne.keymap` file to compare against.
+ * @param sofleKeymapPath The `sofle.keymap` file of the wireless Sofle.
+ * @param print True to name every wireless-only binding that the comparison
+ *   keeps.
+ * @returns `EXIT_MATCH` when both wireless keymaps agree with the wired keymap
+ *   at every compared position, the two `ADJ` layers agree at every shared
+ *   position, and a route reaches the Sofle `ADJ`. `EXIT_DIFFER` when any
+ *   position differs, or when no route reaches the Sofle `ADJ`.
  * @throws If the comparison cannot be made: a directory with no export of this
  *   keyboard, a keymap of another shape, a keycode with no translation. The
  *   caller turns any of these into `EXIT_BROKEN`, which is never `EXIT_DIFFER`:
  *   a broken script must not read as parted keymaps.
  */
-function run(root: string, keymapPath: string, print: boolean): number {
+function run(root: string, keymapPath: string, sofleKeymapPath: string, print: boolean): number {
   const read = (path: string): string => readFileSync(path, "utf8");
   const exportPath = sofleExport(join(root, VIAL_DIR), read);
-  const exported = JSON.parse(read(exportPath));
+  // `JSON.parse` gives `any`. Keep it as `unknown`, so that each read of the
+  // export goes through a reader that checks its shape.
+  const exported: unknown = JSON.parse(read(exportPath));
+  const layout = vialBlock(exported, LAYOUT_BLOCK);
+  const encoderLayout = vialBlock(exported, ENCODER_LAYOUT_BLOCK);
   const keymap = parseKeymap(read(keymapPath));
+  const sofle = withContext(
+    () => parseSofleKeymap(read(sofleKeymapPath)),
+    (message) => `the wireless ${SOFLE} keymap: ${message}`,
+  );
 
-  const reached = layerReferences(exported.layout);
+  const reached = layerReferences(layout);
   if (reached.join(",") !== SOFLE_REACHABLE_LAYERS.join(",")) {
     throw new Error(
       `the wired keymap reaches layers ${reached.join(", ")}, not ${SOFLE_REACHABLE_LAYERS.join(", ")} — ` +
@@ -1051,35 +6049,26 @@ function run(root: string, keymapPath: string, print: boolean): number {
     );
   }
 
-  console.log(`wired:    ${exportPath}`);
-  console.log(`wireless: ${keymapPath}`);
+  const corneResults: LayerResult[] = LAYER_PAIRS.map(([sofleLayer, name]) => ({
+    layer: name,
+    keys: compare(name, sharedBindings(layout[sofleLayer]), keymap[name]),
+  }));
+  const sofleResults: SofleLayerResult[] = LAYER_PAIRS.map(([sofleLayer, name]) => ({
+    layer: name,
+    keys: compare(name, sofleBindings(layout[sofleLayer]), sofle.layers[name], SOFLE_POSITION_NAMES),
+    encoders: compare(
+      name,
+      vialEncoders(encoderLayout[sofleLayer]),
+      sofle.encoders[name],
+      ENCODER_NAMES,
+    ),
+  }));
+  const adj = compareAdj(keymap[ADJ_LAYER], sofle.layers[ADJ_LAYER]);
 
-  let compared = 0;
-  const mismatches: Difference[] = [];
-  const extras: Difference[] = [];
-  for (const [sofleLayer, corneName] of LAYER_PAIRS) {
-    const result = compare(corneName, sharedBindings(exported.layout[sofleLayer]), keymap[corneName]);
-    compared += result.compared;
-    mismatches.push(...result.mismatches);
-    extras.push(...result.extras);
-    if (print) {
-      console.log(`\n${corneName}: ${result.compared} compared, ${result.mismatches.length} differ, ${result.extras.length} kept`);
-      for (const e of result.extras) console.log(`   keep ${e.position.padEnd(12)} ${e.wireless}`);
-    }
-  }
-
-  console.log(`\ncompared ${compared} shared positions on ${LAYER_PAIRS.length} layers`);
-  console.log(`${extras.length} wireless-only keys kept, where the wired keymap is transparent`);
-
-  if (mismatches.length === 0) {
-    console.log("the two keymaps match at every shared position");
-    return EXIT_MATCH;
-  }
-  console.error(`\n${mismatches.length} position(s) differ:`);
-  for (const m of mismatches) {
-    console.error(`   ${m.layer.padEnd(4)} ${m.position.padEnd(12)} wired ${m.wired} / wireless ${m.wireless}`);
-  }
-  return EXIT_DIFFER;
+  const corneMatches = reportCorne(exportPath, keymapPath, corneResults, print);
+  const sofleMatches = reportSofle(exportPath, sofleKeymapPath, sofleResults, print);
+  const adjMatches = reportAdj(keymapPath, sofleKeymapPath, adj, sofle.adjRoute);
+  return corneMatches && sofleMatches && adjMatches ? EXIT_MATCH : EXIT_DIFFER;
 }
 
 /**
@@ -1108,6 +6097,8 @@ function main(): void {
         ? resolve(given.root)
         : resolve(dirname(fileURLToPath(import.meta.url)), "..");
     const keymapPath = given.keymap !== undefined ? resolve(given.keymap) : join(root, KEYMAP_PATH);
+    const sofleKeymapPath =
+      given.sofleKeymap !== undefined ? resolve(given.sofleKeymap) : join(root, SOFLE_KEYMAP_PATH);
 
     switch (given.mode) {
       case SELF_TEST_MODE:
@@ -1115,10 +6106,10 @@ function main(): void {
         process.exitCode = EXIT_MATCH;
         return;
       case CHECK_MODE:
-        process.exitCode = run(root, keymapPath, false);
+        process.exitCode = run(root, keymapPath, sofleKeymapPath, false);
         return;
       case PRINT_MODE:
-        process.exitCode = run(root, keymapPath, true);
+        process.exitCode = run(root, keymapPath, sofleKeymapPath, true);
         return;
       default:
         console.error(`unknown mode ${given.mode}`);
