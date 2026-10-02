@@ -2413,6 +2413,12 @@ interface LayerState {
   readonly layers: number;
   /** Bit N is set when layer N is locked on. A locked layer is also on. */
   readonly locks: number;
+  /**
+   * Bit N is set when a conditional layer locked layer N. ZMK keeps this in
+   * the static `layer_locked_by_conditional` of `app/src/conditional_layer.c`,
+   * so it stays across events.
+   */
+  readonly conditionalLocks: number;
 }
 
 /** One state of the keyboard in the route search. */
@@ -2490,12 +2496,12 @@ function changeLayer(state: LayerState, layer: number, on: boolean, locking: boo
   if (!locking && !on && (state.locks & layerBit(layer)) !== 0) return state;
   const layers = writeLayer(state.layers, layer, on);
   const locks = locking ? writeLayer(state.locks, layer, on) : state.locks;
-  return layers === state.layers && locks === state.locks ? state : { layers, locks };
+  return layers === state.layers && locks === state.locks ? state : { ...state, layers, locks };
 }
 
 /** The text that names a layer state, to find a state that comes back. */
 function layerStateKey(state: LayerState): string {
-  return `${state.layers}/${state.locks}`;
+  return `${state.layers}/${state.locks}/${state.conditionalLocks}`;
 }
 
 /** The names of the layers whose bit is set, such as `{NAV, SYM}`. */
@@ -2505,19 +2511,24 @@ function layerStateText(layers: number, names: readonly string[]): string {
 
 /**
  * Apply the conditional layers after a change of the layer state, as
- * `layer_state_changed_listener` in `app/src/conditional_layer.c` of ZMK `v0.3`
- * does.
+ * `layer_state_changed_listener` in `app/src/conditional_layer.c` of ZMK
+ * `5b51501` does.
  *
- * A pass first finds the then-layers that must be on. A then-layer must be on
- * when any conditional layer with that then-layer has each of its if-layers on
- * in the raw layer state. Then the pass turns each then-layer on or off, in
- * ascending order. So a conditional layer also turns its then-layer off again
- * after a key turns it on. Each change raises a new event, so the passes
- * repeat until a pass changes nothing.
+ * A pass first reads each conditional layer, in file order. A then-layer must
+ * be on when any conditional layer with that then-layer has each of its
+ * if-layers on in the raw layer state. A then-layer is locked by a conditional
+ * layer when each of its if-layers is locked in the raw lock state, and the
+ * pass keeps this in `conditionalLocks`. Then the pass visits each then-layer,
+ * in ascending order, and reads the live state, which its own changes move.
+ * A layer that must be on turns on when it is off, or when it must lock and is
+ * not locked. A layer that must be off turns off when it is on and not locked,
+ * or when its conditional lock is set. Then the pass clears the conditional
+ * lock of that layer. Each change raises a new event, so the passes repeat
+ * until a pass changes neither the layers nor the locks.
  *
  * @param state The layer state just after the change.
  * @param rules The layers and the conditional layers of the keymap.
- * @returns The layer state after the last pass.
+ * @returns The layer state after the last pass, with its conditional locks.
  * @throws If a pass gives a layer state that an earlier pass gave. A pass
  *   follows from its layer state alone, so ZMK then loops without end, and the
  *   script cannot answer.
@@ -2525,13 +2536,25 @@ function layerStateText(layers: number, names: readonly string[]): string {
 function settleConditionalLayers(state: LayerState, rules: LayerRules): LayerState {
   const seen = new Set<string>([layerStateKey(state)]);
   for (let current = state; ; ) {
-    const wanted = new Set(rules.conditionals.filter((c) => bitsSet(current.layers, c.ifLayers)).map((c) => c.thenLayer));
-    let next = current;
-    for (const layer of rules.thenLayers) {
-      const on = wanted.has(layer);
-      if (on !== layerActive(next.layers, layer)) next = changeLayer(next, layer, on, false);
+    let conditionalLocks = current.conditionalLocks;
+    const wanted = new Set<number>();
+    for (const c of rules.conditionals) {
+      if (bitsSet(current.layers, c.ifLayers)) wanted.add(c.thenLayer);
+      if (bitsSet(current.locks, c.ifLayers)) conditionalLocks |= layerBit(c.thenLayer);
     }
-    if (next.layers === current.layers && next.locks === current.locks) return current;
+    let next: LayerState = { ...current, conditionalLocks };
+    for (const layer of rules.thenLayers) {
+      const locking = (next.conditionalLocks & layerBit(layer)) !== 0;
+      const active = layerActive(next.layers, layer);
+      const locked = layerLocked(next.locks, layer);
+      if (wanted.has(layer)) {
+        if (!active || (locking && !locked)) next = changeLayer(next, layer, true, locking);
+      } else {
+        if (active && (!locked || locking)) next = changeLayer(next, layer, false, locking);
+        next = { ...next, conditionalLocks: next.conditionalLocks & ~layerBit(layer) };
+      }
+    }
+    if (next.layers === current.layers && next.locks === current.locks) return next;
     if (seen.has(layerStateKey(next))) {
       throw new Error(
         `the conditional layers never settle from the layer state ${layerStateText(state.layers, rules.names)}: ` +
@@ -2762,7 +2785,7 @@ function routeTo(keymap: KeymapTree, target: string, names: readonly string[]): 
     };
   };
 
-  const start: SearchState = { layers: 0, locks: 0, held: [] };
+  const start: SearchState = { layers: 0, locks: 0, conditionalLocks: 0, held: [] };
   const queue: SearchState[] = [start];
   const seen = new Set<string>([searchStateKey(start)]);
   const visit = (state: SearchState): void => {
@@ -5527,7 +5550,7 @@ function selfTest(): void {
     conditionals: [{ node: "nav_sym", ifLayers: [1], thenLayer: 2 }],
     thenLayers: [2],
   };
-  let lockState: LayerState = { layers: 0, locks: 0 };
+  let lockState: LayerState = { layers: 0, locks: 0, conditionalLocks: 0 };
   for (const layer of [1, 2, 1]) lockState = pressLayerKey(lockState, togKey(layer), lockRules);
   assert.equal(
     layerStateText(lockState.layers, lockRules.names),
