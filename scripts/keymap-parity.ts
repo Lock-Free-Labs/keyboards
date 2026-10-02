@@ -54,8 +54,11 @@
  * route is a sequence of presses and releases that turns `ADJ` on. The search
  * follows the layer state of ZMK. A key resolves from the highest layer that is
  * on, a key that is held cannot be pressed again, and the conditional layers
- * settle after each change. The layer keys are `&mo`, `&lt`, `&tog`, `&to`,
- * and `&sl`. The wireless Sofle has no `&mo 3` key. A conditional layer turns
+ * settle after each change. The layer state has a lock for each layer, as ZMK
+ * `main` has it since zmkfirmware/zmk#2717. This model follows ZMK commit
+ * `5b51501`, the commit on ZMK `main` that `zmk-config-sofle` pins in
+ * `config/west.yml`. The layer keys are `&mo`, `&lt`, `&tog`, `&to`, and `&sl`.
+ * `&tog` and `&to` lock their layer, and `&mo` does not. The wireless Sofle has no `&mo 3` key. A conditional layer turns
  * `ADJ` on when `NAV` and `SYM` are both on, so the gesture is the same as on
  * the Corne. No route is a difference. The search waits after each step, which
  * defeats each combo of two or more positions. It never presses a position
@@ -201,7 +204,7 @@ const SHARED_PER_LAYER = ALPHA_ROWS.length * SOFLE_COLUMNS * 2 + LEFT_THUMBS.len
  * Source: `layouts.LAYOUT.layout[].matrix` in
  * `vial-qmk/keyboards/sofle/rev1/keyboard.json`. The QMK `LAYOUT` lists the 60
  * cells in the order of the `default_transform` of the `sofle` shield of ZMK
- * `v0.3`, so layout index i is ZMK binding position i. Each line below is one
+ * `5b51501`, so layout index i is ZMK binding position i. Each line below is one
  * row of the keymap, left half first. Position 42 (`[4, 5]`) and position 43
  * (`[9, 5]`) are the left and the right encoder push. ZMK puts them in the
  * middle of the bottom row of letters, as `RC(4,5) RC(4,6)`.
@@ -1915,7 +1918,7 @@ interface BuiltInSensorBehavior extends Omit<SensorBehavior, "where"> {
  * writes them.
  *
  * `inc_dec_kp` comes from `app/dts/behaviors/sensor_rotate_key_press.dtsi` at
- * ZMK `v0.3`: the node `/behaviors/enc_key_press`, with the labels
+ * ZMK `5b51501`: the node `/behaviors/enc_key_press`, with the labels
  * `inc_dec_kp` and `inc_dec_cp`. It is a `zmk,behavior-sensor-rotate-var` node
  * with `bindings = <&kp>, <&kp>`. So `&inc_dec_kp A B` sends `kp A` clockwise
  * and `kp B` counterclockwise. ZMK keeps `inc_dec_cp` as an old label of the
@@ -2101,7 +2104,7 @@ function rotation(words: readonly string[], tree: Devicetree): string[] {
  *
  * The `sensor-bindings` property holds one binding for each encoder, the left
  * encoder first, as the shield lists them in `sensors`. A layer with no such
- * property is transparent for both encoders: `app/src/keymap.c` of ZMK `v0.3`
+ * property is transparent for both encoders: `app/src/keymap.c` of ZMK `5b51501`
  * skips a layer whose sensor binding has no behavior.
  *
  * @param layer The layer node.
@@ -2162,9 +2165,11 @@ interface LayerBehavior {
 /**
  * The layer behaviors of ZMK, by label, with the count of parameters that
  * each one takes and what it does. The first parameter of each one is the
- * layer. ZMK `v0.3` defines them in `app/dts/behaviors/`: `&mo` (momentary
+ * layer. ZMK `5b51501` defines them in `app/dts/behaviors/`: `&mo` (momentary
  * layer), `&lt` (layer tap), `&tog` (toggle layer), `&to` (to layer), and `&sl`
- * (sticky layer).
+ * (sticky layer). `&tog` and `&to` carry the `locking` property by default,
+ * and `&mo` does not. So `&tog` and `&to` lock their layer, and `lockingAction`
+ * says which action does.
  */
 const LAYER_BEHAVIORS: ReadonlyMap<string, LayerBehavior> = new Map<string, LayerBehavior>([
   ["mo", { parameters: 1, action: MOMENTARY }],
@@ -2322,7 +2327,7 @@ function readConditionalLayers(tree: Devicetree, layerOf: IndexResolver): Condit
  * `compatible = "zmk,combos"`, in a root block of the file. The
  * `key-positions` of each one names its positions. `resolveCells` reads it.
  *
- * ZMK `v0.3` fires a combo when each of its positions is down
+ * ZMK `5b51501` fires a combo when each of its positions is down
  * (`position_state_down` in `app/src/combo.c`). So a combo of one position
  * fires at its press, and the keymap never sees the press. No wait changes
  * this. A combo of two or more positions fires only when its presses come
@@ -2444,7 +2449,7 @@ function layerBit(layer: number): number {
 
 /**
  * Say whether a layer is on for a key, as `zmk_keymap_layer_active` in
- * `app/src/keymap.c` of ZMK `v0.3` says: its bit is set, or it is the default
+ * `app/src/keymap.c` of ZMK `5b51501` says: its bit is set, or it is the default
  * layer.
  */
 function layerActive(layers: number, layer: number): boolean {
@@ -2477,8 +2482,14 @@ function bitsSet(layers: number, wanted: readonly number[]): boolean {
 }
 
 /**
- * Write the bit of one layer, as `set_layer_state` in `app/src/keymap.c` of ZMK
- * `v0.3` does. It refuses to turn the default layer off.
+ * Write the bit of one layer in a bit set, as `set_layer_state` in
+ * `app/src/keymap.c` of ZMK `5b51501` does. It refuses to turn the default
+ * layer off. `changeLayer` adds the rules of the locks.
+ *
+ * @param bits The bit set, such as the layers or the locks.
+ * @param layer The layer to write.
+ * @param on The new value of the bit.
+ * @returns The bit set with the new bit.
  */
 function writeLayer(layers: number, layer: number, on: boolean): number {
   if (layer === BASE_LAYER && !on) return layers;
@@ -2630,7 +2641,8 @@ function releaseLayerKey(state: LayerState, key: LayerKey, rules: LayerRules): L
 
 /**
  * Find the binding that a press of one position invokes, as
- * `zmk_keymap_position_state_changed` in `app/src/keymap.c` of ZMK `v0.3` does:
+ * `zmk_keymap_position_state_changed` in `app/src/keymap.c` of ZMK `5b51501`
+ * does:
  * the first binding that is not `&trans`, from the highest layer that is on
  * down to layer 0.
  *
@@ -2666,24 +2678,28 @@ function searchStateKey(state: SearchState): string {
  * the target layer on. The search visits the states of the keyboard breadth
  * first. A state is the layer state of ZMK and the keys that are held down,
  * each with the layer key that its press found. The rules come from the source
- * of ZMK `v0.3`:
+ * of ZMK `5b51501`:
  *
  * - The layer state starts empty, and no key is held. Layer 0 is the default
  *   layer. A key resolves through it always, and `set_layer_state` refuses to
  *   turn it off. But the conditional layers read the raw layer state, so they
- *   see layer 0 on only after a key turns it on.
+ *   see layer 0 on only after a key turns it on. The layer state also holds a
+ *   lock bit for each layer. `changeLayer` gives the rules of the locks: a
+ *   change that does not lock cannot turn a locked layer off.
  * - A press resolves its position from the highest layer that is on, down
  *   through `&trans`. `resolveLayerKey` gives the rule. The search presses only
  *   a position that resolves to a layer key, because another key changes no
  *   layer. It does not press a key that is held, or a position that a combo of
  *   one position takes. `readComboPositions` gives the rule.
- * - `&mo N` turns N on at the press and off at the release. `&lt N KEY` does
+ * - `&mo N` turns N on at the press and off at the release, without a lock.
+ *   `&lt N KEY` does
  *   the same when it is held past its tapping term, because its hold binding
  *   is `&mo`. `&sl N` is a sticky key whose binding is `&mo`, and the search
  *   models it as `&mo N`.
- * - `&tog N` turns N off when it is on, and on when it is off. `&to N` turns
- *   each layer off, and then turns N on. The search taps each one, because a
- *   hold only blocks its position. `pressLayerKey` gives the rules.
+ * - `&tog N` turns N off when it is on and locked, and on with a lock
+ *   otherwise. So it locks a layer that a held `&mo` turned on. `&to N` turns
+ *   each layer off, and then turns N on with a lock. The search taps each one,
+ *   because a hold only blocks its position. `pressLayerKey` gives the rules.
  * - After each change of the layer state, the conditional layers settle.
  *   `settleConditionalLayers` gives the rules.
  *
@@ -2698,8 +2714,9 @@ function searchStateKey(state: SearchState): string {
  * one position fires at its press, and no wait changes this. So the search
  * never presses its position. Thus the search never gives a false route, which
  * would pass a keymap whose Bluetooth keys are out of reach. This is true for
- * the layer behaviors with the properties that ZMK gives them. The search does
- * not read a reference override such as `&sl { lazy; };`. ZMK also holds a
+ * the layer behaviors with the properties that ZMK gives them, such as
+ * `locking`. The search does not read a reference override such as
+ * `&sl { lazy; };` or `&tog { /delete-property/ locking; };`. ZMK also holds a
  * limited count of hold-taps and sticky keys at the same time, such as
  * `CONFIG_ZMK_BEHAVIOR_STICKY_KEY_MAX_HELD`, and the search does not count
  * them.
