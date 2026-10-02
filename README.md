@@ -84,16 +84,19 @@ remote points to the vendor. Thus a vendor fix can merge in.
 - Each half has one encoder. The right half has an Azoteq TPS43 trackpad.
 - The Bluetooth name is `SofleWireless`.
 - ZMK Studio is on, and only the **left** half talks to it over USB.
-- ZMK stays on the `v0.3` tag, so `build.yaml` names the board `nice_nano_v2`.
-  `v0.3` is older than the board names of Zephyr 4.1. The Corne follows ZMK
-  `main`, and that is why the two board names differ.
+- ZMK is `main`, pinned at `5b51501`, the merge of zmkfirmware/zmk#3110. That
+  commit stops the freeze of the right half. `config/west.yml` and the workflow
+  name the same hash. `build.yaml` names the board `nice_nano@2.0.0//zmk`, as
+  the Corne does. The Corne follows the `main` branch and pins no commit.
 - GitHub Actions builds `sofle_left`, `sofle_right`, and `settings_reset`.
   I do not build it on this machine.
 - The keymap is `config/sofle.keymap`. The options are `config/sofle.conf`.
 
 The keymap runs on the left half, which is the central half. So a keymap change
 needs a flash of the left half only. Flash the right half only when its
-trackpad fails the test before the flash.
+trackpad fails the test before the flash, or when the ZMK pin moves. A move of
+the pin needs a flash of both halves, the left half first, because the two
+halves must run the same ZMK.
 
 CAUTION: DO NOT FLASH `settings_reset` FOR A KEYMAP CHANGE.
 IT ERASES THE PAIRING BETWEEN THE HALVES, AND EACH PAIRING WITH A COMPUTER.
@@ -238,14 +241,16 @@ So the script compares the Sofle `ADJ` layer with the Corne `ADJ` layer, at the
 42 positions that the two share. This comparison is strict: each position where
 the two layers hold different bindings is a difference. Then the script looks
 for a route to the Sofle `ADJ`: a sequence of presses and releases that turns
-`ADJ` on. The search follows the layer state of ZMK. A key resolves from the
-highest layer that is on, a held key cannot be pressed again, and the
-conditional layers settle after each change. The search waits after each step,
-which defeats each combo of two or more positions, and it never presses a
-position that a combo of one position takes. So a route that it finds is real.
-The search can miss a route, such as a layer key in the bindings of a combo,
-and then the check fails loudly. No route is a difference, because the
-Bluetooth keys are then out of reach.
+`ADJ` on. The search follows the layer state of ZMK `5b51501`, the commit that
+the wireless Sofle pins. A key resolves from the highest layer that is on, a
+held key cannot be pressed again, and the conditional layers settle after each
+change. `&tog` and `&to` lock their layer, and a release of `&mo` cannot turn a
+locked layer off. The search waits after each step, which defeats each combo
+of two or more positions, and it never presses a position that a combo of one
+position takes. So a route that it finds is real. The search can miss a route,
+such as a layer key in the bindings of a combo, and then the check fails
+loudly. No route is a difference, because the Bluetooth keys are then out of
+reach.
 
 Three repositories hold the parts of that rule, and none of them can see the
 others. This script reads all three and reports every position where they part.
