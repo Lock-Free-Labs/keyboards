@@ -54,11 +54,12 @@
  * route is a sequence of presses and releases that turns `ADJ` on. The search
  * follows the layer state of ZMK. A key resolves from the highest layer that is
  * on, a key that is held cannot be pressed again, and the conditional layers
- * settle after each change. The layer state has a lock for each layer, as ZMK
- * `main` has it since zmkfirmware/zmk#2717. This model follows ZMK commit
- * `5b51501`, the commit on ZMK `main` that `zmk-config-sofle` pins in
+ * settle after each change. The layer state of ZMK `main` holds a lock for
+ * each layer, because zmkfirmware/zmk#2717 added it. This model follows ZMK
+ * commit `5b51501`, the commit on ZMK `main` that `zmk-config-sofle` pins in
  * `config/west.yml`. The layer keys are `&mo`, `&lt`, `&tog`, `&to`, and `&sl`.
- * `&tog` and `&to` lock their layer, and `&mo` does not. The wireless Sofle has no `&mo 3` key. A conditional layer turns
+ * `&tog` and `&to` lock their layer, and `&mo` does not. The wireless Sofle
+ * has no `&mo 3` key. A conditional layer turns
  * `ADJ` on when `NAV` and `SYM` are both on, so the gesture is the same as on
  * the Corne. No route is a difference. The search waits after each step, which
  * defeats each combo of two or more positions. It never presses a position
