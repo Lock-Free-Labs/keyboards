@@ -59,13 +59,13 @@
  * commit `5b51501`, the commit on ZMK `main` that `zmk-config-sofle` pins in
  * `config/west.yml`. The layer keys are `&mo`, `&lt`, `&tog`, `&to`, and `&sl`.
  * `&tog` and `&to` lock their layer, and `&mo` does not. The wireless Sofle
- * has no `&mo 3` key. A conditional layer turns
- * `ADJ` on when `NAV` and `SYM` are both on, so the gesture is the same as on
- * the Corne. No route is a difference. The search waits after each step, which
- * defeats each combo of two or more positions. It never presses a position
- * that a combo of one position takes. So it never gives a false route. It can
- * give a false "no route", for example when a layer key stands inside a
- * behavior or in the bindings of a combo. `routeTo` gives the details.
+ * has no `&mo 3` key. A conditional layer turns `ADJ` on when `NAV` and `SYM`
+ * are both on, so the gesture is the same as on the Corne. No route is a
+ * difference. The search waits after each step, which defeats each combo of two
+ * or more positions. It never presses a position that a combo of one position
+ * takes. So it never gives a false route. It can give a false "no route", for
+ * example when a layer key stands inside a behavior or in the bindings of a
+ * combo. `routeTo` gives the details.
  *
  * The script compares the keymap only. It reads no timing value from either
  * side. The Sofle timing lives in the `settings` and `tap_dance` blocks of the
@@ -2643,9 +2643,8 @@ function releaseLayerKey(state: LayerState, key: LayerKey, rules: LayerRules): L
 /**
  * Find the binding that a press of one position invokes, as
  * `zmk_keymap_position_state_changed` in `app/src/keymap.c` of ZMK `5b51501`
- * does:
- * the first binding that is not `&trans`, from the highest layer that is on
- * down to layer 0.
+ * does: the first binding that is not `&trans`, from the highest layer that is
+ * on down to layer 0.
  *
  * @param layers The layer state at the press.
  * @param position The binding position.
@@ -2693,10 +2692,9 @@ function searchStateKey(state: SearchState): string {
  *   layer. It does not press a key that is held, or a position that a combo of
  *   one position takes. `readComboPositions` gives the rule.
  * - `&mo N` turns N on at the press and off at the release, without a lock.
- *   `&lt N KEY` does
- *   the same when it is held past its tapping term, because its hold binding
- *   is `&mo`. `&sl N` is a sticky key whose binding is `&mo`, and the search
- *   models it as `&mo N`.
+ *   `&lt N KEY` does the same when it is held past its tapping term, because
+ *   its hold binding is `&mo`. `&sl N` is a sticky key whose binding is `&mo`,
+ *   and the search models it as `&mo N`.
  * - `&tog N` turns N off when it is on and locked, and on with a lock
  *   otherwise. So it locks a layer that a held `&mo` turned on. `&to N` turns
  *   each layer off, and then turns N on with a lock. The search taps each one,
