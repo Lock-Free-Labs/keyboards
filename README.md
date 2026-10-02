@@ -84,19 +84,19 @@ remote points to the vendor. Thus a vendor fix can merge in.
 - Each half has one encoder. The right half has an Azoteq TPS43 trackpad.
 - The Bluetooth name is `SofleWireless`.
 - ZMK Studio is on, and only the **right** half talks to it over USB.
-- ZMK is `main`, pinned at `5b51501` (#9). `build.yaml` names the board
-  `nice_nano@2.0.0//zmk`, as the Corne does. The Corne follows the `main`
-  branch with no pin.
+- ZMK is `main`, pinned at `5b51501` (timmattison/keyboards#9). `build.yaml`
+  names the board `nice_nano@2.0.0//zmk`, as the Corne does. The Corne follows
+  the `main` branch with no pin.
 - GitHub Actions builds `sofle_left`, `sofle_right`, and `settings_reset`.
   I do not build it on this machine.
 - The keymap is `config/sofle.keymap`. The options are `config/sofle.conf`.
 
-The right half is the central half (#15). It holds the trackpad and runs the
-keymap, so the trackpad events go to the computer directly. A keymap change or
-a trackpad change thus needs a flash of the right half only. After a move of
-the ZMK pin, flash both halves with files of the same build, the right half
-first. After a change of the left half, flash the left half. Before #15, the
-left half was the central half.
+The right half is the central half (timmattison/keyboards#15). It holds the
+trackpad and runs the keymap, so the trackpad events go to the computer
+directly. A keymap change or a trackpad change thus needs a flash of the right
+half only. After a move of the ZMK pin, flash both halves with files of the
+same build, the right half first. After a change of the left half, flash the
+left half. Before timmattison/keyboards#15, the left half was the central half.
 
 CAUTION: DO NOT FLASH `settings_reset` FOR A KEYMAP CHANGE.
 IT ERASES THE PAIRING BETWEEN THE HALVES, AND EACH PAIRING WITH A COMPUTER.
