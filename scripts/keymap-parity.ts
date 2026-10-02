@@ -5620,10 +5620,9 @@ function selfTest(): void {
       "layers {NAV, SYM}, locks {NAV, SYM}, conditionalLocks {SYM}",
     ],
     [
-      // MUTATION: a conditional layer that does not clear its conditional lock
-      // when it turns SYM off leaves the lock, and the later &tog 2 turns SYM
-      // off and not on.
-      "the release of &mo 1 clears the conditional lock, so &tog 2 before it locks SYM",
+      // MUTATION: a conditional layer that keeps its conditional lock after it
+      // turns SYM off turns SYM off again at the release of &mo 1.
+      "the second &tog 1 clears the conditional lock of SYM, so SYM stays on with the lock of &tog 2 after the release of &mo 1",
       lockRules,
       [
         ["press", TOGGLE, 1],
