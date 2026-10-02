@@ -472,30 +472,56 @@ flash of the right half.
 
 ## Procedure: get the firmware
 
-Do these steps from the root of a checkout of this repository. For a branch
-that is not merged, write its name in place of `main`.
+`scripts/get-firmware.ts` gets the firmware of a branch from GitHub Actions.
+Do these steps in a checkout of this repository, on the branch to flash. A
+worktree is a checkout too.
 
-1. Push the change to GitHub. The Actions workflow builds the three files.
-2. Find the newest green run and the short hash of its commit:
+1. Push the branch to GitHub. The Actions workflow builds the three files.
+2. Wait for the build. `gh run watch` shows it, and it stops when the build
+   ends. A build takes about 3 to 4 minutes.
+3. Run `./scripts/get-firmware.ts`.
+4. Read the last line that the tool prints. It states whether this firmware
+   holds the commit that the checkout stands on.
 
-   ```sh
-   gh run list -R timmattison/zmk-config-sofle --branch main --status success --limit 1 \
-     --json databaseId,headSha --jq '.[0] | "\(.databaseId) \(.headSha[0:7])"'
-   ```
+| Command | Result |
+| --- | --- |
+| `./scripts/get-firmware.ts` | Get the newest green firmware of the branch of the checkout |
+| `./scripts/get-firmware.ts --branch main` | Get the newest green firmware of `main`, from any checkout |
+| `./scripts/get-firmware.ts --self-test` | Run the tests for the tool itself |
 
-   The command prints the run and the short hash, for example
-   `36655846388 8db1882`.
-3. Compare the short hash with `git rev-parse --short HEAD`. If they differ, the
-   newest green build does not hold your commit. Wait for its build, or read
-   its run with `gh run list -R timmattison/zmk-config-sofle --limit 3`.
-4. Download the firmware into a directory that names the commit:
+The tool writes the three files into `firmware/<date>-<short hash>/` of the
+checkout, under short names. It points `firmware/latest` at that directory.
 
-   ```sh
-   gh run download <run> -R timmattison/zmk-config-sofle -n firmware -D firmware/<short hash>
-   ```
+| The tool writes | ZMK wrote | Flash it to |
+| --- | --- | --- |
+| `sofle_left.uf2` | `sofle_left-nice_nano@2.0.0__zmk-zmk.uf2` | The left half |
+| `sofle_right.uf2` | `sofle_right-nice_nano@2.0.0__zmk-zmk.uf2` | The right half, only for a change that acts on the right half |
+| `settings_reset.uf2` | `settings_reset-nice_nano@2.0.0__zmk-zmk.uf2` | Nothing, for a firmware change. It erases every pairing. |
 
-5. Make sure that `firmware/<short hash>/` holds the three files of
-   [Build targets](#build-targets).
+`MANIFEST.md` in each directory holds the whole commit hash, the commit
+subject, the branch, the run, the SHA-256 of each file, and the two flash
+cautions. Thus no `.uf2` file here is a firmware of unknown age. It also keeps
+the name that ZMK wrote for each file, and that name tells which ZMK the file
+holds.
+
+The tool reads the build jobs of each run, and it reads them alone. A red test
+of the tool thus never hides good firmware. When the newest run of the branch
+still builds, the tool gets the newest green run before it. It then prints a
+line for each newer run. Wait for the build, and run the tool again.
+
+The tool skips the run of a pull request. That run builds a merge commit of the
+branch and its base, not the commit of the branch. The tool takes the runs of a
+push or of a manual dispatch alone.
+
+A detached HEAD names no branch, so the tool then needs `--branch`. A branch
+with no run stops the tool, and the message says to push it.
+
+`firmware/latest` is a link, and the tool replaces a link alone. A directory of
+that name stops the run, because a firmware directory that a person built by
+hand is a thing to keep.
+
+The tool is a copy of `scripts/get-firmware.ts` in `zmk-config-corne`. This
+copy adds the branch. A fix to a part that both copies share belongs in both.
 
 Git tracks none of it. `.gitignore` keeps `firmware/` out.
 
@@ -509,6 +535,18 @@ gh run download 36633652406 -R timmattison/zmk-config-sofle -n firmware -D firmw
 GitHub deletes the artifact of that run on 2026-12-28. Nobody knows if its left
 file is the same file that came on the board. It holds the vendor keymap all
 the same.
+
+Before the flash of the move to ZMK `main`, also download the `v0.3` build of
+`6ff5669`. It lets you go back to `v0.3`. The tool cannot get this build. The
+tool takes the newest green run of a branch, and `main` moved past `6ff5669`.
+
+```sh
+gh run download 36797392166 -R timmattison/zmk-config-sofle -n firmware -D firmware/6ff5669
+```
+
+The command keeps the file names that ZMK wrote, and it writes no `MANIFEST.md`.
+In a checkout that already holds `firmware/6ff5669/`, skip the command. GitHub
+deletes the artifact of that run on 2026-12-30.
 
 ## Procedure: the test before the flash
 
@@ -654,7 +692,7 @@ CONNECT ONE HALF AT A TIME, AND FLASH `sofle_left` TO THE LEFT HALF ONLY.
 1. Do the test before the flash, and record the result. For the move to ZMK
    `main`, also do the baseline of
    [the freeze test](#procedure-the-freeze-test), and record the result.
-2. Get the firmware.
+2. [Get the firmware](#procedure-get-the-firmware).
 3. Turn on both halves.
 4. Connect the left half to the computer with a USB cable.
 5. Double-tap the reset button of the left half.
@@ -662,7 +700,7 @@ CONNECT ONE HALF AT A TIME, AND FLASH `sofle_left` TO THE LEFT HALF ONLY.
 7. Copy the left file to that drive:
 
    ```sh
-   cp firmware/<short hash>/sofle_left-nice_nano@2.0.0__zmk-zmk.uf2 /Volumes/NICENANO/
+   cp firmware/latest/sofle_left.uf2 /Volumes/NICENANO/
    ```
 
 8. Wait for the drive to close. macOS can show a message that the disk did not
@@ -679,6 +717,8 @@ The computer keeps its pairing. Its Bluetooth menu can show the old name
 To go back to `v0.3`, flash `firmware/6ff5669/sofle_left-nice_nano_v2-zmk.uf2`
 to the left half, and `firmware/6ff5669/sofle_right-nice_nano_v2-zmk.uf2` to the
 right half. Keep `firmware/6ff5669/` until the board tests pass.
+[Get the firmware](#procedure-get-the-firmware) gives the command that
+writes `firmware/6ff5669/`.
 
 To go back to the vendor keymap, flash
 `sofle_left nice_view_adapter nice_view-nice_nano_v2-zmk.uf2` from
@@ -705,7 +745,7 @@ Do this procedure in these cases:
 6. Copy the right file to that drive:
 
    ```sh
-   cp firmware/<short hash>/sofle_right-nice_nano@2.0.0__zmk-zmk.uf2 /Volumes/NICENANO/
+   cp firmware/latest/sofle_right.uf2 /Volumes/NICENANO/
    ```
 
 7. Wait for the right half to restart and to connect to the left half.

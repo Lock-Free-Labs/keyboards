@@ -2,6 +2,28 @@ name: Build ZMK firmware
 on: [push, pull_request, workflow_dispatch]
 
 jobs:
+  tool-test:
+    name: The tests of get-firmware.ts
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # This job runs the tests of the tool, and it runs no download. A
+      # download needs the API, a token, and a disk. A broken tool is what this
+      # job catches.
+      - name: Test the tool
+        run: npx --yes tsx scripts/get-firmware.ts --self-test
+
+  # This job does not wait for the tests of the tool. A red test of the tool
+  # must never stop me from getting firmware. scripts/get-firmware.ts obeys the
+  # same rule when it picks a run to download: it reads the build jobs, and it
+  # reads them alone.
   build:
     # The same hash as the zmk project in config/west.yml. Then the build tools
     # match the source. With @main, a new ZMK commit can change the build with
