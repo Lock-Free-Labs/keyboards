@@ -43,9 +43,9 @@ press-and-hold drag, pinch-to-zoom, and 4-direction swipes all work out of the
 box. If the cursor is inverted or the axes are swapped once you flash it,
 adjust the `switch-xy` / `invert-x` / `invert-y` / `invert-scroll-y` properties
 in `config/sofle_right.overlay` to match how the module ends up mounted.
-Swipe/zoom shortcuts default to Windows/Linux-style bindings; comment out the
-`TRACKPAD_WIN_MODE` define at the top of `config/sofle_left.overlay` for
-macOS-style shortcuts instead.
+The swipe and zoom gestures send macOS shortcuts by default. For the Windows and
+Linux shortcuts, remove the `//` before `#define TRACKPAD_WIN_MODE` at the top
+of `config/tps43-listener.dtsi`.
 
 
 ## Bluetooth

@@ -924,8 +924,9 @@ const GREEN_JOBS: readonly Job[] = [
 /** The job that builds the left half on ZMK `main`. Its board holds `//`. */
 const MAIN_LEFT_JOB = "build / Build (nice_nano@2.0.0//zmk, sofle_left, studio-rpc-usb-uart)";
 
-// Run 37017107866 gave the five `build /` jobs. `The tests of get-firmware.ts`
-// is the job that `build.yml` of this repository adds beside them.
+// Run 37017107866 gave the five `build /` jobs. At that run, the job beside
+// them had the name `The tests of get-firmware.ts`. `build.yml` now names it
+// `The tests of the scripts`. The tool reads the `build /` jobs alone.
 const MAIN_GREEN_JOBS: readonly Job[] = [
   { name: "The tests of get-firmware.ts", conclusion: "success" },
   { name: "build / Fetch Build Keyboards", conclusion: "success" },

@@ -200,7 +200,7 @@ is full, it discards the oldest event.
 
 ### The trackpad gestures send macOS shortcuts
 
-`config/sofle_left.overlay` turns the trackpad events into mouse movement,
+`config/tps43-listener.dtsi` turns the trackpad events into mouse movement,
 scroll, zoom, and swipe keys. The line `#define TRACKPAD_WIN_MODE` is a
 comment, because I use macOS. Thus swipe and zoom send the shortcuts of the
 `#else` branches:
@@ -241,14 +241,14 @@ and `zmk-input-zoom` acts on the left half.
 | Module | Pin | Purpose |
 | --- | --- | --- |
 | `beekeeb/zmk_driver_azoteq` | `c329f309b7481e5723603550b15f48e24d0c8a6a`, "Add three_finger_swipe throttle", 2026-07-11 | The TPS43 driver. It compiles into `sofle_right` only. |
-| `beekeeb/zmk-input-zoom` | `91bbe0c0e02145da50c9df798489479d28be1804`, "Initial commit", 2026-06-23 | The zoom processor of `sofle_left.overlay`. It acts on the left half. |
+| `beekeeb/zmk-input-zoom` | `91bbe0c0e02145da50c9df798489479d28be1804`, "Initial commit", 2026-06-23 | The zoom processor of `tps43-listener.dtsi`. It acts on the left half. |
 
 Both modules build on Zephyr 4.1 at these pins, as the log of run 37015940433
 shows. `tps43.c` compiles into `sofle_right`. Nobody patched a module. The first
 test of these pins on Zephyr 4.1 is that run.
 
 Each target compiles `input_processor_zoom.c`, as the log of run 37015940433
-shows. Only `config/sofle_left.overlay` has a zoom node, and the module makes a
+shows. Only `config/tps43-listener.dtsi` has a zoom node, and the module makes a
 device only for a zoom node. Thus the zoom code does nothing in `sofle_right`
 and `settings_reset`. In those two logs, the warning
 `'zoom_driver_api' defined but not used` shows this. The same warning was in the
@@ -470,6 +470,62 @@ also sets `switch-xy`. The axis properties `switch-xy`, `invert-x`, `invert-y`,
 and `invert-scroll-y` compile into the right half. A change to them needs a
 flash of the right half.
 
+### The scroll speed
+
+A two-finger movement scrolls. For each report, the driver on the right half
+sends the movement as `INPUT_REL_WHEEL`, or as `INPUT_REL_HWHEEL` when the
+movement is mostly horizontal. It multiplies the movement by
+`scroll-sensitivity` / 100 first. `config/sofle_right.overlay` sets 100, so each
+report sends all of the movement. macOS reads each unit as one click of a mouse
+wheel, and Google Maps zooms one step for each click. Thus a short movement
+zoomed the map to the end of its range.
+
+`tps43_listener` in `config/tps43-listener.dtsi` holds
+`<&zip_scroll_scaler 1 8>`, after `<&zip_xy_scaler 100 100>`. It divides each
+vertical and horizontal wheel value by 8.
+
+The processors of `tps43_listener`, in order, are `touch_stopper`,
+`zip_xy_scaler`, `zip_scroll_scaler`, `zip_zoom_mapper`, and
+`swipe_button_mapper`. `touch_stopper` is first. The driver sends
+`INPUT_BTN_TOUCH` at the first contact and at the last lift. ZMK `main` presses
+mouse button 0 for that code, and `v0.3` ignored it. Without `touch_stopper`,
+each touch holds the left button, so a cursor movement is a drag. The stopper
+binds the code to `&none`. Tap-to-click and press-and-hold still click, because
+the driver sends `INPUT_BTN_0` and `INPUT_BTN_1` for those. The case
+`tests/tps43-touch` tests that the touch code stops and that a tap and a
+two-finger tap still click.
+
+| Value | File | Now | Reason |
+| --- | --- | --- | --- |
+| Divisor | `tps43-listener.dtsi` | 8 | It passed the scroll tests of [The tests after the flash](#the-tests-after-the-flash) on 2026-10-02, on the firmware of run 37012990402. That build is ZMK `v0.3` from before the move to ZMK `main`. The board tests on a `5b51501` build are not done yet. `tests/tps43-scroll` passes on `5b51501`. Google Maps zooms at a usable speed, and a slow movement still scrolls. |
+| Multiplier | `tps43-listener.dtsi` | 1 | `scale_val` in `app/src/pointing/input_processor_scaler.c` multiplies in 16-bit math. A large multiplier can overflow. |
+| `scroll-sensitivity` | `sofle_right.overlay` | 100 | The driver divides with no remainder. A lower value gives 0 for a small movement, and the scroll then jumps. The driver default is 50. |
+
+The scaler has `track-remainders`. It keeps the part that each division
+discards, and it adds that part to the next value. Thus small movements add up,
+and a slow movement still scrolls. The listener keeps one remainder for the
+vertical wheel and one for the horizontal wheel.
+
+The scaler compiles into the left half, so a change of the divisor needs a
+flash of the left half only. A change of `scroll-sensitivity` needs a flash of
+the right half.
+
+The scaler touches neither the right encoder nor the pinch zoom. The `&msc`
+bindings of the encoder go through `msc_input_listener` of ZMK, not through
+`tps43_listener`. The pinch zoom comes as `INPUT_REL_MISC`, which
+`zip_zoom_mapper` reads.
+
+A lower scrolling speed in the macOS settings does not slow the zoom of Google
+Maps. I tried it.
+
+This repository moved to ZMK `main` at `5b51501` (timmattison/keyboards#9).
+`input_processor_scaler.c` and `scaler.dtsi` are the same at `v0.3` and at
+`5b51501`. A byte-for-byte comparison showed this. Thus the divisor result of
+the `v0.3` board test holds for the scaler. The listener that the scaler feeds
+did change. ZMK `main` presses the left button for `INPUT_BTN_TOUCH`, and
+`touch_stopper` now stops that code. The paragraph about `touch_stopper` above
+gives the details.
+
 ## Procedure: get the firmware
 
 `scripts/get-firmware.ts` gets the firmware of a branch from GitHub Actions.
@@ -548,6 +604,47 @@ The command keeps the file names that ZMK wrote, and it writes no `MANIFEST.md`.
 In a checkout that already holds `firmware/6ff5669/`, skip the command. GitHub
 deletes the artifact of that run on 2026-12-30.
 
+## Procedure: run the firmware tests
+
+The tests build the real firmware code of the left half for the `native_sim`
+board. They feed mock trackpad events to `config/tps43-listener.dtsi` and
+compare the mouse log with a saved snapshot. Each case is a directory in
+`tests/`. Thus a test shows what the listener chain does, with no flash.
+
+Run the tests before each flash. Run them again after each move of the ZMK pin
+or of a driver pin in `config/west.yml`. A ZMK change can change what the
+listener does with the same overlay.
+
+1. Start Docker. Colima works. The tests need the `docker` command.
+   Docker must share the path of the checkout. If it does not, the run stops
+   with a message that says so.
+2. Do these steps from the root of a checkout of this repository.
+3. Run `scripts/firmware-test.ts`. To run one case, add its path, for example
+   `scripts/firmware-test.ts tests/tps43-scroll`.
+4. Wait. The first run pulls the image `zmkfirmware/zmk-build-arm:4.1`
+   (about 6 GB). It also fills a Docker volume with the west workspace (a few
+   GB). Later runs reuse both.
+5. Read the result. Each case prints `PASS: tests/<name>` or
+   `FAILED: tests/<name>`. A last line gives the number of cases that passed.
+   The command exits with 0 when every case passes, and with 1 when one fails.
+6. If a case fails, read the diff above the `FAILED` line. A line that starts
+   with `-` is the expected log. A line that starts with `+` is the new log.
+   If the build fails, the script prints the last 100 lines of the build log.
+7. To write a new case, make `tests/<name>/` with `native_sim.keymap`,
+   `native_sim.conf`, and `events.patterns`. Run
+   `scripts/firmware-test.ts --accept tests/<name>` once to write
+   `keycode_events.snapshot`. Check each line of the snapshot by hand. Never use
+   `--accept` to make a failing case pass. A case fails when its snapshot is
+   missing or has no non-blank line, because such a case tests nothing.
+8. To test the script itself, run `scripts/firmware-test.ts --self-test`.
+
+The name of the Docker volume is `zmk-config-sofle-west-` and 12 hex digits of
+the hash of `config/west.yml`. A new manifest gives a new volume. Old volumes
+stay on the disk.
+
+1. List the volumes with `docker volume ls --filter name=zmk-config-sofle-west-`.
+2. Remove an old volume with `docker volume rm <name>`.
+
 ## Procedure: the test before the flash
 
 Before any flash, do a test of the trackpad and of the right half as they came.
@@ -576,6 +673,7 @@ vendor build is on the right half.
 | Date | Cursor moves | Phantom `6`, `7`, `8`, `9` | Verdict |
 | --- | --- | --- | --- |
 | 2026-09-29 | Not done yet | Not done yet | Not done yet. Do the test before the first flash. |
+| 2026-10-01 | Moves | None | Pass. The test ran before the first flash of the left half, with firmware `6ff5669`. |
 
 Add a row for each test. Keep the old rows.
 
@@ -647,11 +745,12 @@ A double-tap of the reset button opens the `NICENANO` drive of that half.
 In a ZMK split, the central (left) half runs the keymap. The
 [ZMK split docs](https://zmk.dev/docs/features/split-keyboards) say: "for keymap
 changes it will typically be enough to flash the controller of the central
-half." These changes of this port act on the left half:
+half." These changes act on the left half:
 
 - The keymap, the encoders, the Bluetooth keys, and the removed combos.
 - The Bluetooth name. Only the left half advertises to a computer.
-- The trackpad gesture mode and the swipe keys, in `sofle_left.overlay`.
+- The trackpad gesture mode and the swipe keys, in `tps43-listener.dtsi`.
+- The divisor of the trackpad scroll, in `tps43-listener.dtsi`.
 - The size of the behavior queue, in `sofle_left.conf`.
 - The build without displays.
 
@@ -783,12 +882,37 @@ Compare each key with the wired Sofle.
       release was lost. The ZMK change zmkfirmware/zmk#3110 discards the oldest
       event when its queue of 32 events is full, and a long radio fault can lose
       a release.
+- [ ] Turn the right encoder one detent at a time. Each detent scrolls one
+      unit, the same distance as one detent of the wired Sofle.
+- [ ] Open Google Maps in a browser. Move two fingers slowly up the trackpad,
+      about 1 cm. The map zooms by about one level, not to the end of its range.
+- [ ] Open a long web page. Move two fingers slowly a short distance. The page
+      scrolls. There is no dead zone.
+- [ ] Open a page that is wider than its window. Move two fingers to the left
+      and to the right. The page scrolls sideways at about the speed of the
+      vertical scroll.
+- [ ] With one finger, move the cursor over text in a text editor. The cursor
+      moves and no text gets selected.
+- [ ] Open Google Maps in a browser. A two-finger scroll zooms the map and does
+      not pan it.
 - [ ] A pinch on the trackpad zooms a browser page. Command+Minus and
       Command+Equal do this on macOS.
 - [ ] A swipe up opens Mission Control. A swipe down shows the windows of the
       front application. Press Escape after each swipe.
 - [ ] Make two or more Spaces in Mission Control. A swipe right moves one Space
       to the right. A swipe left moves one Space to the left.
+
+The scroll tests are the five checks of timmattison/keyboards#7, on the items
+above:
+
+- A slow two-finger movement of about 1 cm zooms Google Maps by about one level.
+- A slow, short two-finger movement scrolls a long web page.
+- A horizontal two-finger movement scrolls sideways at a similar speed.
+- The right encoder still sends one unit for each detent.
+- Pinch zoom and the swipes operate as before.
+
+The last check compares with the firmware before the change. It does not
+prove that a swipe right moves a Space.
 
 If the right encoder scrolls too little, set `ZMK_POINTING_DEFAULT_SCRL_VAL` to
 156 in `config/sofle.keymap`, and keep `tap-ms` at 24. A speed of 125 or more,
@@ -797,10 +921,39 @@ range. If it scrolls too much, lower the scroll speed in the Mouse settings of
 macOS. One unit each detent is the minimum, so the keymap cannot scroll less. A
 change of either value needs a flash of the left half only.
 
+One divisor sets both the Google Maps zoom and the page scroll. Set it for the
+zoom only, because that zoom is the goal of timmattison/keyboards#7. The
+divisor is the last number of `zip_scroll_scaler` in
+`config/tps43-listener.dtsi`. Keep the multiplier at 1. Divisor 1 zooms too
+fast, because that is the defect of timmattison/keyboards#7.
+
+1. Do the scroll tests. Write down the divisor on the board. Write down if
+   Google Maps zooms too fast, too slowly, or at a usable speed.
+2. If Google Maps zooms at a usable speed, go to step 5.
+3. Find F, the largest divisor that zooms too fast. Find S, the smallest
+   divisor that zooms too slowly. If S is F + 1 or less, set the divisor to S,
+   flash the left half only, and go to step 5. No integer is between F and S,
+   and a zoom that is too slow is better than the defect.
+4. If no divisor zooms too slowly, set the divisor to 2 × F. If not, set it to
+   (F + S) / 2, and round down. For example, F 8 and S 11 give 9. Flash the
+   left half only, and go to step 1.
+5. Write the last divisor and the reason in these places:
+   - The comment of `tps43_listener` in `config/tps43-listener.dtsi`.
+   - [The scroll speed](#the-scroll-speed).
+   - The row of timmattison/keyboards#7 in
+     [The history of the decisions](#the-history-of-the-decisions).
+
+If a page then scrolls too slowly, do not change the divisor. Increase the
+scroll speed in the Mouse settings of macOS. That setting also changes the
+right encoder and each mouse on the computer. No one did a test of a higher
+setting on the board. If Google Maps then zooms too fast, or the right encoder
+scrolls too much, set the earlier speed again. Then accept the slower page
+scroll.
+
 If a swipe does nothing, open System Settings > Keyboard > Keyboard Shortcuts >
 Mission Control. Turn on "Mission Control", "Application windows", "Move left a
 space", and "Move right a space". If the Space moves in the wrong direction,
-swap `LC(RIGHT)` and `LC(LEFT)` in `config/sofle_left.overlay`. If a swipe up
+swap `LC(RIGHT)` and `LC(LEFT)` in `config/tps43-listener.dtsi`. If a swipe up
 shows the application windows, swap `LC(UP)` and `LC(DOWN)`. Then flash the left
 half only.
 
@@ -857,15 +1010,16 @@ the firmware applies again. The ZMK Studio docs and `zmk_keymap_reset_settings` 
 
 ## The history of the decisions
 
-The commit messages and the issues timmattison/keyboards#4 and
-timmattison/keyboards#9 are the record.
+The commit messages and the issues of timmattison/keyboards are the record.
 
 | Source | Decision |
 | --- | --- |
 | `2d3502e` | The last vendor commit. It sets RDY to D4. This port starts here. |
 | The port, timmattison/keyboards#4 | Replace the vendor keymap with the wired Sofle keymap, take `ADJ` from the Corne, and remove the vendor combos. Remove the nice!view shields. Send macOS shortcuts from the trackpad gestures, with the Mission Control and Spaces shortcuts on the swipes. Name the keyboard `SofleWireless`. Pin the two driver modules. |
 | The move to ZMK `main`, timmattison/keyboards#9 | Move from ZMK `v0.3` to `main`, pinned at `5b51501`, to get zmkfirmware/zmk#3110. That fix stops the freeze of the right half that timmattison/keyboards#8 describes. Use the board `nice_nano@2.0.0//zmk`, and keep both driver modules and the keymap. Flash both halves, the left half first. The result of the freeze test is in [The result of the freeze test](#the-result-of-the-freeze-test). |
+| The scroll speed, timmattison/keyboards#7 | Divide the trackpad scroll by 8 on the left half, with `zip_scroll_scaler`. 8 passed the scroll tests on 2026-10-02, on the firmware of run 37012990402. That build is ZMK `v0.3` from before the move to ZMK `main`. The board tests on a `5b51501` build are not done yet. Keep `scroll-sensitivity` at 100 on the right half. Stop `INPUT_BTN_TOUCH` before the listener, because ZMK main presses the left button for it. |
 
-The port merges into `main` as one commit, so this table names no commit of
-the port branch. `git log --oneline 2d3502e..main` shows the port commit and
-each commit after it. The issue gives the reason for each decision.
+Each change merges into `main` as one commit, so this table names the issue of
+each change and no commit of its branch. `git log --oneline 2d3502e..main`
+shows the commit of each change. The issue of each row gives the reasons for
+its decisions.

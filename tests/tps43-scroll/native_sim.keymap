@@ -1,0 +1,50 @@
+/*
+ * Characterization test of the scroll divisor of the TPS43 listener.
+ *
+ * The file includes the real listener chain of the left half. The mock below
+ * takes the place of the split proxy, and it sends wheel events. The divisor
+ * is 8 with track-remainders, thus:
+ *   WHEEL 16         gives a scroll of 2.
+ *   HWHEEL 8         gives a horizontal scroll of 1.
+ *   WHEEL 3, 3 times gives 0, 0, and then 1, because the remainders add up.
+ *
+ * This case sends no touch event.
+ */
+
+#include "../../config/tps43-listener.dtsi"
+#include <dt-bindings/zmk/kscan_mock.h>
+
+/ {
+    tps43_split: tps43_split {
+        compatible = "zmk,input-mock";
+        event-startup-delay = <100>;
+        event-period = <100>;
+        events
+            = <INPUT_EV_REL INPUT_REL_WHEEL 16 1>
+            , <INPUT_EV_REL INPUT_REL_HWHEEL 8 1>
+            , <INPUT_EV_REL INPUT_REL_WHEEL 3 1>
+            , <INPUT_EV_REL INPUT_REL_WHEEL 3 1>
+            , <INPUT_EV_REL INPUT_REL_WHEEL 3 1>
+            ;
+        exit-after;
+    };
+
+    keymap {
+        compatible = "zmk,keymap";
+        label = "Default keymap";
+
+        default_layer {
+            bindings = <&none>;
+        };
+    };
+};
+
+/*
+ * The kscan mock exits the simulation when its last event ends. An empty list
+ * exits at once, before the first wheel event. This one event waits 5 seconds.
+ * The input mock above has exit-after, thus it ends the run after its last
+ * event, long before the kscan mock.
+ */
+&kscan {
+    events = <ZMK_MOCK_PRESS(0,0,5000)>;
+};
