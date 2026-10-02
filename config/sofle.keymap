@@ -79,7 +79,7 @@
         // behavior queue. The press holds the queue for tap-ms. The volume
         // taps of the left encoder wait in the same queue. With 24 ms, the
         // queue sends about 41 triggers each second, about 1.4 rotations.
-        // sofle_left.conf makes the queue large enough for about 4 rotations.
+        // sofle_right.conf makes the queue large enough for about 4 rotations.
         //
         // Do not make tap-ms longer. A long tap fills the queue. A full queue
         // can keep a press and drop its release. The page then scrolls with

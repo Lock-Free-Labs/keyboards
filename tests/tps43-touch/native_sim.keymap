@@ -7,7 +7,7 @@
  * becomes a drag. The driver sends INPUT_BTN_0 for a tap and INPUT_BTN_1 for
  * a two-finger tap, and those clicks must pass. This case proves both sides:
  * the touch code stops, and a click passes. The mock below takes the place of
- * the split proxy and sends:
+ * the trackpad and sends:
  *   one finger lands, moves by 10/5, and lifts.
  *   two fingers land, scroll by a wheel value of 16, and lift.
  *   a tap: touch down, touch up, then INPUT_BTN_0 press and release.
@@ -21,7 +21,7 @@
 #include <dt-bindings/zmk/kscan_mock.h>
 
 / {
-    tps43_split: tps43_split {
+    tps43_trackpad: tps43_trackpad {
         compatible = "zmk,input-mock";
         event-startup-delay = <100>;
         event-period = <100>;

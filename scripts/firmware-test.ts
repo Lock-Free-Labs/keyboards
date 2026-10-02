@@ -1,27 +1,35 @@
 #!/usr/bin/env -S npx tsx
 /**
- * Run the firmware tests of the trackpad in Docker, with no flash.
+ * Run the firmware tests of this repository in Docker, with no flash.
  *
  * The listener of the trackpad turns input events into mouse movement, scroll,
  * zoom, and swipes. Before this script, the only test was a flash of the
  * keyboard. A flash takes minutes, and a human must read the result. A bug in
- * the listener chain therefore had no fast test.
+ * the listener chain or in the role of a half therefore had no fast test.
  *
- * A test case is a directory under `tests/`. It is one of two kinds:
+ * A test case is a directory under `tests/`. It is one of three kinds:
  *
  * - A **snapshot case** holds `native_sim.keymap`. That is the rule of
  *   `app/run-test.sh` in ZMK. ZMK builds the real firmware code for the
  *   `native_sim` board, which runs as a program on the host. The case feeds
  *   mock input events to the code and compares the log of the run with a saved
  *   snapshot. Each snapshot case of this repository includes
- *   `config/tps43-listener.dtsi`, the same file that the left half uses. Thus a
- *   test runs the real listener chain, not a copy of it.
+ *   `config/tps43-listener.dtsi`, the same file that the central half uses.
+ *   Thus a test runs the real listener chain, not a copy of it.
  * - A **devicetree case** holds `devicetree.json`. It names a board, a shield,
  *   a compatible, and the value that each property of that node must have. The
  *   script configures the real build of the shield and reads the devicetree
  *   header that Zephyr generates. That header holds the value that the driver
  *   compiles in. Thus a case can test the trackpad settings of the right half,
  *   which no `native_sim` build can run.
+ * - A **build case** holds `build-case.json`. The file names a shield and the
+ *   Kconfig values that its build must have. The script configures that shield
+ *   with the real ZMK build (`west build --cmake-only`), with the board, the
+ *   snippet, and the CMake arguments that `build.yaml` gives the shield. It
+ *   then compares `zephyr/.config` with the expected values. Only the build
+ *   knows which half is the central half, so a build case asks the build and
+ *   reads no source text. A configure step takes a few seconds, because it
+ *   compiles nothing.
  *
  * ZMK builds and runs these tests on Linux. This script runs them in the
  * Docker image that ZMK itself uses, so it works on a Mac. The west workspace
@@ -39,7 +47,8 @@
  *   scripts/firmware-test.ts --accept [cases]   Write the new log over the
  *                                               snapshot of each snapshot case.
  *                                               Use it only to write a new
- *                                               case. A devicetree case has no
+ *                                               snapshot case. A devicetree
+ *                                               case or a build case has no
  *                                               snapshot, and runs as usual.
  *   scripts/firmware-test.ts --self-test        Run the tests of this script.
  */
@@ -69,14 +78,29 @@ const VOLUME_HASH_LENGTH = 12;
 /** The west manifest, relative to the root of the repository. */
 const MANIFEST_PATH = "config/west.yml";
 
+/** The build matrix of GitHub Actions, relative to the root of the repository. */
+const BUILD_YAML_PATH = "build.yaml";
+
 /** The directory of the test cases, relative to the root of the repository. */
 const TESTS_DIR = "tests";
 
 /** The file that makes a directory a snapshot case. This name is a ZMK rule. */
-const CASE_MARKER = "native_sim.keymap";
+const SNAPSHOT_MARKER = "native_sim.keymap";
 
 /** The file that makes a directory a devicetree case. This name is a rule of this script. */
 const DEVICETREE_MARKER = "devicetree.json";
+
+/** The file that makes a directory a build case. This name is a rule of this script. */
+const BUILD_CASE_MARKER = "build-case.json";
+
+/** The marker files of the three kinds of case, for the error messages. */
+const MARKER_LIST = `${SNAPSHOT_MARKER}, ${DEVICETREE_MARKER}, or ${BUILD_CASE_MARKER}`;
+
+/** The keys that a build case file can hold. */
+const BUILD_CASE_KEYS = ["description", "shield", "kconfig"] as const;
+
+/** The form of a Kconfig symbol name in a build case. */
+const KCONFIG_NAME = /^CONFIG_[A-Z0-9_]+$/;
 
 /** The devicetree header that a configured build writes, relative to its build directory. */
 const DEVICETREE_HEADER = "zephyr/include/generated/zephyr/devicetree_generated.h";
@@ -93,8 +117,18 @@ const HEADER_MAX_BYTES = 64 * 1024 * 1024;
 /** The mount point of the volume in the container. */
 const WORKSPACE = "/ws";
 
+/** The ZMK application, which `west build` configures for a build case. */
+const ZMK_APP_DIR = `${WORKSPACE}/zmk/app`;
+
 /** The build directory in the container. It is private to each container. */
 const BUILD_DIR = "/tmp/zmk-build";
+
+/**
+ * The shell line that makes the build directory. The shell opens the build log
+ * inside this directory. The script must stop when mkdir fails. If it does not,
+ * the error names a missing log instead of the real failure.
+ */
+const MAKE_BUILD_DIR = `mkdir -p ${BUILD_DIR} || exit 1`;
 
 /** The lock file that keeps two first runs from running `west update` together. */
 const LOCK_FILE = `${WORKSPACE}/.west-lock`;
@@ -104,6 +138,20 @@ const READY_FILE = `${WORKSPACE}/.west-ready`;
 
 /** The file in each case that holds the expected log. This name is a ZMK rule. */
 const SNAPSHOT_NAME = "keycode_events.snapshot";
+
+/** The line before the `.config` text in the output of a build case. */
+const CONFIG_BEGIN = "=== BEGIN zephyr/.config ===";
+
+/** The line after the `.config` text in the output of a build case. */
+const CONFIG_END = "=== END zephyr/.config ===";
+
+/**
+ * The Python program that turns `build.yaml` into JSON.
+ *
+ * West needs PyYAML, so the image always holds a real YAML parser. The program
+ * reads the file on standard input, so the run needs no mount.
+ */
+const YAML_TO_JSON = "import json, sys, yaml; json.dump(yaml.safe_load(sys.stdin), sys.stdout)";
 
 /**
  * The message when the manifest is not in the container.
@@ -121,6 +169,9 @@ const FAILURE_TAIL_LINES = 100;
 
 /** The name of the build log that run-test.sh writes in the build dir of a case. */
 const BUILD_LOG_NAME = "build.log";
+
+/** The most bytes that the output of one build case can hold. */
+const MAX_BUILD_OUTPUT_BYTES = 64 * 1024 * 1024;
 
 const FLAG_ACCEPT = "--accept";
 const FLAG_SELF_TEST = "--self-test";
@@ -144,10 +195,31 @@ export interface DevicetreeSpec {
   readonly properties: ReadonlyMap<string, boolean | number>;
 }
 
-/** One test case: a directory under `tests/`. */
+/**
+ * One test case: a directory under `tests/`.
+ *
+ * A build case holds no parsed file, because the run of the case reads
+ * `build-case.json` and the matrix entry of its shield.
+ */
 export type TestCase =
   | { readonly name: string; readonly kind: "snapshot" }
-  | { readonly name: string; readonly kind: "devicetree"; readonly spec: DevicetreeSpec };
+  | { readonly name: string; readonly kind: "devicetree"; readonly spec: DevicetreeSpec }
+  | { readonly name: string; readonly kind: "build" };
+
+/** The parsed `build-case.json` of one build case. */
+export interface BuildCase {
+  readonly shield: string;
+  /** Each Kconfig symbol and its expected value. `n` means that the symbol is not set. */
+  readonly kconfig: Readonly<Record<string, string>>;
+}
+
+/** The entry of the `build.yaml` matrix for one shield. */
+export interface MatrixEntry {
+  readonly board: string;
+  readonly shield: string;
+  readonly snippet: string | undefined;
+  readonly cmakeArgs: readonly string[];
+}
 
 /**
  * Find the name of the Docker volume for one manifest.
@@ -188,33 +260,40 @@ export function parseArgs(argv: readonly string[]): Options {
  *
  * A directory that holds `native_sim.keymap` is a snapshot case. A directory
  * that holds `devicetree.json` is a devicetree case, and this function parses
- * that file. Thus a bad file fails here, before any Docker run.
+ * that file. Thus a bad file fails here, before any Docker run. A directory
+ * that holds `build-case.json` is a build case. The run of that case reads
+ * its file.
  *
  * @param testsDir The absolute path of the `tests` directory.
  * @returns The cases, sorted by name.
  * @throws If the directory holds no case. A run of no test must fail, because
  *   it looks exactly like a run in which every test passed. Also if a directory
- *   holds both files, or if a `devicetree.json` is not valid.
+ *   holds more than one marker file, because only one of its kinds then runs,
+ *   or if a `devicetree.json` is not valid.
  */
 export function discoverCases(testsDir: string): TestCase[] {
   const names = existsSync(testsDir) ? readdirSync(testsDir).sort() : [];
   const found: TestCase[] = [];
   for (const name of names) {
-    const isSnapshot = existsSync(join(testsDir, name, CASE_MARKER));
+    const isSnapshot = existsSync(join(testsDir, name, SNAPSHOT_MARKER));
     const specPath = join(testsDir, name, DEVICETREE_MARKER);
     const isDevicetree = existsSync(specPath);
-    if (isSnapshot && isDevicetree) {
-      throw new Error(`${TESTS_DIR}/${name} holds both ${CASE_MARKER} and ${DEVICETREE_MARKER}: a case is one kind only`);
+    const isBuild = existsSync(join(testsDir, name, BUILD_CASE_MARKER));
+    const markers = [
+      ...(isSnapshot ? [SNAPSHOT_MARKER] : []),
+      ...(isDevicetree ? [DEVICETREE_MARKER] : []),
+      ...(isBuild ? [BUILD_CASE_MARKER] : []),
+    ];
+    if (markers.length > 1) {
+      throw new Error(`${TESTS_DIR}/${name} holds ${markers.join(" and ")}: a case is one kind only`);
     }
     if (isSnapshot) found.push({ name, kind: "snapshot" });
     else if (isDevicetree) {
       found.push({ name, kind: "devicetree", spec: parseDevicetreeSpec(readFileSync(specPath, "utf8"), specPath) });
-    }
+    } else if (isBuild) found.push({ name, kind: "build" });
   }
   if (found.length === 0) {
-    throw new Error(
-      `no test case in ${testsDir}: a case is a directory that holds ${CASE_MARKER} or ${DEVICETREE_MARKER}`,
-    );
+    throw new Error(`no test case in ${testsDir}: a case is a directory that holds ${MARKER_LIST}`);
   }
   return found;
 }
@@ -237,7 +316,7 @@ export function selectCases(testsDir: string, requested: readonly string[]): Tes
     const name = raw.replace(/\/+$/, "").replace(new RegExp(`^${TESTS_DIR}/`), "");
     const found = all.find((testCase) => testCase.name === name);
     if (found === undefined) {
-      throw new Error(`${raw} is not a test case: it needs ${TESTS_DIR}/${name}/${CASE_MARKER} or ${DEVICETREE_MARKER}`);
+      throw new Error(`${raw} is not a test case: it needs ${TESTS_DIR}/${name}/${MARKER_LIST}`);
     }
     return found;
   });
@@ -420,8 +499,8 @@ export function devicetreeScript(spec: DevicetreeSpec): string {
     "set -u",
     "exec 3>&1 1>&2",
     ...workspaceLines(),
-    `mkdir -p ${BUILD_DIR} || exit 1`,
-    `west build -p always -d ${buildDir} -s ${WORKSPACE}/zmk/app -b ${spec.board} --cmake-only ` +
+    MAKE_BUILD_DIR,
+    `west build -p always -d ${buildDir} -s ${ZMK_APP_DIR} -b ${spec.board} --cmake-only ` +
       `-- -DSHIELD=${spec.shield} -DZMK_CONFIG=${WORKSPACE}/config > ${log} 2>&1 ` +
       `|| { echo "--- last ${FAILURE_TAIL_LINES} lines of the build log ---"; tail -n ${FAILURE_TAIL_LINES} ${log}; exit 1; }`,
     `cat ${buildDir}/${DEVICETREE_HEADER} >&3`,
@@ -463,7 +542,7 @@ export function snapshotScript(caseName: string): string {
   return [
     "set -u",
     ...workspaceLines(),
-    `ZMK_SRC_DIR=${WORKSPACE}/zmk/app ZMK_BUILD_DIR=${BUILD_DIR} ${WORKSPACE}/zmk/app/run-test.sh ${WORKSPACE}/${TESTS_DIR}/${caseName}`,
+    `ZMK_SRC_DIR=${ZMK_APP_DIR} ZMK_BUILD_DIR=${BUILD_DIR} ${ZMK_APP_DIR}/run-test.sh ${WORKSPACE}/${TESTS_DIR}/${caseName}`,
     "status=$?",
     `log=${BUILD_DIR}/${TESTS_DIR}/${caseName}/${BUILD_LOG_NAME}`,
     `if [ $status -ne 0 ] && [ ! -x "${BUILD_DIR}/${TESTS_DIR}/${caseName}/zephyr/zmk.exe" ] && [ -f "$log" ]; then echo "--- last ${FAILURE_TAIL_LINES} lines of the build log ---"; tail -n ${FAILURE_TAIL_LINES} "$log"; fi`,
@@ -472,13 +551,234 @@ export function snapshotScript(caseName: string): string {
 }
 
 /**
- * Build the `docker run` arguments for one case.
+ * Parse the text of one `build-case.json`.
+ *
+ * @param text The text of the file.
+ * @param source The path of the file, for the error messages.
+ * @returns The shield and the expected Kconfig values.
+ * @throws If the text is not JSON, if it holds an unknown key, if the shield
+ *   is missing, or if a Kconfig name or value has the wrong form. Also throws
+ *   if the case expects no value, because such a case tests nothing.
+ */
+export function parseBuildCase(text: string, source: string): BuildCase {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    throw new Error(`${source} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (!isJsonObject(data)) throw new Error(`${source} must hold a JSON object`);
+  for (const key of Object.keys(data)) {
+    if (!(BUILD_CASE_KEYS as readonly string[]).includes(key)) {
+      throw new Error(`${source} holds the unknown key ${key}: the keys are ${BUILD_CASE_KEYS.join(", ")}`);
+    }
+  }
+  if (data.description !== undefined && typeof data.description !== "string") {
+    throw new Error(`${source}: description must be a string`);
+  }
+  const shield = data.shield;
+  if (typeof shield !== "string" || shield === "") throw new Error(`${source}: shield must be a non-empty string`);
+  const kconfig = data.kconfig;
+  if (!isJsonObject(kconfig)) throw new Error(`${source}: kconfig must be an object of symbol names and values`);
+  const entries = Object.entries(kconfig);
+  if (entries.length === 0) {
+    throw new Error(`${source} expects no Kconfig value: a case with no expected value tests nothing and must not pass`);
+  }
+  const expected: Record<string, string> = {};
+  for (const [name, value] of entries) {
+    if (!KCONFIG_NAME.test(name)) throw new Error(`${source}: ${name} is not a Kconfig symbol name such as CONFIG_ZMK_USB`);
+    if (typeof value !== "string" || value === "") throw new Error(`${source}: the value of ${name} must be a non-empty string`);
+    expected[name] = value;
+  }
+  return { shield, kconfig: expected };
+}
+
+/**
+ * The one character that `cmake-args` may hold: a word character or a separator.
+ *
+ * The ZMK workflow `zmkfirmware/zmk/.github/workflows/build-user-config.yml`
+ * at commit `5b51501` runs the build step with `shell: sh -x {0}`. It writes
+ * `${{ matrix.cmake-args }}` into the command line, so `sh` reads the raw value.
+ * `sh` removes quotes, reads backslashes, expands `$`, backticks, globs, and `~`,
+ * and reads `;`, `|`, `&`, `#`, and other characters as syntax. This script
+ * cannot copy `sh`. An allow list fails closed: each character that is not on
+ * the list throws, even one that nobody thought of. Word characters are ASCII
+ * letters, digits, and `_ - = . , : / + @ %`. Separators are space, tab, and
+ * newline, which is the default IFS of `sh`. Other white space, such as
+ * U+00A0, is not a separator for `sh`, so it is not allowed.
+ */
+const CMAKE_ARGS_CHARACTER = /^[A-Za-z0-9_=.,:/+@%\t\n -]$/;
+
+/**
+ * Find the entry of the `build.yaml` matrix for one shield.
+ *
+ * The case must build exactly what GitHub Actions builds, so it takes the
+ * board, the snippet, and the CMake arguments from the matrix.
+ *
+ * @param matrix The parsed `build.yaml`.
+ * @param shield The shield of the case.
+ * @returns The board, the snippet, and the CMake arguments of that shield.
+ * @throws If the matrix is not an `include` list, or if it names the shield
+ *   no time or more than one time. With two entries, the case cannot know
+ *   which build to test. Also throws if the cmake-args hold a character that
+ *   `sh` changes, because GitHub Actions passes them through `sh` and this
+ *   script splits on white space only.
+ */
+export function matrixEntryFor(matrix: unknown, shield: string): MatrixEntry {
+  if (!isJsonObject(matrix)) throw new Error(`${BUILD_YAML_PATH} must hold a mapping`);
+  if (matrix.board !== undefined || matrix.shield !== undefined) {
+    throw new Error(`${BUILD_YAML_PATH} has a top-level board or shield list: this script reads only the include list`);
+  }
+  const include = matrix.include;
+  if (!Array.isArray(include)) throw new Error(`${BUILD_YAML_PATH} has no include list`);
+  const matches = include.filter((entry) => isJsonObject(entry) && entry.shield === shield);
+  if (matches.length !== 1) {
+    throw new Error(`${BUILD_YAML_PATH} names ${shield} ${matches.length} times: a build case needs exactly one entry`);
+  }
+  const entry = matches[0] as Record<string, unknown>;
+  const board = entry.board;
+  if (typeof board !== "string" || board === "") throw new Error(`${BUILD_YAML_PATH}: the entry of ${shield} has no board`);
+  const snippet = entry.snippet;
+  if (snippet !== undefined && (typeof snippet !== "string" || snippet === "")) {
+    throw new Error(`${BUILD_YAML_PATH}: the snippet of ${shield} must be a non-empty string`);
+  }
+  const cmakeArgs = entry["cmake-args"];
+  if (cmakeArgs !== undefined && typeof cmakeArgs !== "string") {
+    throw new Error(`${BUILD_YAML_PATH}: the cmake-args of ${shield} must be a string`);
+  }
+  const badCharacter = cmakeArgs === undefined ? undefined : [...cmakeArgs].find((char) => !CMAKE_ARGS_CHARACTER.test(char));
+  if (badCharacter !== undefined) {
+    throw new Error(
+      `${BUILD_YAML_PATH}: the cmake-args of ${shield} hold ${JSON.stringify(badCharacter)}. ` +
+        "GitHub Actions passes cmake-args through sh, which changes that character, and this script cannot copy sh. " +
+        "Write each argument with letters, digits, and _-=.,:/+@% only.",
+    );
+  }
+  return {
+    board,
+    shield,
+    snippet,
+    cmakeArgs: cmakeArgs === undefined ? [] : cmakeArgs.split(/[ \t\n]+/).filter((arg) => arg !== ""),
+  };
+}
+
+/**
+ * Parse the text of a Zephyr `.config` file.
+ *
+ * `.config` is a line format that Kconfig writes, not source code. A line
+ * `CONFIG_X=value` sets a symbol. A line `# CONFIG_X is not set` gives `n`.
+ * The quotes around a string value are removed.
+ *
+ * @param text The text of `.config`.
+ * @returns Each symbol that the file names, and its value.
+ */
+export function parseKconfig(text: string): Map<string, string> {
+  const values = new Map<string, string>();
+  for (const line of text.split("\n")) {
+    const set = /^(CONFIG_[A-Za-z0-9_]+)=(.*)$/.exec(line.trim());
+    if (set !== null) {
+      const raw = set[2];
+      values.set(set[1], raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw);
+      continue;
+    }
+    const unset = /^# (CONFIG_[A-Za-z0-9_]+) is not set$/.exec(line.trim());
+    if (unset !== null) values.set(unset[1], "n");
+  }
+  return values;
+}
+
+/**
+ * Compare the expected Kconfig values with the values of a build.
+ *
+ * Kconfig leaves a symbol out of `.config` when its dependencies are not met.
+ * For a bool, that means `n`. Thus a symbol that is not in the file has the
+ * value `n` here.
+ *
+ * @param expected Each symbol and its expected value.
+ * @param actual The values of the build, from {@link parseKconfig}.
+ * @returns One line for each problem. An empty list means a pass.
+ */
+export function kconfigProblems(expected: Readonly<Record<string, string>>, actual: ReadonlyMap<string, string>): string[] {
+  if (Object.keys(expected).length === 0) {
+    return ["the case expects no Kconfig value: a case with no expected value tests nothing and must not pass"];
+  }
+  if (actual.size === 0) return ["the build gave a .config with no symbol: the configure step did not run"];
+  const problems: string[] = [];
+  for (const [name, want] of Object.entries(expected)) {
+    const got = actual.get(name);
+    if ((got ?? "n") !== want) problems.push(`${name}: expected ${want}, the build gives ${got ?? "n (not set)"}`);
+  }
+  return problems;
+}
+
+/**
+ * Take the `.config` text out of the output of a build case.
+ *
+ * @param output The standard output of the container.
+ * @returns The text between the two marker lines, or null if a marker is missing.
+ */
+export function extractConfig(output: string): string | null {
+  const lines = output.split("\n");
+  const begin = lines.indexOf(CONFIG_BEGIN);
+  const end = lines.indexOf(CONFIG_END);
+  if (begin === -1 || end === -1 || end < begin) return null;
+  return lines.slice(begin + 1, end).join("\n");
+}
+
+/**
+ * Put one word in single quotes for a POSIX shell.
+ *
+ * @param word Any text.
+ * @returns The text, quoted, so that the shell reads it as one word.
+ */
+export function shellQuote(word: string): string {
+  return `'${word.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Build the shell script that the container runs for one build case.
+ *
+ * After the lines of `workspaceLines`, it configures the shield with `west
+ * build --cmake-only`, with the board, the snippet, and the CMake arguments of
+ * the matrix entry. If the step fails, it prints the end of the log and exits
+ * with the status of west. If not, it prints `zephyr/.config` between two
+ * marker lines.
+ *
+ * @param caseName The name of the case directory under `tests/`.
+ * @param entry The matrix entry of the shield of the case.
+ * @returns The script text for `bash -c`.
+ */
+export function buildScript(caseName: string, entry: MatrixEntry): string {
+  const dir = `${BUILD_DIR}/${caseName}`;
+  const log = `${BUILD_DIR}/${caseName}.log`;
+  const command = [
+    "west", "build", "-p", "always", "-d", dir, "-s", ZMK_APP_DIR, "-b", entry.board,
+    ...(entry.snippet === undefined ? [] : ["-S", entry.snippet]),
+    "--cmake-only", "--",
+    `-DSHIELD=${entry.shield}`, `-DZMK_CONFIG=${WORKSPACE}/config`, ...entry.cmakeArgs,
+  ];
+  return [
+    "set -u",
+    ...workspaceLines(),
+    MAKE_BUILD_DIR,
+    `${command.map(shellQuote).join(" ")} > ${log} 2>&1`,
+    "status=$?",
+    `if [ $status -ne 0 ]; then echo "--- last ${FAILURE_TAIL_LINES} lines of the build log ---"; tail -n ${FAILURE_TAIL_LINES} ${log}; exit $status; fi`,
+    `echo ${shellQuote(CONFIG_BEGIN)}`,
+    `cat ${dir}/zephyr/.config || exit 1`,
+    `echo ${shellQuote(CONFIG_END)}`,
+  ].join("\n");
+}
+
+/**
+ * Build the `docker run` arguments for one snapshot case or devicetree case.
  *
  * The call passes no host environment variable. It sets only the variables
  * that this function names. The repo `config/` mounts read-only. For a
  * snapshot case, the `tests/` directory mounts read-only, except with
  * `accept`, which writes snapshots. A devicetree case reads nothing from
- * `tests/`, so `tests/` does not mount, and `accept` changes nothing.
+ * `tests/`, so `tests/` does not mount, and `accept` changes nothing. A build
+ * case needs its matrix entry, so {@link buildDockerArgs} gives its arguments.
  *
  * @param root The absolute path of the repository root.
  * @param volume The name of the workspace volume.
@@ -486,7 +786,12 @@ export function snapshotScript(caseName: string): string {
  * @param accept True to write the new log over the snapshot.
  * @returns The arguments after `docker`.
  */
-export function dockerArgs(root: string, volume: string, testCase: TestCase, accept: boolean): string[] {
+export function dockerArgs(
+  root: string,
+  volume: string,
+  testCase: Exclude<TestCase, { kind: "build" }>,
+  accept: boolean,
+): string[] {
   const args = [
     "run",
     "--rm",
@@ -502,6 +807,46 @@ export function dockerArgs(root: string, volume: string, testCase: TestCase, acc
   if (accept) args.push("-e", "ZMK_TESTS_AUTO_ACCEPT=1");
   args.push(IMAGE, "bash", "-c", snapshotScript(testCase.name));
   return args;
+}
+
+/**
+ * Build the `docker run` arguments for one build case.
+ *
+ * The call passes no host environment variable. The repo `config/` mounts
+ * read-only. The case needs no other mount, because the script got the matrix
+ * entry before the run.
+ *
+ * @param root The absolute path of the repository root.
+ * @param volume The name of the workspace volume.
+ * @param caseName The name of the case directory under `tests/`.
+ * @param entry The matrix entry of the shield of the case.
+ * @returns The arguments after `docker`.
+ */
+export function buildDockerArgs(root: string, volume: string, caseName: string, entry: MatrixEntry): string[] {
+  return [
+    "run",
+    "--rm",
+    "-v", `${volume}:${WORKSPACE}`,
+    "-v", `${join(root, "config")}:${WORKSPACE}/config:ro`,
+    IMAGE, "bash", "-c", buildScript(caseName, entry),
+  ];
+}
+
+/**
+ * Read `build.yaml` with the YAML parser of the image.
+ *
+ * @param root The absolute path of the repository root.
+ * @returns The parsed matrix.
+ * @throws If Docker or the parser fails, or if the output is not JSON.
+ */
+function readMatrix(root: string): unknown {
+  const result = spawnSync("docker", ["run", "--rm", "-i", IMAGE, "python3", "-c", YAML_TO_JSON], {
+    input: readFileSync(join(root, BUILD_YAML_PATH)),
+    encoding: "utf8",
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(`the parse of ${BUILD_YAML_PATH} failed: ${result.stderr}`);
+  return JSON.parse(result.stdout);
 }
 
 /**
@@ -573,20 +918,64 @@ function runDevicetreeCase(
 }
 
 /**
+ * Run one build case in its own container.
+ *
+ * @param root The absolute path of the repository root.
+ * @param volume The name of the workspace volume.
+ * @param caseName The case to run.
+ * @param matrix The parsed `build.yaml`.
+ * @returns True if the configure step passed and each expected value matched.
+ */
+function runBuildCase(root: string, volume: string, caseName: string, matrix: unknown): boolean {
+  const source = join(root, TESTS_DIR, caseName, BUILD_CASE_MARKER);
+  let entry: MatrixEntry;
+  let buildCase: BuildCase;
+  try {
+    buildCase = parseBuildCase(readFileSync(source, "utf8"), source);
+    entry = matrixEntryFor(matrix, buildCase.shield);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    return false;
+  }
+  console.log(`shield ${entry.shield}, board ${entry.board}, snippet ${entry.snippet ?? "none"}`);
+  const result = spawnSync("docker", buildDockerArgs(root, volume, caseName, entry), {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+    maxBuffer: MAX_BUILD_OUTPUT_BYTES,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    process.stdout.write(result.stdout);
+    return false;
+  }
+  const config = extractConfig(result.stdout);
+  if (config === null) {
+    console.error("the run printed no .config between the marker lines");
+    return false;
+  }
+  const problems = kconfigProblems(buildCase.kconfig, parseKconfig(config));
+  for (const problem of problems) console.error(`  ${problem}`);
+  return problems.length === 0;
+}
+
+/**
  * Run one case and print its result.
  *
  * @param root The absolute path of the repository root.
  * @param volume The name of the workspace volume.
  * @param testCase The case to run.
  * @param accept True to write the new log over the snapshot of a snapshot case.
+ * @param matrix The parsed `build.yaml`. Only a build case reads it.
  * @returns True if the case passed.
  */
-function runCase(root: string, volume: string, testCase: TestCase, accept: boolean): boolean {
-  console.log(`== ${TESTS_DIR}/${testCase.name}`);
+function runCase(root: string, volume: string, testCase: TestCase, accept: boolean, matrix: unknown): boolean {
+  console.log(`== ${TESTS_DIR}/${testCase.name} (${testCase.kind} case)`);
   const passed =
     testCase.kind === "devicetree"
       ? runDevicetreeCase(root, volume, testCase)
-      : runSnapshotCase(root, volume, testCase, accept);
+      : testCase.kind === "build"
+        ? runBuildCase(root, volume, testCase.name, matrix)
+        : runSnapshotCase(root, volume, testCase, accept);
   console.log(`${passed ? "PASS" : "FAILED"}: ${TESTS_DIR}/${testCase.name}`);
   return passed;
 }
@@ -602,9 +991,10 @@ function runAll(options: Options): number {
   const cases = selectCases(join(root, TESTS_DIR), options.cases);
   const volume = volumeName(readFileSync(join(root, MANIFEST_PATH)));
   console.log(`workspace volume: ${volume}`);
+  const matrix = cases.some((testCase) => testCase.kind === "build") ? readMatrix(root) : undefined;
   let failed = 0;
   for (const testCase of cases) {
-    if (!runCase(root, volume, testCase, options.accept)) failed += 1;
+    if (!runCase(root, volume, testCase, options.accept, matrix)) failed += 1;
   }
   console.log(`${cases.length - failed} of ${cases.length} cases passed`);
   return failed === 0 ? 0 : 1;
@@ -670,12 +1060,22 @@ function selfTest(): void {
   assert.ok(!configOnly.some((arg) => arg.includes(`${WORKSPACE}/${TESTS_DIR}`)), "a devicetree run does not mount tests");
   assert.equal(configOnly.at(-1), devicetreeScript(sampleSpec), "a devicetree run runs the devicetree script");
   assert.deepEqual(dockerArgs("/r", "vol", devicetreeCase, true), configOnly, "accept does not change a devicetree run");
+  const entry: MatrixEntry = {
+    board: "nice_nano@2.0.0//zmk",
+    shield: "sofle_right",
+    snippet: "studio-rpc-usb-uart",
+    cmakeArgs: ["-DCONFIG_A=y"],
+  };
+  const buildArgs = buildDockerArgs("/r", "vol", "c", entry);
+  assert.ok(buildArgs.includes("/r/config:/ws/config:ro"), "a build case mounts config read-only");
+  assert.ok(!buildArgs.includes("-e"), "a build case sets no variable");
 
   // The container scripts: the manifest check comes first, with a clear message.
   const manifestTest = `[ -f ${WORKSPACE}/${MANIFEST_PATH} ]`;
   for (const [kind, script] of [
     ["snapshot", snapshotScript("c")],
     ["devicetree", devicetreeScript(sampleSpec)],
+    ["build", buildScript("c", entry)],
   ] as const) {
     const checkLine = script.split("\n").find((line) => line.includes(manifestTest));
     assert.ok(checkLine !== undefined, `the ${kind} script tests that the manifest is in the container`);
@@ -684,6 +1084,22 @@ function selfTest(): void {
     assert.ok(
       script.indexOf(manifestTest) < script.indexOf("west init"),
       `the check of the ${kind} script runs before any west command`,
+    );
+  }
+
+  // The scripts that make a build directory stop when mkdir fails, before any west build.
+  // The build script quotes each word of the command, so the pattern allows quotes.
+  for (const [kind, script] of [
+    ["devicetree", devicetreeScript(sampleSpec)],
+    ["build", buildScript("c", entry)],
+  ] as const) {
+    const lines = script.split("\n");
+    const mkdirLine = `mkdir -p ${BUILD_DIR} || exit 1`;
+    assert.ok(lines.includes(mkdirLine), `the ${kind} script stops when it cannot make the build directory`);
+    const buildLine = lines.findIndex((line) => /west'? '?build/.test(line));
+    assert.ok(
+      buildLine >= 0 && lines.indexOf(mkdirLine) < buildLine,
+      `the ${kind} script makes the build directory before the first west build`,
     );
   }
 
@@ -703,6 +1119,20 @@ function selfTest(): void {
     makeBuildDir >= 0 && makeBuildDir < configure.indexOf("west build"),
     "the script makes the build directory before the shell opens the build log in it",
   );
+
+  // The script of a build case builds what the matrix entry names, and it
+  // only configures.
+  const build = buildScript("c", entry);
+  assert.ok(build.includes("'--cmake-only'"), "a build case only configures");
+  assert.ok(build.includes("'-b' 'nice_nano@2.0.0//zmk'"), "the board comes from the entry");
+  assert.ok(build.includes("'-S' 'studio-rpc-usb-uart'"), "the snippet comes from the entry");
+  assert.ok(build.includes("'-DSHIELD=sofle_right'"), "the shield comes from the entry");
+  assert.ok(build.includes("'-DCONFIG_A=y'"), "the CMake arguments come from the entry");
+  assert.ok(build.indexOf("'--'") < build.indexOf("'-DSHIELD=sofle_right'"), "the CMake arguments follow --");
+  assert.ok(build.includes(CONFIG_BEGIN) && build.includes(CONFIG_END), "the script prints both markers");
+  const noSnippet = buildScript("c", { ...entry, snippet: undefined, cmakeArgs: [] });
+  assert.ok(!noSnippet.includes("'-S'"), "an entry with no snippet gives no -S");
+  assert.equal(shellQuote("it's"), `'it'\\''s'`, "a quote in a word stays in that word");
 
   // The devicetree tokens of Zephyr.
   assert.equal(devicetreeToken("three-finger-swipe"), "three_finger_swipe", "a dash becomes an underscore");
@@ -799,27 +1229,38 @@ function selfTest(): void {
     assert.throws(() => discoverCases(join(dir, "missing")), /no test case/, "a missing tests directory fails");
 
     mkdirSync(join(tests, "has-keymap"));
-    writeFileSync(join(tests, "has-keymap", CASE_MARKER), "");
+    writeFileSync(join(tests, "has-keymap", SNAPSHOT_MARKER), "");
     mkdirSync(join(tests, "no-keymap"));
     writeFileSync(join(tests, "no-keymap", "native_sim.conf"), "");
     writeFileSync(join(tests, "stray-file"), "");
     assert.deepEqual(
       discoverCases(tests),
       [{ name: "has-keymap", kind: "snapshot" }],
-      "discovery keeps only dirs with a keymap",
+      "discovery keeps only dirs with a marker",
     );
 
-    // A directory with no keymap alone is not a case, so discovery fails.
+    // A directory with no marker alone is not a case, so discovery fails.
     rmSync(join(tests, "has-keymap"), { recursive: true });
     assert.throws(() => discoverCases(tests), /no test case/, "a tests directory with no real case fails");
 
     mkdirSync(join(tests, "has-keymap"));
-    writeFileSync(join(tests, "has-keymap", CASE_MARKER), "");
+    writeFileSync(join(tests, "has-keymap", SNAPSHOT_MARKER), "");
+    mkdirSync(join(tests, "has-build"));
+    writeFileSync(join(tests, "has-build", BUILD_CASE_MARKER), "{}");
+    assert.deepEqual(
+      discoverCases(tests),
+      [
+        { name: "has-build", kind: "build" },
+        { name: "has-keymap", kind: "snapshot" },
+      ],
+      "discovery finds a build case and a snapshot case",
+    );
     assert.deepEqual(
       selectCases(tests, ["tests/has-keymap/"]),
       [{ name: "has-keymap", kind: "snapshot" }],
       "a named case resolves",
     );
+    assert.deepEqual(selectCases(tests, ["has-build"]), [{ name: "has-build", kind: "build" }], "a build case resolves");
     assert.throws(() => selectCases(tests, ["tests/no-keymap"]), /not a test case/, "a named non-case fails");
 
     // A devicetree case.
@@ -827,8 +1268,8 @@ function selfTest(): void {
     writeFileSync(join(tests, "has-devicetree", DEVICETREE_MARKER), sampleJson);
     assert.deepEqual(
       discoverCases(tests).map((testCase) => [testCase.name, testCase.kind]),
-      [["has-devicetree", "devicetree"], ["has-keymap", "snapshot"]],
-      "discovery finds both kinds of case",
+      [["has-build", "build"], ["has-devicetree", "devicetree"], ["has-keymap", "snapshot"]],
+      "discovery finds the three kinds of case",
     );
     const named = selectCases(tests, ["has-devicetree"])[0];
     assert.ok(
@@ -838,10 +1279,23 @@ function selfTest(): void {
     // A bad devicetree.json fails at discovery, before any Docker run.
     writeFileSync(join(tests, "has-devicetree", DEVICETREE_MARKER), "{");
     assert.throws(() => discoverCases(tests), /not valid JSON/, "a bad devicetree case fails at discovery");
-    // A directory with both files is not clear about what it tests.
+
+    // MUTATION TEST: a directory with two markers must fail, because one kind
+    // of its tests then never runs.
     writeFileSync(join(tests, "has-devicetree", DEVICETREE_MARKER), sampleJson);
-    writeFileSync(join(tests, "has-devicetree", CASE_MARKER), "");
-    assert.throws(() => discoverCases(tests), /both/, "a directory with both files fails");
+    writeFileSync(join(tests, "has-devicetree", SNAPSHOT_MARKER), "");
+    assert.throws(
+      () => discoverCases(tests),
+      /has-devicetree holds native_sim\.keymap and devicetree\.json/,
+      "a directory with a keymap and a devicetree file fails",
+    );
+    rmSync(join(tests, "has-devicetree", SNAPSHOT_MARKER));
+    writeFileSync(join(tests, "has-build", SNAPSHOT_MARKER), "");
+    assert.throws(
+      () => discoverCases(tests),
+      /has-build holds native_sim\.keymap and build-case\.json/,
+      "a directory with a keymap and a build case file fails",
+    );
     assert.ok(statSync(tests).isDirectory());
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -862,6 +1316,137 @@ function selfTest(): void {
   } finally {
     rmSync(snapDir, { recursive: true, force: true });
   }
+
+  // The build case file.
+  const good = JSON.stringify({ description: "d", shield: "sofle_right", kconfig: { CONFIG_ZMK_USB: "y" } });
+  assert.deepEqual(
+    parseBuildCase(good, "f"),
+    { shield: "sofle_right", kconfig: { CONFIG_ZMK_USB: "y" } },
+    "a good case parses",
+  );
+  assert.throws(() => parseBuildCase("{", "f"), /not valid JSON/, "bad JSON fails");
+  assert.throws(() => parseBuildCase("[]", "f"), /JSON object/, "an array fails");
+  assert.throws(
+    () => parseBuildCase(JSON.stringify({ shield: "s", kconfg: {} }), "f"),
+    /unknown key kconfg/,
+    "a misspelled key fails, and does not pass with no expected value",
+  );
+  assert.throws(() => parseBuildCase(JSON.stringify({ kconfig: { CONFIG_A: "y" } }), "f"), /shield/, "no shield fails");
+  // MUTATION TEST: a case that expects nothing must be refused.
+  assert.throws(
+    () => parseBuildCase(JSON.stringify({ shield: "s", kconfig: {} }), "f"),
+    /tests nothing/,
+    "a case with no expected value fails",
+  );
+  assert.throws(
+    () => parseBuildCase(JSON.stringify({ shield: "s", kconfig: { ZMK_USB: "y" } }), "f"),
+    /not a Kconfig symbol name/,
+    "a name without CONFIG_ fails",
+  );
+  assert.throws(
+    () => parseBuildCase(JSON.stringify({ shield: "s", kconfig: { CONFIG_A: true } }), "f"),
+    /non-empty string/,
+    "a value that is not a string fails",
+  );
+
+  // The matrix entry.
+  const matrix = {
+    include: [
+      { board: "nice_nano@2.0.0//zmk", shield: "sofle_left" },
+      { board: "nice_nano@2.0.0//zmk", shield: "sofle_right", snippet: "studio-rpc-usb-uart", "cmake-args": " -DA=1  -DB=2 " },
+    ],
+  };
+  assert.deepEqual(
+    matrixEntryFor(matrix, "sofle_right"),
+    { board: "nice_nano@2.0.0//zmk", shield: "sofle_right", snippet: "studio-rpc-usb-uart", cmakeArgs: ["-DA=1", "-DB=2"] },
+    "the entry of a shield gives its board, snippet, and CMake arguments",
+  );
+  assert.equal(matrixEntryFor(matrix, "sofle_left").snippet, undefined, "an entry with no snippet gives none");
+  assert.throws(() => matrixEntryFor(matrix, "corne_left"), /0 times/, "a shield that the matrix does not build fails");
+  assert.throws(
+    () => matrixEntryFor({ include: [...matrix.include, matrix.include[0]] }, "sofle_left"),
+    /2 times/,
+    "a shield with two entries fails",
+  );
+  assert.throws(() => matrixEntryFor({ board: ["x"], shield: ["y"] }, "y"), /include list/, "a cross-product matrix fails");
+  assert.throws(() => matrixEntryFor({ include: [{ shield: "s" }] }, "s"), /no board/, "an entry with no board fails");
+  const shellSyntaxForms: ReadonlyArray<readonly [string, string]> = [
+    ["a double quote", '-DCONFIG_ZMK_KEYBOARD_NAME="Sofle W"'],
+    ["a single quote", "-DA='b c'"],
+    ["a backslash", "-DA=b\\ c"],
+    ["a dollar sign", "-DA=$HOME"],
+    ["a backtick", "-DA=`id`"],
+    ["a glob", "-DA=*"],
+    ["a semicolon", "-DA=1;-DB=2"],
+    ["a tilde", "-DA=~"],
+    ["a hash", "-DA=1 #x"],
+    ["a no-break space", "-DA=1\u00a0-DB=2"],
+  ];
+  for (const [form, value] of shellSyntaxForms) {
+    assert.throws(
+      () => matrixEntryFor({ include: [{ board: "b", shield: "s", "cmake-args": value }] }, "s"),
+      /through sh/,
+      `cmake-args with ${form} fails, because sh changes it`,
+    );
+  }
+  assert.deepEqual(
+    matrixEntryFor(
+      { include: [{ board: "b", shield: "s", "cmake-args": "-DA=1\t-DB=x/y:z,w+v@u%t\n-DC=a.b_c-d" }] },
+      "s",
+    ).cmakeArgs,
+    ["-DA=1", "-DB=x/y:z,w+v@u%t", "-DC=a.b_c-d"],
+    "cmake-args with tab, newline, and all allowed characters split on that white space",
+  );
+
+  // The .config parser.
+  const parsed = parseKconfig(
+    [
+      "#",
+      "# Automatically generated file; DO NOT EDIT.",
+      "CONFIG_ZMK_SPLIT=y",
+      "# CONFIG_ZMK_SPLIT_ROLE_CENTRAL is not set",
+      'CONFIG_ZMK_KEYBOARD_NAME="SofleWireless"',
+      "CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE=256",
+      "",
+    ].join("\n"),
+  );
+  assert.equal(parsed.get("CONFIG_ZMK_SPLIT"), "y", "a set bool reads as y");
+  assert.equal(parsed.get("CONFIG_ZMK_SPLIT_ROLE_CENTRAL"), "n", "a not-set line reads as n");
+  assert.equal(parsed.get("CONFIG_ZMK_KEYBOARD_NAME"), "SofleWireless", "a string loses its quotes");
+  assert.equal(parsed.get("CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE"), "256", "an int reads as its digits");
+  assert.equal(parsed.size, 4, "comments and blank lines give no symbol");
+
+  // The comparison.
+  assert.deepEqual(kconfigProblems({ CONFIG_ZMK_SPLIT: "y" }, parsed), [], "a match gives no problem");
+  assert.deepEqual(
+    kconfigProblems({ CONFIG_ZMK_SPLIT_ROLE_CENTRAL: "n", CONFIG_ZMK_USB: "n" }, parsed),
+    [],
+    "a not-set line and an absent symbol both match n",
+  );
+  // MUTATION TEST: each kind of mismatch must give a problem.
+  assert.match(
+    kconfigProblems({ CONFIG_ZMK_SPLIT_ROLE_CENTRAL: "y" }, parsed).join(),
+    /expected y, the build gives n/,
+    "an expected y that is not set fires",
+  );
+  assert.match(
+    kconfigProblems({ CONFIG_ZMK_USB: "y" }, parsed).join(),
+    /expected y, the build gives n \(not set\)/,
+    "an expected y that is absent fires",
+  );
+  assert.match(kconfigProblems({ CONFIG_ZMK_SPLIT: "n" }, parsed).join(), /expected n/, "an expected n that is set fires");
+  assert.match(
+    kconfigProblems({ CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE: "64" }, parsed).join(),
+    /expected 64, the build gives 256/,
+    "a wrong number fires",
+  );
+  assert.match(kconfigProblems({}, parsed).join(), /tests nothing/, "an empty expectation fires");
+  assert.match(kconfigProblems({ CONFIG_ZMK_USB: "n" }, new Map()).join(), /no symbol/, "an empty .config fires");
+
+  // The markers.
+  assert.equal(extractConfig(`noise\n${CONFIG_BEGIN}\nCONFIG_A=y\n${CONFIG_END}\n`), "CONFIG_A=y", "the text between the markers");
+  assert.equal(extractConfig(`${CONFIG_BEGIN}\nCONFIG_A=y\n`), null, "a missing end marker gives null");
+  assert.equal(extractConfig("CONFIG_A=y\n"), null, "no marker gives null");
 
   console.log("self-test: all assertions passed");
 }

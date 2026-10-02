@@ -84,13 +84,13 @@ export type FirmwareName = (typeof FIRMWARE_NAMES)[number];
 /**
  * Where each file goes. The manifest prints this table beside the files.
  *
- * The left half is the central half, and it runs the keymap. Most changes thus
- * need the left file alone. `NOTES.md` names the changes that act on the right
- * half.
+ * The right half is the central half (timmattison/keyboards#15). It runs the
+ * keymap and the trackpad listener, so most changes need the right file alone.
+ * `NOTES.md` names the changes that act on the left half.
  */
 export const FLASH_TARGET: Record<FirmwareName, string> = {
-  sofle_left: "The left half",
-  sofle_right: "The right half, only for a change that acts on the right half",
+  sofle_left: "The left half, only for a change that acts on the left half",
+  sofle_right: "The right half",
   settings_reset: "Nothing, for a firmware change. It erases every pairing.",
 };
 
@@ -535,7 +535,7 @@ export function renderManifest(manifest: Manifest): string {
     `## Flash these files`,
     ``,
     `CAUTION: BOTH HALVES OPEN A DRIVE WITH THE SAME NAME, \`NICENANO\`.`,
-    `CONNECT ONE HALF AT A TIME, AND FLASH \`sofle_left.uf2\` TO THE LEFT HALF ONLY.`,
+    `CONNECT ONE HALF AT A TIME. FLASH EACH FILE TO ITS OWN HALF ONLY.`,
     ``,
     `CAUTION: DO NOT FLASH \`settings_reset.uf2\` FOR A FIRMWARE CHANGE.`,
     `IT ERASES THE PAIRING BETWEEN THE HALVES, AND EACH PAIRING WITH A COMPUTER.`,
@@ -1409,13 +1409,27 @@ function selfTest(): void {
     assert.ok(text.includes(FLASH_TARGET[file.name]), `the manifest says where ${file.name} goes`);
   }
 
+  // The right half is the central half (timmattison/keyboards#15). It runs the
+  // keymap and the trackpad listener, so most changes need the right file
+  // alone, and the left file only a change that acts on the left half.
+  assert.ok(
+    text.includes("| `sofle_right.uf2` | The right half | 644096 |"),
+    "the right file goes to the right half, for each change",
+  );
+  assert.ok(
+    text.includes("| `sofle_left.uf2` | The left half, only for a change that acts on the left half | 861184 |"),
+    "the left file goes to the left half, only for a change of the left half",
+  );
+
   // The manifest stands beside the files at the moment of the flash, so it
-  // carries the two cautions of the flash procedure in NOTES.md.
+  // carries the caution of the switch procedure in NOTES.md, which names no
+  // single file, and the settings_reset caution. The manifest covers both files.
   assert.ok(text.includes("`NICENANO`"), "the manifest warns that both halves open one drive name");
   assert.ok(
-    text.includes("FLASH `sofle_left.uf2` TO THE LEFT HALF ONLY"),
-    "the manifest names the left file and the left half",
+    text.includes("CONNECT ONE HALF AT A TIME. FLASH EACH FILE TO ITS OWN HALF ONLY."),
+    "the manifest tells to flash each file to its own half",
   );
+  assert.doesNotMatch(text, /TO THE LEFT HALF ONLY/, "the manifest does not name one half for all files");
   assert.ok(
     text.includes("DO NOT FLASH `settings_reset.uf2` FOR A FIRMWARE CHANGE"),
     "the manifest warns against settings_reset",

@@ -1,8 +1,8 @@
 /*
  * Characterization test of the scroll divisor of the TPS43 listener.
  *
- * The file includes the real listener chain of the left half. The mock below
- * takes the place of the split proxy, and it sends wheel events. The divisor
+ * The file includes the real listener chain of the right half. The mock below
+ * takes the place of the trackpad, and it sends wheel events. The divisor
  * is 8 with track-remainders, thus:
  *   WHEEL 16         gives a scroll of 2.
  *   HWHEEL 8         gives a horizontal scroll of 1.
@@ -15,7 +15,7 @@
 #include <dt-bindings/zmk/kscan_mock.h>
 
 / {
-    tps43_split: tps43_split {
+    tps43_trackpad: tps43_trackpad {
         compatible = "zmk,input-mock";
         event-startup-delay = <100>;
         event-period = <100>;

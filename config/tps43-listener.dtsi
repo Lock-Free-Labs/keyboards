@@ -2,13 +2,15 @@
  * The processors and the listener of the Azoteq TPS43 trackpad.
  *
  * This file turns the trackpad input events into mouse movement, scroll,
- * pinch-zoom and swipe behaviors. config/sofle_left.overlay includes it, and
+ * pinch-zoom and swipe behaviors. config/sofle_right.overlay includes it, and
  * each snapshot case in tests/ includes it. Thus a snapshot test runs the
  * real chain.
  *
  * The file that includes this one must define a node with the label
- * tps43_split. The overlay defines the split proxy. A test defines an input
- * mock.
+ * tps43_trackpad. The right overlay gives that label to the TPS43 node. The
+ * right half is the central half (timmattison/keyboards#15), so the listener
+ * reads the trackpad directly, with no split proxy. A test gives the label to
+ * an input mock.
  */
 
 #include <input/processors.dtsi>
@@ -74,7 +76,7 @@
     tps43_listener: tps43_listener {
         compatible = "zmk,input-listener";
         status = "okay";
-        device = <&tps43_split>;
+        device = <&tps43_trackpad>;
         // zip_scroll_scaler divides each vertical and horizontal wheel value
         // by 8. The TPS43 driver on the right half sends all of the finger
         // movement of each report as wheel units, because scroll-sensitivity
@@ -89,7 +91,7 @@
         // build are not done yet. tests/tps43-scroll passes on 5b51501. Google
         // Maps zooms at a usable speed, and a slow movement still scrolls. Keep
         // the multiplier at 1, because the scaler multiplies in 16-bit math. A
-        // change here needs a flash of the left half only. See "The scroll
+        // change here needs a flash of the right half only. See "The scroll
         // speed" in NOTES.md.
         //
         // touch_stopper is first, so the code INPUT_BTN_TOUCH stops before

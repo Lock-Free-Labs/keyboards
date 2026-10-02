@@ -6,8 +6,10 @@ Sofle actually is, and why.
 
 Six parts of `README.md` are wrong for this keyboard:
 
-- The flash procedure flashes `settings_reset` to both halves first. Do not do
-  that. See [Procedure: flash the left half](#procedure-flash-the-left-half).
+- The flash procedure flashes `settings_reset` to both halves first. Do that
+  only one time, for the switch of the central half. See
+  [Procedure: switch the central half to the right half](#procedure-switch-the-central-half-to-the-right-half).
+  For a normal flash, see [Procedure: flash the right half](#procedure-flash-the-right-half).
 - Steps 4 and 5 of the flash procedure name a `nice_view` file for displays.
   This keyboard has no displays, and `build.yaml` builds no `nice_view` file.
   See [Build targets](#build-targets).
@@ -36,9 +38,60 @@ Six parts of `README.md` are wrong for this keyboard:
 | Trackpad | An Azoteq TPS43 on the right half, on the display header |
 | Bluetooth name | `SofleWireless`. The vendor firmware uses `Sofle`. |
 
-The left half is the central half. It runs the keymap, holds the Bluetooth
-profiles, and talks to ZMK Studio. The right half is the peripheral half. It
-reads the trackpad and sends each event to the left half.
+The right half is the central half. It reads the trackpad, runs the keymap,
+holds the Bluetooth profiles, and talks to ZMK Studio. The left half is the
+peripheral half. It sends its keys and its encoder to the right half.
+[The right half is the central half](#the-right-half-is-the-central-half) gives
+the reason. Before timmattison/keyboards#15, the left half was the central half.
+
+### The right half is the central half
+
+The sofle shield of ZMK makes the left half central by default.
+`config/sofle_right.conf` sets `CONFIG_ZMK_SPLIT_ROLE_CENTRAL=y`, and
+`config/sofle_left.conf` sets it to `n`. timmattison/keyboards#15 holds the
+decisions.
+
+The reason is the lag of the trackpad. The cursor got slow and lagged at
+random. A USB log of the right half found the cause (timmattison/keyboards#8):
+
+| Measure | Result, in 658 s of normal use on 2026-10-02 |
+| --- | --- |
+| Report interval of the trackpad during a touch | Median 13.1 ms, 95% within 13.9 ms |
+| Events to the link between the halves | 9494, two for each report |
+| Events that the split queue of the right half discarded | 675, which is 7.1% |
+| The worst second | 116 events, and 115 of them discarded |
+
+The trackpad read its reports on time. The link between the halves stalled at
+random. Each stall filled the queue of 32 events on the right half, and ZMK
+then discarded the oldest event. Thus the cursor lagged, and it moved less than
+the finger. A USB cable on either half made the lag worse.
+
+As the central half, the right half sends the trackpad events to the computer
+directly. They never use the link between the halves. Only the keys and the
+encoder of the left half use that link, and they give a few events each second.
+
+The switch has three costs:
+
+- The right half uses more battery. It holds the connection to the computer and
+  the trackpad.
+- The trackpad events use the link from the right half to the computer. The log
+  did not measure that link.
+- The keys of the left half use the link between the halves, and a stall delays
+  them. Before the switch, the keys of the right half used that link.
+
+The build cases `tests/sofle-right-central` and `tests/sofle-left-peripheral`
+test the roles. Each one configures one half with the real ZMK build and reads
+`zephyr/.config`. See [Procedure: run the firmware tests](#procedure-run-the-firmware-tests).
+
+The switch needs a flash of both halves and erases every pairing. See
+[Procedure: switch the central half to the right half](#procedure-switch-the-central-half-to-the-right-half).
+Record each board test of the switch here:
+
+| Date | Firmware | Halves connect | Left keys type | Studio over USB | Lag in 10 minutes of trackpad use |
+| --- | --- | --- | --- | --- | --- |
+| Not done yet | Not done yet | Not done yet | Not done yet | Not done yet | Not done yet |
+
+Add a row for each test. Keep the old rows.
 
 ## Build targets
 
@@ -46,16 +99,16 @@ reads the trackpad and sends each event to the left half.
 
 | Target | Purpose |
 | --- | --- |
-| `sofle_left` | The left half. It adds the `studio-rpc-usb-uart` snippet, so ZMK Studio works over USB. |
-| `sofle_right` | The right half. It holds the trackpad driver. It has no Studio snippet. |
-| `settings_reset` | A recovery image. It erases every saved pairing. Do not flash it for this port. |
+| `sofle_left` | The left half, which is the peripheral half. It has no Studio snippet. |
+| `sofle_right` | The right half, which is the central half. It holds the trackpad driver and the trackpad listener. It adds the `studio-rpc-usb-uart` snippet, so ZMK Studio works over USB. |
+| `settings_reset` | A recovery image. It erases every saved pairing. Flash it only for the switch of the central half, or when the halves do not connect. |
 
 The `firmware` artifact of a green run holds these three files:
 
 | File | Flash it to |
 | --- | --- |
-| `sofle_left-nice_nano@2.0.0__zmk-zmk.uf2` | The left half |
-| `sofle_right-nice_nano@2.0.0__zmk-zmk.uf2` | The right half. Flash it after each move of the ZMK pin. Flash it after a change of the right half. Flash it when the test before the flash fails. |
+| `sofle_left-nice_nano@2.0.0__zmk-zmk.uf2` | The left half. Flash it after each move of the ZMK pin, and after a change of the left half. |
+| `sofle_right-nice_nano@2.0.0__zmk-zmk.uf2` | The right half |
 | `settings_reset-nice_nano@2.0.0__zmk-zmk.uf2` | Nothing, for a keymap change. Read the caution before the flash procedure. |
 
 The workflow writes each `/` of the board name as `_`. Thus the board
@@ -69,13 +122,14 @@ A vendor build names its left file
 vendor built the left half with a display. A file with `nice_view` in its name
 is thus a vendor file.
 
-Three builds matter:
+Four builds matter:
 
 | Run | Commit | What it holds |
 | --- | --- | --- |
 | 36633652406, attempt 2 | `2d3502e`, the last vendor commit | The vendor keymap. It is the baseline of the vendor config before any change. |
 | 36655846388 | `8db1882`, on the port branch `issue-4` | The first green build of this port, on ZMK `v0.3` |
 | 37015940433 | `f459a85`, on the branch `zmk-main` | The first green build on ZMK `main`. All jobs are green. |
+| 37066915260 | `be268bf`, on the branch `issue-15` | The right half as the central half, on top of #5. All jobs are green. |
 
 Run 37015940433 made these files, in the `firmware` artifact:
 
@@ -98,16 +152,44 @@ compatibility. These values are in the build log of that run:
 | `CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE` | `256` | Not set |
 | `CONFIG_INPUT_TPS43` | Not set | `y` |
 
+In run 37015940433, the left half was the central half. Run 37066915260 builds
+the right half as the central half. Run 37060765320 built the same change before
+the rebase onto #5, as `1faf206`, with the same sizes and values. Run
+37066915260 made these files:
+
+| File | Size |
+| --- | --- |
+| `sofle_left-nice_nano@2.0.0__zmk-zmk.uf2` | 386048 bytes |
+| `sofle_right-nice_nano@2.0.0__zmk-zmk.uf2` | 567296 bytes |
+| `settings_reset-nice_nano@2.0.0__zmk-zmk.uf2` | 105472 bytes |
+
+These values are in the build log of run 37066915260. A value that the log does
+not print is not set.
+
+| Value | Left half | Right half |
+| --- | --- | --- |
+| RAM | 39376 bytes (15.02%) | 80566 bytes (30.73%) |
+| Flash | 192972 bytes (23.79%) | 283416 bytes (34.95%) |
+| `CONFIG_ZMK_SPLIT_ROLE_CENTRAL` | Not set | `y` |
+| `CONFIG_ZMK_USB` | Not set | `y` |
+| `CONFIG_ZMK_STUDIO_TRANSPORT_UART` | Not set | `y` |
+| `CONFIG_ZMK_STUDIO` | `y` | `y` |
+| `CONFIG_INPUT_THREAD_STACK_SIZE` | `2048` | `2048` |
+| `CONFIG_ZMK_INPUT_SPLIT_MSG_QUEUE_SIZE` | Not set | Not set |
+| `CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE` | `64`, the default | `256` |
+| `CONFIG_INPUT_TPS43` | Not set | `y` |
+
 The only build warnings that come from this config are the deprecated `label`
 and `global-quick-tap` properties of the `hm` node. That node is a copy of the
 Corne `hm` node. A change to either property means the same change in
 `zmk-config-corne`.
 
 Two warnings come from ZMK and not from this config. The first is
-"Deprecated symbol KSCAN is enabled". The second is on `sofle_right`:
+"Deprecated symbol KSCAN is enabled". The second is on the peripheral half:
 "ZMK_USB was assigned the value 'y' but got the value 'n'". ZMK sets
 `CONFIG_ZMK_USB=y` in `nice_nano_nrf52840_zmk_2_0_0_defconfig`, and a peripheral
-half has no USB HID.
+half has no USB HID. Run 37066915260 gives it on `sofle_left`. Before the switch
+of the central half, it was on `sofle_right`.
 
 ### ZMK and Zephyr versions
 
@@ -129,7 +211,7 @@ them.
 | Modules | Keep both pins | They build on Zephyr 4.1 (run 37015940433). |
 | Input stack | Keep `CONFIG_INPUT_THREAD_STACK_SIZE` at 2048 | zmkfirmware/zmk#3212. |
 | Encoder | Keep speed 94, `tap-ms` 24, `steps` 60, and 30 triggers each rotation | See [The encoders](#the-encoders). |
-| Flash | Flash both halves, the left half first | The two halves must run the same ZMK. |
+| Flash | Flash both halves, the central half first. At the move, that was the left half. Since timmattison/keyboards#15, it is the right half. | The two halves must run the same ZMK. |
 
 `config/west.yml` pins `zmk` to the full hash. It has no default revision.
 Zephyr comes from the import of `app/west.yml` at that pin. That file names the
@@ -150,7 +232,7 @@ To move the ZMK pin, do these steps:
 2. Change the hash in `.github/workflows/build.yml` to the same value.
 3. Push, and wait for a green build.
 4. Read the Zephyr tip in the build log. Add a row to the table above.
-5. Flash both halves. See [Procedure: flash the left half](#procedure-flash-the-left-half).
+5. Flash both halves, the right half first. See [Procedure: flash the right half](#procedure-flash-the-right-half).
 
 `zmk-config-corne` follows the `main` branch, with no pin. Both repositories use
 the same board name:
@@ -178,25 +260,32 @@ The Corne `NOTES.md` explains the Zephyr 4.1 board names. The old name
 | `CONFIG_ZMK_STUDIO` | `yes` | Lets me edit the keymap live. Kconfig reads only the first letter, so `yes` gives `y`. The build log shows `CONFIG_ZMK_STUDIO=y`. |
 | `CONFIG_ZMK_POINTING` | `y` | Pointing support. The mouse buttons, the scroll encoder, and the trackpad need it. |
 | `CONFIG_ZMK_MOUSE` | `y` | The old name of `CONFIG_ZMK_POINTING`. ZMK `5b51501` keeps it as "(Deprecated) Mouse Support" in `app/src/pointing/Kconfig`, and it adds nothing here. The vendor wrote it. |
-| `CONFIG_INPUT_THREAD_STACK_SIZE` | `2048` | A larger stack for the input thread. The trackpad events go through this thread on the right half, and again on the left half. The defaults at `5b51501` are 1024 on the right half (ZMK `app/src/pointing/Kconfig`) and 1024 on the left half (the Zephyr 4.1 default). zmkfirmware/zmk#3212 says that the behavior processors need more than the default on the left half. |
+| `CONFIG_INPUT_THREAD_STACK_SIZE` | `2048` | A larger stack for the input thread. The trackpad events and their processors run in this thread on the right half, which is the central half. The default at `5b51501` is 1024 on each half. zmkfirmware/zmk#3212 says that the behavior processors need more than the default on the central half. The left half has no input device, and the value costs it 1 KB of RAM. |
 
 `config/sofle_right.conf` applies to the right half only:
 
 | Option | Value | Reason |
 | --- | --- | --- |
+| `CONFIG_ZMK_SPLIT_ROLE_CENTRAL` | `y` | The right half is the central half. The sofle shield of ZMK makes the left half central by default, and this value overrides that default. See [The right half is the central half](#the-right-half-is-the-central-half). |
 | `CONFIG_I2C` | `y` | The bus of the trackpad. |
 | `CONFIG_INPUT_TPS43` | `y` | The trackpad driver, from `zmk_driver_azoteq`. It compiles into `sofle_right` only. |
+| `CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE` | `256` | The queue of the encoder taps. The keymap runs on the central half, so the queue does too. The default of 64 items holds about one rotation of the right encoder. A full queue can drop the release of a scroll, and the page then scrolls with no end. 256 items hold about 4 rotations, in about 6 KB of RAM. See [The encoders](#the-encoders). |
 
 `config/sofle_left.conf` applies to the left half only:
 
 | Option | Value | Reason |
 | --- | --- | --- |
-| `CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE` | `256` | The queue of the encoder taps. The keymap runs on the left half, so the queue does too. The default of 64 items holds about one rotation of the right encoder. A full queue can drop the release of a scroll, and the page then scrolls with no end. 256 items hold about 4 rotations, in about 6 KB of RAM. See [The encoders](#the-encoders). |
+| `CONFIG_ZMK_SPLIT_ROLE_CENTRAL` | `n` | The left half is the peripheral half. The sofle shield of ZMK makes the left half central by default, and this value overrides that default. |
 
-This config does not set `CONFIG_ZMK_INPUT_SPLIT_MSG_QUEUE_SIZE`. The build
-log shows the ZMK default of 32 on both halves. It is the queue that
-zmkfirmware/zmk#3110 adds for the input reports of a peripheral. When the queue
-is full, it discards the oldest event.
+`config/sofle_left.overlay` held only the split proxy of the trackpad. The
+switch of the central half removed it.
+
+No half has an input-split node, so ZMK builds no
+`CONFIG_ZMK_INPUT_SPLIT_MSG_QUEUE_SIZE` queue. zmkfirmware/zmk#3110 added that
+queue for the input events of a peripheral half. When it was full, it discarded
+the oldest event. Before the switch of the central half, this queue held each
+trackpad event of the right half, and it discarded 7.1% of them in the log of
+timmattison/keyboards#8.
 
 ### The trackpad gestures send macOS shortcuts
 
@@ -225,8 +314,8 @@ The four swipe rows do nothing now, because the right half sends no swipe. See
 Nobody knows yet if the TPS43 sends `INPUT_BTN_EAST` for a swipe to the right.
 The tests of timmattison/keyboards#14 find out.
 
-This file compiles into the left half, so a change to it needs a flash of the
-left half only.
+This file compiles into the right half, so a change to it needs a flash of the
+right half only.
 
 ### No displays
 
@@ -239,13 +328,12 @@ because the trackpad uses the display header.
 `config/west.yml` pins each driver module to a full commit hash. With a branch
 name, a new commit of a module changes the firmware with no change in this
 repository. To move a pin, change the hash and get a green build. Then flash
-the half that the module acts on. `zmk_driver_azoteq` acts on the right half,
-and `zmk-input-zoom` acts on the left half.
+the half that the module acts on. Both modules act on the right half.
 
 | Module | Pin | Purpose |
 | --- | --- | --- |
 | `beekeeb/zmk_driver_azoteq` | `c329f309b7481e5723603550b15f48e24d0c8a6a`, "Add three_finger_swipe throttle", 2026-07-11 | The TPS43 driver. It compiles into `sofle_right` only. |
-| `beekeeb/zmk-input-zoom` | `91bbe0c0e02145da50c9df798489479d28be1804`, "Initial commit", 2026-06-23 | The zoom processor of `tps43-listener.dtsi`. It acts on the left half. |
+| `beekeeb/zmk-input-zoom` | `91bbe0c0e02145da50c9df798489479d28be1804`, "Initial commit", 2026-06-23 | The zoom processor of `tps43-listener.dtsi`. It acts on the right half. |
 
 Both modules build on Zephyr 4.1 at these pins, as the log of run 37015940433
 shows. `tps43.c` compiles into `sofle_right`. Nobody patched a module. The first
@@ -253,10 +341,11 @@ test of these pins on Zephyr 4.1 is that run.
 
 Each target compiles `input_processor_zoom.c`, as the log of run 37015940433
 shows. Only `config/tps43-listener.dtsi` has a zoom node, and the module makes a
-device only for a zoom node. Thus the zoom code does nothing in `sofle_right`
-and `settings_reset`. In those two logs, the warning
+device only for a zoom node. Thus the zoom code does nothing in the half without
+the listener, and in `settings_reset`. In those two logs, the warning
 `'zoom_driver_api' defined but not used` shows this. The same warning was in the
-logs on `v0.3`.
+logs on `v0.3`. In run 37015940433, the half without the listener was
+`sofle_right`. Since the switch of the central half, it is `sofle_left`.
 
 These are the commits that the vendor builds used. The vendor `west.yml` named
 the branch `main` for both modules. The logs of vendor run 35932323567
@@ -378,7 +467,7 @@ For each trigger, `scroll_encoder` puts a press and a release in the behavior
 queue. The press holds the queue for `tap-ms`, and the volume taps of the left
 encoder wait in the same queue. With 24 ms, the queue sends about 41 triggers
 each second, or about 1.4 rotations. A faster spin makes a backlog. The default
-queue of 64 items holds about one rotation of backlog. `config/sofle_left.conf`
+queue of 64 items holds about one rotation of backlog. `config/sofle_right.conf`
 sets 256 items, which hold about 4 rotations. The longest backlog is then about
 3 seconds.
 
@@ -534,9 +623,9 @@ discards, and it adds that part to the next value. Thus small movements add up,
 and a slow movement still scrolls. The listener keeps one remainder for the
 vertical wheel and one for the horizontal wheel.
 
-The scaler compiles into the left half, so a change of the divisor needs a
-flash of the left half only. A change of `scroll-sensitivity` needs a flash of
-the right half.
+The scaler and the driver both compile into the right half, which is the
+central half. A change of the divisor or of `scroll-sensitivity` needs a flash
+of the right half only.
 
 The scaler touches neither the right encoder nor the pinch zoom. The `&msc`
 bindings of the encoder go through `msc_input_listener` of ZMK, not through
@@ -578,8 +667,8 @@ checkout, under short names. It points `firmware/latest` at that directory.
 
 | The tool writes | ZMK wrote | Flash it to |
 | --- | --- | --- |
-| `sofle_left.uf2` | `sofle_left-nice_nano@2.0.0__zmk-zmk.uf2` | The left half |
-| `sofle_right.uf2` | `sofle_right-nice_nano@2.0.0__zmk-zmk.uf2` | The right half, only for a change that acts on the right half |
+| `sofle_left.uf2` | `sofle_left-nice_nano@2.0.0__zmk-zmk.uf2` | The left half, only for a change that acts on the left half |
+| `sofle_right.uf2` | `sofle_right-nice_nano@2.0.0__zmk-zmk.uf2` | The right half |
 | `settings_reset.uf2` | `settings_reset-nice_nano@2.0.0__zmk-zmk.uf2` | Nothing, for a firmware change. It erases every pairing. |
 
 `MANIFEST.md` in each directory holds the whole commit hash, the commit
@@ -634,22 +723,24 @@ deletes the artifact of that run on 2026-12-30.
 
 ## Procedure: run the firmware tests
 
-Each case is a directory in `tests/`, of one of two kinds:
+Each case is a directory in `tests/`. `scripts/firmware-test.ts` runs three
+kinds of case, with no flash:
 
-- A **snapshot case** holds `native_sim.keymap`. It builds the real firmware
-  code of the left half for the `native_sim` board. It feeds mock trackpad
-  events to `config/tps43-listener.dtsi` and compares the mouse log with a
-  saved snapshot. Thus it shows what the listener chain does, with no flash.
-- A **devicetree case** holds `devicetree.json`. It configures the real build
-  of one shield, as GitHub Actions does, and stops after CMake. Then it compares
-  the properties of one node in the generated devicetree header with the values
-  in the file. Thus it shows the trackpad settings that the driver of the right
-  half compiles in. A configure takes seconds, not minutes.
-  `tests/tps43-gestures` is a devicetree case.
+| Kind | Marker file | What it tests |
+| --- | --- | --- |
+| Snapshot case | `native_sim.keymap` | The real listener chain of the trackpad. ZMK builds the firmware code for the `native_sim` board, feeds mock trackpad events to `config/tps43-listener.dtsi`, and compares the mouse log with a saved snapshot. |
+| Devicetree case | `devicetree.json` | The trackpad settings that the driver of the right half compiles in. The script configures the real build of one shield, as GitHub Actions does, and stops after CMake. It then compares the properties of one node in the generated devicetree header with the values in the file. |
+| Build case | `build-case.json` | The Kconfig values of one half. The script configures the shield with the real ZMK build (`west build --cmake-only`), with the board and the snippet that `build.yaml` gives it. It then compares `zephyr/.config` with the expected values. |
+
+`tests/tps43-gestures` is a devicetree case. The build cases
+`tests/sofle-right-central` and `tests/sofle-left-peripheral` test which half is
+the central half. Only the build knows the role, so the case asks the build and
+reads no source text. A configure step compiles nothing, so each devicetree case
+and each build case takes a few seconds.
 
 Run the tests before each flash. Run them again after each move of the ZMK pin
 or of a driver pin in `config/west.yml`. A ZMK change can change what the
-listener does with the same overlay.
+listener does with the same overlay, or which value a half gets.
 
 1. Start Docker. Colima works. The tests need the `docker` command.
    Docker must share the path of the checkout. If it does not, the run stops
@@ -674,13 +765,20 @@ listener does with the same overlay.
    `keycode_events.snapshot`. Check each line of the snapshot by hand. Never use
    `--accept` to make a failing case pass. A case fails when its snapshot is
    missing or has no non-blank line, because such a case tests nothing.
+   `--accept` does not change a devicetree case or a build case.
 8. To write a new devicetree case, make `tests/<name>/devicetree.json` with
    the keys `board`, `shield`, `compatible`, and `properties`. Copy the
    board and the shield from `build.yaml`. Name each property as the binding of
    its driver names it, and give `true`, `false`, or an integer. Run the case
    before the change that it tests, and make sure that it fails. An unknown key,
    a misspelt property, and an empty `properties` each make the case fail.
-9. To test the script itself, run `scripts/firmware-test.ts --self-test`.
+9. To write a new build case, make `tests/<name>/build-case.json`. It holds a
+   `description`, the `shield`, and `kconfig`, an object of symbol names and
+   expected values. The value `n` means that the symbol is not set. Kconfig
+   leaves a symbol out of `.config` when its dependencies are not met, and the
+   script reads that as `n`. A case with no expected value fails, because it
+   tests nothing. A failing build case prints each value that differs.
+10. To test the script itself, run `scripts/firmware-test.ts --self-test`.
 
 The name of the Docker volume is `zmk-config-sofle-west-` and 12 hex digits of
 the hash of `config/west.yml`. A new manifest gives a new volume. Old volumes
@@ -690,6 +788,11 @@ stay on the disk.
 2. Remove an old volume with `docker volume rm <name>`.
 
 ## Procedure: the test before the flash
+
+CAUTION: THIS PROCEDURE IS FOR THE FIRST FLASH OF THE PORT ONLY, WHEN THE LEFT
+HALF WAS THE CENTRAL HALF. SINCE timmattison/keyboards#15, THE RIGHT HALF IS THE
+CENTRAL HALF, AND IT ALWAYS TAKES THE FIRMWARE OF THIS REPOSITORY. DO NOT USE
+THIS TEST TO SKIP A FLASH OF THE RIGHT HALF.
 
 Before any flash, do a test of the trackpad and of the right half as they came.
 The right half keeps its firmware after the flash of the left half, so this
@@ -770,44 +873,45 @@ Add a row for each test. Keep the old rows.
 `bootloader` key of `ADJ` sits on the right half, so it restarts the right half
 only. It never reaches the left half.
 
-The vendor firmware on the left half has no `bootloader` key on any layer. The
-right half runs `&bootloader` even with the vendor firmware, because
-`app/dts/behaviors/reset.dtsi` of ZMK defines that behavior in each build. At
+`app/dts/behaviors/reset.dtsi` of ZMK defines `&bootloader` in each build. At
 `5b51501`, that file adds a `bootloader;` property, and the behavior uses the
-retention boot mode. It is still defined in each build.
+retention boot mode. The `settings_reset` image has no keymap, so no key reaches
+the bootloader of a half that runs it.
 
-| Half | First flash | Later flashes |
-| --- | --- | --- |
-| Left | Double-tap the reset button of the left half. | Double-tap the reset button of the left half. The `bootloader` key cannot reach it. |
-| Right | The `bootloader` key of `ADJ`, after the flash of the left half. Or double-tap the reset button of the right half. | The `bootloader` key of `ADJ`, or double-tap the reset button of the right half. |
+| Half | Method |
+| --- | --- |
+| Right | The `bootloader` key of `ADJ`, or double-tap the reset button of the right half. After a flash of `settings_reset`, only the reset button. |
+| Left | Double-tap the reset button of the left half. The `bootloader` key cannot reach it. |
 
 The reset button of each half is on its inner side, as the vendor README says.
 A double-tap of the reset button opens the `NICENANO` drive of that half.
 
-## Procedure: flash the left half
+## Procedure: flash the right half
 
-In a ZMK split, the central (left) half runs the keymap. The
-[ZMK split docs](https://zmk.dev/docs/features/split-keyboards) say: "for keymap
-changes it will typically be enough to flash the controller of the central
-half." These changes act on the left half:
+In a ZMK split, the central half runs the keymap. The right half is the central
+half. See [The right half is the central half](#the-right-half-is-the-central-half).
+The [ZMK split docs](https://zmk.dev/docs/features/split-keyboards) say: "for
+keymap changes it will typically be enough to flash the controller of the
+central half." These changes act on the right half:
 
-- The keymap, the encoders, the Bluetooth keys, and the removed combos.
-- The Bluetooth name. Only the left half advertises to a computer.
-- The trackpad gesture mode and the swipe keys, in `tps43-listener.dtsi`.
-- The divisor of the trackpad scroll, in `tps43-listener.dtsi`.
-- The size of the behavior queue, in `sofle_left.conf`.
-- The build without displays.
+- The keymap, the Bluetooth keys, the encoder behaviors, and the removed combos.
+- The Bluetooth name. Only the right half advertises to a computer.
+- The trackpad: the driver properties in `sofle_right.overlay`, and the gesture
+  mode, the swipe keys, and the scroll divisor in `tps43-listener.dtsi`.
+- The size of the behavior queue, in `sofle_right.conf`.
+- ZMK Studio.
 
-Each module pin names the commit that the vendor builds already fetched. Thus
-the pins change the module code of neither half. A later move of a module pin
-needs a flash of the half that its module acts on. See
+A move of the ZMK pin changes the ZMK code of both halves. Flash the right half
+first, then the left half, with files of the same build. Never run the two
+halves on different ZMK commits. See [ZMK and Zephyr versions](#zmk-and-zephyr-versions).
+
+The `steps` of each encoder compiles into the half that holds that encoder. A
+change of `steps` thus needs a flash of both halves.
+
+Each module pin names the commit that the vendor builds already fetched. A
+later move of a module pin needs a flash of the half that its module acts on.
+Both modules act on the right half. See
 [The driver modules are pinned](#the-driver-modules-are-pinned).
-
-The move to ZMK `main` is different. It changes the ZMK code of both halves.
-Flash the left half first, then the right half, with files of the same build.
-Never run one half on `v0.3` and the other half on `main`. A move of the ZMK
-pin needs the same order. See [ZMK and Zephyr versions](#zmk-and-zephyr-versions).
-The right half procedure follows this one.
 
 A flash never changes the bootloader. A double-tap of the reset button always
 opens the `NICENANO` drive, so a bad firmware cannot stop the board.
@@ -816,75 +920,22 @@ CAUTION: DO NOT FLASH `settings_reset` FOR A NORMAL FLASH, SUCH AS A KEYMAP
 CHANGE. IT ERASES THE PAIRING BETWEEN THE HALVES, AND EACH PAIRING WITH A
 COMPUTER. AFTER THAT, YOU MUST FLASH BOTH HALVES AND PAIR EACH COMPUTER AGAIN.
 
-CAUTION: IF THE HALVES DO NOT CONNECT AFTER THE MOVE, FLASH `settings_reset` TO
-BOTH HALVES, THEN FLASH BOTH HALVES AGAIN. `settings_reset` ERASES EVERY
-PAIRING, SO YOU MUST THEN PAIR EACH COMPUTER AGAIN.
-
-Nobody knows if the pairing between the halves, and each pairing with a
-computer, stays after the move. The two cautions above do not conflict. The
-first is about a normal flash. The second is the recovery when the halves do
-not connect after the move.
+CAUTION: IF THE HALVES DO NOT CONNECT AFTER A FLASH OF BOTH HALVES, FLASH
+`settings_reset` TO BOTH HALVES, THEN FLASH BOTH HALVES AGAIN. `settings_reset`
+ERASES EVERY PAIRING, SO YOU MUST THEN PAIR EACH COMPUTER AGAIN.
 
 A firmware flash keeps the saved settings, so it keeps the pairing between the
-halves. It needs no `settings_reset`. The vendor README flashes
-`settings_reset` first. Do not follow it.
+halves. It needs no `settings_reset`.
 
 CAUTION: BOTH HALVES OPEN A DRIVE WITH THE SAME NAME, `NICENANO`.
-CONNECT ONE HALF AT A TIME, AND FLASH `sofle_left` TO THE LEFT HALF ONLY.
+CONNECT ONE HALF AT A TIME, AND FLASH `sofle_right` TO THE RIGHT HALF ONLY.
 
-1. Do the test before the flash, and record the result. For the move to ZMK
-   `main`, also do the baseline of
-   [the freeze test](#procedure-the-freeze-test), and record the result.
-2. [Get the firmware](#procedure-get-the-firmware).
-3. Turn on both halves.
-4. Connect the left half to the computer with a USB cable.
-5. Double-tap the reset button of the left half.
-6. Wait for the `NICENANO` drive to appear.
-7. Copy the left file to that drive:
-
-   ```sh
-   cp firmware/latest/sofle_left.uf2 /Volumes/NICENANO/
-   ```
-
-8. Wait for the drive to close. macOS can show a message that the disk did not
-   eject correctly. Ignore it.
-9. Wait for the left half to restart. For a keymap change, wait until it
-   connects to the right half. For the move to ZMK `main`, do not wait.
-   Nobody knows if a left half on `main` connects to a right half on `v0.3`.
-10. For the move to ZMK `main`, flash the right half now. For a keymap change,
-    do [the tests after the flash](#the-tests-after-the-flash).
-
-The computer keeps its pairing. Its Bluetooth menu can show the old name
-`Sofle` until you pair it again.
-
-To go back to `v0.3`, flash `firmware/6ff5669/sofle_left-nice_nano_v2-zmk.uf2`
-to the left half, and `firmware/6ff5669/sofle_right-nice_nano_v2-zmk.uf2` to the
-right half. Keep `firmware/6ff5669/` until the board tests pass.
-[Get the firmware](#procedure-get-the-firmware) gives the command that
-writes `firmware/6ff5669/`.
-
-To go back to the vendor keymap, flash
-`sofle_left nice_view_adapter nice_view-nice_nano_v2-zmk.uf2` from
-`firmware/2d3502e-vendor/` to the left half, with the same steps.
-
-## Procedure: flash the right half
-
-Do this procedure in these cases:
-
-- The test before the flash failed.
-- The move to ZMK `main`, or any move of the ZMK pin, changes the ZMK code of
-  the right half. Flash the right half after the left half, with the file of the
-  same build.
-- A change of the right half, such as the trackpad axis properties or the
-  gesture properties.
-
-1. Flash the left half first.
-2. Connect the right half to the computer with a USB cable.
-3. For the move to ZMK `main`, go to step 4. Otherwise, hold `NAV`, then
-   hold the right inner thumb key, to reach `ADJ`. Press the `/` position key.
-   The right half restarts into its bootloader. Then go to step 5.
-4. Double-tap the reset button of the right half. For the move, this is the
-   only sure method, because the `/` key needs the halves to connect.
+1. [Get the firmware](#procedure-get-the-firmware).
+2. Turn on both halves.
+3. Connect the right half to the computer with a USB cable.
+4. Hold `NAV`, then hold the right inner thumb key, to reach `ADJ`. Press the
+   `/` position key. The right half restarts into its bootloader. If the key
+   does not work, double-tap the reset button of the right half.
 5. Wait for the `NICENANO` drive to appear.
 6. Copy the right file to that drive:
 
@@ -892,14 +943,111 @@ Do this procedure in these cases:
    cp firmware/latest/sofle_right.uf2 /Volumes/NICENANO/
    ```
 
-7. Wait for the right half to restart and to connect to the left half.
-8. For the move to ZMK `main`, do [the tests after the flash](#the-tests-after-the-flash).
-   Otherwise, do steps 3 to 7 of the test before the flash again, and add a row
-   to the result table.
-9. If the test before the flash fails again, the fault is not in the firmware.
-   Send the result to KeyboardHoarders.
-10. If the halves do not connect after the move, read the second caution of the
-    left half procedure.
+7. Wait for the drive to close. macOS can show a message that the disk did not
+   eject correctly. Ignore it.
+8. Wait for the right half to restart and to connect to the left half.
+9. For a move of the ZMK pin, flash the left half now. Otherwise, do
+   [the tests after the flash](#the-tests-after-the-flash).
+
+The computer keeps its pairing.
+
+## Procedure: flash the left half
+
+The left half is the peripheral half. Flash it in these cases:
+
+- A move of the ZMK pin. Flash it after the right half, with the file of the
+  same build.
+- A change of `sofle_left.conf`, or of the `steps` of the left encoder.
+- The switch of the central half. See
+  [Procedure: switch the central half to the right half](#procedure-switch-the-central-half-to-the-right-half).
+
+CAUTION: BOTH HALVES OPEN A DRIVE WITH THE SAME NAME, `NICENANO`.
+CONNECT ONE HALF AT A TIME, AND FLASH `sofle_left` TO THE LEFT HALF ONLY.
+
+1. [Get the firmware](#procedure-get-the-firmware).
+2. Turn on both halves.
+3. Connect the left half to the computer with a USB cable.
+4. Double-tap the reset button of the left half.
+5. Wait for the `NICENANO` drive to appear.
+6. Copy the left file to that drive:
+
+   ```sh
+   cp firmware/latest/sofle_left.uf2 /Volumes/NICENANO/
+   ```
+
+7. Wait for the drive to close. Ignore a message that the disk did not eject
+   correctly.
+8. Wait for the left half to restart and to connect to the right half.
+9. Do [the tests after the flash](#the-tests-after-the-flash).
+
+## Procedure: switch the central half to the right half
+
+Do this procedure one time: the first flash of a build that holds
+timmattison/keyboards#15. It changes the role of both halves. Each half keeps
+the Bluetooth bonds of its old role. The left half keeps the bond with each
+computer and the bond with the right half. Those bonds do not fit the new
+roles, so the procedure erases them first.
+
+CAUTION: THIS PROCEDURE ERASES EVERY PAIRING. EACH COMPUTER ON EACH OF THE 3
+BLUETOOTH PROFILES MUST PAIR AGAIN.
+
+CAUTION: BOTH HALVES OPEN A DRIVE WITH THE SAME NAME, `NICENANO`.
+CONNECT ONE HALF AT A TIME. FLASH EACH FILE TO ITS OWN HALF ONLY.
+
+1. [Get the firmware](#procedure-get-the-firmware) of a build that holds
+   timmattison/keyboards#15. Its `MANIFEST.md` names the commit.
+2. On each computer, remove `SofleWireless` from the Bluetooth devices.
+3. Connect the right half to the computer with a USB cable.
+4. Double-tap the reset button of the right half. Wait for the `NICENANO` drive.
+5. Copy the reset file to that drive:
+
+   ```sh
+   cp firmware/latest/settings_reset.uf2 /Volumes/NICENANO/
+   ```
+
+6. Wait for the drive to close. Disconnect the right half.
+7. Connect the left half to the computer with a USB cable.
+8. Double-tap the reset button of the left half. Wait for the `NICENANO` drive.
+9. Copy `settings_reset.uf2` to that drive, with the same command as in step 5.
+10. Wait for the drive to close. Disconnect the left half.
+11. Connect the right half. Double-tap its reset button. Wait for the
+    `NICENANO` drive.
+12. Copy the right file to that drive:
+
+    ```sh
+    cp firmware/latest/sofle_right.uf2 /Volumes/NICENANO/
+    ```
+
+13. Wait for the drive to close. Disconnect the right half.
+14. Connect the left half. Double-tap its reset button. Wait for the `NICENANO`
+    drive.
+15. Copy the left file to that drive:
+
+    ```sh
+    cp firmware/latest/sofle_left.uf2 /Volumes/NICENANO/
+    ```
+
+16. Wait for the drive to close. Disconnect the left half.
+17. Wait about 10 seconds, so that the halves find each other.
+18. Pair the computer with `SofleWireless`. The keyboard starts on profile 0.
+19. For each other computer, hold `NAV`, then hold the right inner thumb key, to
+    reach `ADJ`. Press `BT_SEL 1` or `BT_SEL 2`, then pair that computer.
+20. Do [the tests after the flash](#the-tests-after-the-flash). Then add a row to
+    the table in [The right half is the central half](#the-right-half-is-the-central-half).
+
+If the left keys do not type after step 18, the halves did not connect. Do steps
+3 to 16 again.
+
+To go back to a firmware from before timmattison/keyboards#15, do this procedure
+with the files of that build. In those builds, the left half is the central
+half. Never run a half of each era together: the two halves then have the same
+role, and they never connect.
+
+| Build | Directory |
+| --- | --- |
+| `main` at `96964e1` (#5), the last build before the switch | `firmware/2026-10-02-96964e1/` in the main checkout. Run 37062518737 built it. Do not use `./scripts/get-firmware.ts --branch main` for this build. After the switch merges, the newest `main` holds the switch. |
+| ZMK `v0.3` at `6ff5669` | `firmware/6ff5669/`. [Get the firmware](#procedure-get-the-firmware) gives the command that writes it. |
+| The vendor keymap | `firmware/2d3502e-vendor/`. Its left file is `sofle_left nice_view_adapter nice_view-nice_nano_v2-zmk.uf2`. |
 
 ## The tests after the flash
 
@@ -926,7 +1074,16 @@ Compare each key with the wired Sofle.
       fast. The click must end. If a click stays held until the next click, a
       release was lost. The ZMK change zmkfirmware/zmk#3110 discards the oldest
       event when its queue of 32 events is full, and a long radio fault can lose
-      a release.
+      a release. Since timmattison/keyboards#15, the trackpad events do not use
+      the link between the halves, so this check applies only to a build from
+      before #15.
+- [ ] After the switch of the central half: each key of the left half types.
+      Thus the halves connect.
+- [ ] After the switch of the central half: ZMK Studio connects over USB to the
+      right half. See [Procedure: change the keymap with ZMK Studio](#procedure-change-the-keymap-with-zmk-studio).
+- [ ] After the switch of the central half: use the trackpad for 10 minutes,
+      with no USB cable on either half. The cursor does not lag. Add a row to
+      the table in [The right half is the central half](#the-right-half-is-the-central-half).
 - [ ] Turn the right encoder one detent at a time. Each detent scrolls one
       unit, the same distance as one detent of the wired Sofle.
 - [ ] Open Google Maps in a browser. Move two fingers slowly up the trackpad,
@@ -964,7 +1121,7 @@ If the right encoder scrolls too little, set `ZMK_POINTING_DEFAULT_SCRL_VAL` to
 and less than 187.5, sends two units each detent. 156 is the middle of that
 range. If it scrolls too much, lower the scroll speed in the Mouse settings of
 macOS. One unit each detent is the minimum, so the keymap cannot scroll less. A
-change of either value needs a flash of the left half only.
+change of either value needs a flash of the right half only.
 
 One divisor sets both the Google Maps zoom and the page scroll. Set it for the
 zoom only, because that zoom is the goal of timmattison/keyboards#7. The
@@ -977,11 +1134,11 @@ fast, because that is the defect of timmattison/keyboards#7.
 2. If Google Maps zooms at a usable speed, go to step 5.
 3. Find F, the largest divisor that zooms too fast. Find S, the smallest
    divisor that zooms too slowly. If S is F + 1 or less, set the divisor to S,
-   flash the left half only, and go to step 5. No integer is between F and S,
+   flash the right half only, and go to step 5. No integer is between F and S,
    and a zoom that is too slow is better than the defect.
 4. If no divisor zooms too slowly, set the divisor to 2 × F. If not, set it to
    (F + S) / 2, and round down. For example, F 8 and S 11 give 9. Flash the
-   left half only, and go to step 1.
+   right half only, and go to step 1.
 5. Write the last divisor and the reason in these places:
    - The comment of `tps43_listener` in `config/tps43-listener.dtsi`.
    - [The scroll speed](#the-scroll-speed).
@@ -1000,7 +1157,7 @@ nothing, open System Settings > Keyboard > Keyboard Shortcuts >
 Mission Control. Turn on "Mission Control", "Application windows", "Move left a
 space", and "Move right a space". If the Space moves in the wrong direction,
 swap `LC(RIGHT)` and `LC(LEFT)` in `config/tps43-listener.dtsi`. If a swipe up
-shows the application windows, swap `LC(UP)` and `LC(DOWN)`. Then flash the left
+shows the application windows, swap `LC(UP)` and `LC(DOWN)`. Then flash the right
 half only.
 
 If a key gives the vendor binding, or a layer shows a name that
@@ -1039,7 +1196,8 @@ TRACKPAD.
 ## Procedure: change the keymap with ZMK Studio
 
 1. Open `zmk.studio`.
-2. Connect the **left** half to the computer with a USB cable.
+2. Connect the **right** half to the computer with a USB cable. ZMK Studio
+   talks to the central half, which is the right half.
 3. Select USB.
 4. Select `SofleWireless` from the list of devices.
 5. Hold `NAV`, then hold the right inner thumb key, to reach the `ADJ` layer.
@@ -1049,7 +1207,7 @@ CAUTION: ZMK STUDIO WRITES THE KEYMAP TO THE KEYBOARD, NOT TO THIS REPOSITORY.
 A SAVED STUDIO CHANGE STAYS AFTER A FIRMWARE FLASH, AND IT HIDES THE KEYMAP OF
 THE NEW FIRMWARE AT EACH POSITION THAT IT CHANGED.
 
-To keep a change, edit `config/sofle.keymap`, commit it, and flash the left
+To keep a change, edit `config/sofle.keymap`, commit it, and flash the right
 half. Then select "Restore Stock Settings" in ZMK Studio, so that the keymap of
 the firmware applies again. The ZMK Studio docs and `zmk_keymap_reset_settings` in
 `app/src/keymap.c` of `5b51501` give this behavior.
@@ -1065,6 +1223,7 @@ The commit messages and the issues of timmattison/keyboards are the record.
 | The move to ZMK `main`, timmattison/keyboards#9 | Move from ZMK `v0.3` to `main`, pinned at `5b51501`, to get zmkfirmware/zmk#3110. That fix stops the freeze of the right half that timmattison/keyboards#8 describes. Use the board `nice_nano@2.0.0//zmk`, and keep both driver modules and the keymap. Flash both halves, the left half first. The result of the freeze test is in [The result of the freeze test](#the-result-of-the-freeze-test). |
 | The scroll speed, timmattison/keyboards#7 | Divide the trackpad scroll by 8 on the left half, with `zip_scroll_scaler`. 8 passed the scroll tests on 2026-10-02, on the firmware of run 37012990402. That build is ZMK `v0.3` from before the move to ZMK `main`. The board tests on a `5b51501` build are not done yet. Keep `scroll-sensitivity` at 100 on the right half. Stop `INPUT_BTN_TOUCH` before the listener, because ZMK main presses the left button for it. |
 | The one-finger swipe, timmattison/keyboards#14 | Remove `swipes` from `config/sofle_right.overlay`, because a fast one-finger flick of the cursor opened Mission Control. Keep the swipe keys of `tps43-listener.dtsi` for the three-finger swipes of timmattison/keyboards#14. Add devicetree cases to `scripts/firmware-test.ts`, and add `tests/tps43-gestures`. Flash the right half. |
+| The central half, timmattison/keyboards#15 | Make the right half the central half, so that the trackpad events go to the computer directly and never use the link between the halves. A USB log showed that link stall at random, and the split queue of the right half discarded 7.1% of the trackpad events (timmattison/keyboards#8). Close #8, because the driver read the trackpad on time. Test the role of each half with build cases that read `zephyr/.config`. Erase every pairing one time, with `settings_reset` on both halves. |
 
 Each change merges into `main` as one commit, so this table names the issue of
 each change and no commit of its branch. `git log --oneline 2d3502e..main`

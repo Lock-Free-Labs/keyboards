@@ -62,15 +62,11 @@
     };
 };
 
-/ {
-    split_inputs {
-        #address-cells = <1>;
-        #size-cells = <0>;
-
-        tps43_split: tps43_split@0 {
-            compatible = "zmk,input-split";
-            reg = <0>;
-            device = <&tps43_trackpad>;
-        };
-    };
-};
+/*
+ * The right half is the central half (timmattison/keyboards#15), so the
+ * listener of the trackpad runs here and reads the trackpad node above
+ * directly. No split proxy carries the trackpad events, and they never use
+ * the link between the halves. tps43-listener.dtsi refers to the label
+ * tps43_trackpad, and each test case defines that label for its input mock.
+ */
+#include "tps43-listener.dtsi"
