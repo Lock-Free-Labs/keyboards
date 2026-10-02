@@ -83,21 +83,24 @@ remote points to the vendor. Thus a vendor fix can merge in.
 - Controllers are nice!nano v2. The keyboard has no displays.
 - Each half has one encoder. The right half has an Azoteq TPS43 trackpad.
 - The Bluetooth name is `SofleWireless`.
-- ZMK Studio is on, and only the **left** half talks to it over USB.
-- ZMK stays on the `v0.3` tag, so `build.yaml` names the board `nice_nano_v2`.
-  `v0.3` is older than the board names of Zephyr 4.1. The Corne follows ZMK
-  `main`, and that is why the two board names differ.
+- ZMK Studio is on, and only the **right** half talks to it over USB.
+- ZMK is `main`, pinned at `5b51501` (#9). `build.yaml` names the board
+  `nice_nano@2.0.0//zmk`, as the Corne does. The Corne follows the `main`
+  branch with no pin.
 - GitHub Actions builds `sofle_left`, `sofle_right`, and `settings_reset`.
   I do not build it on this machine.
 - The keymap is `config/sofle.keymap`. The options are `config/sofle.conf`.
 
-The keymap runs on the left half, which is the central half. So a keymap change
-needs a flash of the left half only. Flash the right half only when its
-trackpad fails the test before the flash.
+The right half is the central half (#15). It holds the trackpad and runs the
+keymap, so the trackpad events go to the computer directly. A keymap change or
+a trackpad change thus needs a flash of the right half only. Flash the left
+half after a move of the ZMK pin, or after a change of the left half. Before
+#15, the left half was the central half.
 
 CAUTION: DO NOT FLASH `settings_reset` FOR A KEYMAP CHANGE.
 IT ERASES THE PAIRING BETWEEN THE HALVES, AND EACH PAIRING WITH A COMPUTER.
 AFTER THAT, YOU MUST FLASH BOTH HALVES AND PAIR EACH COMPUTER AGAIN.
+THE SWITCH OF THE CENTRAL HALF NEEDS IT ONE TIME. `NOTES.md` GIVES THAT PROCEDURE.
 
 [`NOTES.md`](zmk-config-sofle/NOTES.md) in that repository gives the layers,
 the route to each layer, the Bluetooth keys, the reason for each option, the
