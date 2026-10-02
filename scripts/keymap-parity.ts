@@ -2492,9 +2492,9 @@ function bitsSet(layers: number, wanted: readonly number[]): boolean {
  * @param on The new value of the bit.
  * @returns The bit set with the new bit.
  */
-function writeLayer(layers: number, layer: number, on: boolean): number {
-  if (layer === BASE_LAYER && !on) return layers;
-  return on ? layers | layerBit(layer) : layers & ~layerBit(layer);
+function writeLayer(bits: number, layer: number, on: boolean): number {
+  if (layer === BASE_LAYER && !on) return bits;
+  return on ? bits | layerBit(layer) : bits & ~layerBit(layer);
 }
 
 /**
