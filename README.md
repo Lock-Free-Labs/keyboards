@@ -258,10 +258,8 @@ here. This script only names the positions.
 The Corne comparison is green. It compares 126 positions and keeps 21
 wireless-only keys.
 
-Until the port of the wireless Sofle merges into `main` of `zmk-config-sofle`,
-`./check-parity.sh` exits 2. The main checkout holds the vendor keymap until
-then, and the script refuses its layer names. To check the port before the
-merge, give `--sofle-keymap` the keymap of the branch.
+The wireless Sofle comparison is green too. It compares 180 positions and 12
+encoder directions, and keeps 0 wireless-only bindings.
 
 ### The 7 positions that parted, and how each one settled
 
@@ -289,7 +287,9 @@ same keys on both keyboards over the cleaner pattern on one.
 
 CAUTION: A GREEN `--check` MEANS THE KEYMAP FILES AGREE, NOT THE KEYBOARDS.
 THE CORNE CARRIES THE OLD KEYMAP UNTIL I FLASH BOTH HALVES.
-THE WIRELESS SOFLE CARRIES THE VENDOR KEYMAP UNTIL I FLASH ITS LEFT HALF.
+THE WIRELESS SOFLE CARRIES THE KEYMAP OF ITS LAST FLASH UNTIL I FLASH ITS RIGHT HALF.
+FOR THE FIRST FLASH AFTER timmattison/keyboards#15, DO THE SWITCH PROCEDURE IN `zmk-config-sofle/NOTES.md`.
+IF I FLASH ONLY ONE HALF AT THAT TIME, THE HALVES DO NOT CONNECT.
 
 Run a command that gives no `--root` from `~/code/keyboards`:
 

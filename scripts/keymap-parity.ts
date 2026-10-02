@@ -2758,7 +2758,7 @@ export interface SofleKeymap {
  * The layers are `DEF`, `NAV`, `SYM`, and `ADJ`, in that order, with 60
  * bindings each, in the order of `SOFLE_MATRIX_ORDER`. The keymap of the vendor
  * names its layers `default_layer`, `lower_layer`, and so on, so it stops the
- * run until the port gives the layers these names.
+ * run.
  *
  * The encoders of every layer must resolve, also on `ADJ`, which the export
  * does not compare. A keymap that the script cannot read in full is a keymap
