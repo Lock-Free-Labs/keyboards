@@ -5356,6 +5356,17 @@ function selfTest(): void {
       "",
       byKey("NAV", "thumb NAV", "mo 3"),
     ],
+    // At the pin, a conditional layer turns its then-layer off only when that
+    // layer is not locked. &tog 2 on NAV locks SYM. The conditional layer
+    // nav_sym wants SYM off once NAV is off, but the lock keeps SYM on, and
+    // SYM holds &mo 3 at the NAV thumb, which the release of NAV freed.
+    [
+      "&tog 2 on NAV, which locks SYM so a conditional layer cannot turn SYM off",
+      { DEF: { [navThumb]: "mo 1" }, NAV: { 12: "tog 2" }, SYM: { [navThumb]: "mo 3" } },
+      "",
+      conditionalBlockOf([["nav_sym", conditionalLayer("1", "2")]]),
+      byKey("SYM", "thumb NAV", "mo 3"),
+    ],
     // ZMK fires a combo only when each of its positions is down. The wait
     // after each press gives the press back to the keymap.
     [
