@@ -1,6 +1,4 @@
 manifest:
-  defaults:
-    revision: v0.3
   remotes:
     - name: zmkfirmware
       url-base: https://github.com/zmkfirmware
@@ -9,8 +7,20 @@ manifest:
     # Additional modules containing boards/shields/custom code can be listed here as well
     # See https://docs.zephyrproject.org/3.2.0/develop/west/manifest.html#projects
   projects:
+    # Pin ZMK to the merge of zmkfirmware/zmk#3110 on main. That commit stops
+    # the freeze of the right half: the input thread no longer waits for
+    # Bluetooth. A branch name lets a new ZMK commit change the firmware with
+    # no change in this repository, so the pin is a full hash. The workflow in
+    # .github/workflows/build.yml names the same hash.
+    #
+    # Zephyr comes from the import of app/west.yml at this pin. That file names
+    # the branch v4.1.0+zmk-fixes, not a commit, so NOTES.md records the tip of
+    # that branch on the day of each build. An override here must copy the
+    # import list of app/west.yml, and each move of this pin can make the copy
+    # stale.
     - name: zmk
       remote: zmkfirmware
+      revision: 5b51501fead672c41b5cfb396f3dafe0894bf4e9
       import: app/west.yml
     # Pin each driver module to the commit that the last green vendor build
     # used (run 35932323567, 2026-09-23). With a branch name, a new commit
