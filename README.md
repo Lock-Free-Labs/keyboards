@@ -93,9 +93,10 @@ remote points to the vendor. Thus a vendor fix can merge in.
 
 The right half is the central half (#15). It holds the trackpad and runs the
 keymap, so the trackpad events go to the computer directly. A keymap change or
-a trackpad change thus needs a flash of the right half only. Flash the left
-half after a move of the ZMK pin, or after a change of the left half. Before
-#15, the left half was the central half.
+a trackpad change thus needs a flash of the right half only. After a move of
+the ZMK pin, flash both halves with files of the same build, the right half
+first. After a change of the left half, flash the left half. Before #15, the
+left half was the central half.
 
 CAUTION: DO NOT FLASH `settings_reset` FOR A KEYMAP CHANGE.
 IT ERASES THE PAIRING BETWEEN THE HALVES, AND EACH PAIRING WITH A COMPUTER.
