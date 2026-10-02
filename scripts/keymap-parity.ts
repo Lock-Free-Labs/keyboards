@@ -5511,6 +5511,30 @@ function selfTest(): void {
     assert.throws(() => routeOf(layers, before, after), message, `${what} stops the run`);
   }
 
+  // A conditional layer locks its then-layer when each of its if-layers is
+  // locked, and then it can turn that layer off again. This test calls the
+  // transition function and not `routeOf`, because no route to a layer of a
+  // 4-layer keymap tells this rule apart: the route search stops at the first
+  // press that turns the target on, and the end state alone shows the rule.
+  const togKey = (layer: number): LayerKey => ({
+    action: TOGGLE,
+    layer,
+    holder: BASE_LAYER,
+    route: { kind: KEY_ROUTE, layer: "DEF", position: "top TAB", binding: `tog ${layer}` },
+  });
+  const lockRules: LayerRules = {
+    names: ["DEF", "NAV", "SYM"],
+    conditionals: [{ node: "nav_sym", ifLayers: [1], thenLayer: 2 }],
+    thenLayers: [2],
+  };
+  let lockState: LayerState = { layers: 0, locks: 0 };
+  for (const layer of [1, 2, 1]) lockState = pressLayerKey(lockState, togKey(layer), lockRules);
+  assert.equal(
+    layerStateText(lockState.layers, lockRules.names),
+    "{}",
+    "&tog 1, &tog 2, &tog 1 leave NAV and SYM off: the conditional layer locked SYM, and then turned it off with a lock",
+  );
+
   // A second root block of conditional layers. The devicetree compiler merges
   // it into the first block. In one block, sym_gate turns SYM off after each
   // press of &mo 2, so no route reaches ADJ. Without the check, the reader
