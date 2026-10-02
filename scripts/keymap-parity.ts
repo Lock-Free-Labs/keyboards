@@ -5553,28 +5553,107 @@ function selfTest(): void {
   }
 
   // A conditional layer locks its then-layer when each of its if-layers is
-  // locked, and then it can turn that layer off again. This test calls the
-  // transition function and not `routeOf`, because no route to a layer of a
+  // locked, and then it can turn that layer off again. This table calls the
+  // transition functions and not `routeOf`, because no route to a layer of a
   // 4-layer keymap tells this rule apart: the route search stops at the first
   // press that turns the target on, and the end state alone shows the rule.
-  const togKey = (layer: number): LayerKey => ({
-    action: TOGGLE,
+  // Each case asserts the full layer state: the layers, the locks, and the
+  // conditional locks. The layers alone do not show a wrong lock.
+  const layerKey = (action: typeof MOMENTARY | typeof TOGGLE, layer: number): LayerKey => ({
+    action,
     layer,
     holder: BASE_LAYER,
-    route: { kind: KEY_ROUTE, layer: "DEF", position: "top TAB", binding: `tog ${layer}` },
+    route: {
+      kind: KEY_ROUTE,
+      layer: "DEF",
+      position: "top TAB",
+      binding: `${action === MOMENTARY ? "mo" : "tog"} ${layer}`,
+    },
   });
+  const fullStateText = (state: LayerState, names: readonly string[]): string =>
+    `layers ${layerStateText(state.layers, names)}, locks ${layerStateText(state.locks, names)}, ` +
+    `conditionalLocks ${layerStateText(state.conditionalLocks, names)}`;
   const lockRules: LayerRules = {
     names: ["DEF", "NAV", "SYM"],
     conditionals: [{ node: "nav_sym", ifLayers: [1], thenLayer: 2 }],
     thenLayers: [2],
   };
-  let lockState: LayerState = { layers: 0, locks: 0, conditionalLocks: 0 };
-  for (const layer of [1, 2, 1]) lockState = pressLayerKey(lockState, togKey(layer), lockRules);
-  assert.equal(
-    layerStateText(lockState.layers, lockRules.names),
-    "{}",
-    "&tog 1, &tog 2, &tog 1 leave NAV and SYM off: the conditional layer locked SYM, and then turned it off with a lock",
-  );
+  const chainRules: LayerRules = {
+    names: ["DEF", "NAV", "SYM", "ADJ"],
+    conditionals: [
+      { node: "nav_sym", ifLayers: [1], thenLayer: 2 },
+      { node: "sym_adj", ifLayers: [2], thenLayer: 3 },
+    ],
+    thenLayers: [2, 3],
+  };
+  type LockStep = readonly ["press" | "release", typeof MOMENTARY | typeof TOGGLE, number];
+  const lockTransitions: readonly (readonly [string, LayerRules, readonly LockStep[], string])[] = [
+    [
+      // MUTATION: a conditional layer that does not turn its then-layer off
+      // with a lock leaves SYM on after the second &tog 1.
+      "&tog 1, &tog 2, &tog 1 leave NAV and SYM off: the conditional layer locked SYM, and then turned it off with a lock",
+      lockRules,
+      [
+        ["press", TOGGLE, 1],
+        ["press", TOGGLE, 2],
+        ["press", TOGGLE, 1],
+      ],
+      "layers {}, locks {}, conditionalLocks {}",
+    ],
+    [
+      // MUTATION: a conditional layer that turns its then-layer on without
+      // `locking` leaves SYM without a lock.
+      "&tog 1 locks NAV, and the conditional layer locks SYM",
+      lockRules,
+      [["press", TOGGLE, 1]],
+      "layers {NAV, SYM}, locks {NAV, SYM}, conditionalLocks {SYM}",
+    ],
+    [
+      // MUTATION: a conditional layer that does not lock a then-layer that is
+      // on without a lock leaves SYM without a lock.
+      "&mo 1 turns SYM on without a lock, and then &tog 1 locks NAV and SYM",
+      lockRules,
+      [
+        ["press", MOMENTARY, 1],
+        ["press", TOGGLE, 1],
+      ],
+      "layers {NAV, SYM}, locks {NAV, SYM}, conditionalLocks {SYM}",
+    ],
+    [
+      // MUTATION: a conditional layer that does not clear its conditional lock
+      // when it turns SYM off leaves the lock, and the later &tog 2 turns SYM
+      // off and not on.
+      "the release of &mo 1 clears the conditional lock, so &tog 2 before it locks SYM",
+      lockRules,
+      [
+        ["press", TOGGLE, 1],
+        ["press", TOGGLE, 1],
+        ["press", MOMENTARY, 1],
+        ["press", TOGGLE, 2],
+        ["release", MOMENTARY, 1],
+      ],
+      "layers {SYM}, locks {SYM}, conditionalLocks {}",
+    ],
+    [
+      // MUTATION: a settle loop that stops when only the locks change does
+      // not lock ADJ, the then-layer of the conditional layer that SYM drives.
+      "a chain of two conditional layers locks SYM and then ADJ",
+      chainRules,
+      [
+        ["press", MOMENTARY, 1],
+        ["press", TOGGLE, 1],
+      ],
+      "layers {NAV, SYM, ADJ}, locks {NAV, SYM, ADJ}, conditionalLocks {SYM, ADJ}",
+    ],
+  ];
+  for (const [what, rules, steps, expected] of lockTransitions) {
+    let state: LayerState = { layers: 0, locks: 0, conditionalLocks: 0 };
+    for (const [step, action, layer] of steps) {
+      const key = layerKey(action, layer);
+      state = step === "press" ? pressLayerKey(state, key, rules) : releaseLayerKey(state, key, rules);
+    }
+    assert.equal(fullStateText(state, rules.names), expected, what);
+  }
 
   // A second root block of conditional layers. The devicetree compiler merges
   // it into the first block. In one block, sym_gate turns SYM off after each
