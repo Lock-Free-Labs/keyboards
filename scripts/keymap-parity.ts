@@ -2529,7 +2529,7 @@ function settleConditionalLayers(state: LayerState, rules: LayerRules): LayerSta
     let next = current;
     for (const layer of rules.thenLayers) {
       const on = wanted.has(layer);
-      if (on !== layerActive(next.layers, layer)) next = { layers: writeLayer(next.layers, layer, on), locks: next.locks };
+      if (on !== layerActive(next.layers, layer)) next = changeLayer(next, layer, on, false);
     }
     if (next.layers === current.layers && next.locks === current.locks) return current;
     if (seen.has(layerStateKey(next))) {
