@@ -5276,6 +5276,17 @@ function selfTest(): void {
       conditionalBlock(conditionalLayer("0 1", "3")),
       { kind: CONDITIONAL_ROUTE, node: "adj_layer", ifLayers: ["DEF", "NAV"] },
     ],
+    // At the pin, &tog on a layer that is on but not locked locks it. The held
+    // &mo 1 turned NAV on without a lock, so &tog 1 locks NAV. The release of
+    // the NAV thumb cannot turn a locked layer off, so NAV stays on, and the
+    // press of the NAV thumb resolves &mo 3 on NAV.
+    [
+      "&tog 1 on NAV while &mo 1 holds NAV, which locks NAV so the release keeps it on",
+      { DEF: { [navThumb]: "mo 1" }, NAV: { 12: "tog 1", [navThumb]: "mo 3" } },
+      "",
+      "",
+      byKey("NAV", "thumb NAV", "mo 3"),
+    ],
     // ZMK fires a combo only when each of its positions is down. The wait
     // after each press gives the press back to the keymap.
     [
