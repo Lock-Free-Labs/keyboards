@@ -5367,6 +5367,15 @@ function selfTest(): void {
       conditionalBlockOf([["nav_sym", conditionalLayer("1", "2")]]),
       byKey("SYM", "thumb NAV", "mo 3"),
     ],
+    // At the pin, &to locks its layer. The conditional layer wants ADJ off
+    // while NAV and SYM are off, but the lock keeps ADJ on.
+    [
+      "&to 3 on DEF, which locks ADJ so a conditional layer cannot turn ADJ off",
+      { DEF: { 12: "to 3" } },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "3")),
+      byKey("DEF", "top TAB", "to 3"),
+    ],
     // ZMK fires a combo only when each of its positions is down. The wait
     // after each press gives the press back to the keymap.
     [
