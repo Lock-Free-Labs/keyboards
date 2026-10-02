@@ -39,13 +39,16 @@ After changing `config/west.yml` you'll need to run `west update` (or let the
 GitHub Action do it) to pull in the trackpad driver module before building.
 
 Cursor movement, scrolling, tap-to-click, two-finger right-click,
-press-and-hold drag, pinch-to-zoom, and 4-direction swipes all work out of the
+press-and-hold drag, and pinch-to-zoom all work out of the
 box. If the cursor is inverted or the axes are swapped once you flash it,
 adjust the `switch-xy` / `invert-x` / `invert-y` / `invert-scroll-y` properties
 in `config/sofle_right.overlay` to match how the module ends up mounted.
-The swipe and zoom gestures send macOS shortcuts by default. For the Windows and
-Linux shortcuts, remove the `//` before `#define TRACKPAD_WIN_MODE` at the top
-of `config/tps43-listener.dtsi`.
+The swipes are off. With them on, a fast one-finger movement of the cursor
+opened Mission Control. timmattison/keyboards#14 brings them back as
+three-finger swipes.
+The zoom gesture sends macOS shortcuts by default, and so do the swipes when
+they come back. For the Windows and Linux shortcuts, remove the `//` before
+`#define TRACKPAD_WIN_MODE` at the top of `config/tps43-listener.dtsi`.
 
 
 ## Bluetooth

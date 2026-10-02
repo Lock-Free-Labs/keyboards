@@ -3,7 +3,8 @@
  *
  * This file turns the trackpad input events into mouse movement, scroll,
  * pinch-zoom and swipe behaviors. config/sofle_left.overlay includes it, and
- * each test case in tests/ includes it. Thus a test runs the real chain.
+ * each snapshot case in tests/ includes it. Thus a snapshot test runs the
+ * real chain.
  *
  * The file that includes this one must define a node with the label
  * tps43_split. The overlay defines the split proxy. A test defines an input
@@ -62,6 +63,9 @@
             // The default macOS shortcuts, in the order of codes: Mission
             // Control, move right a Space, application windows, and move
             // left a Space. See "The tests after the flash" in NOTES.md.
+            // The right half sends no swipe code now, because
+            // sofle_right.overlay turns the swipes off. This mapper stays
+            // for timmattison/keyboards#14.
             bindings = <&kp LC(UP)>, <&kp LC(RIGHT)>, <&kp LC(DOWN)>, <&kp LC(LEFT)>;
 #endif
         };

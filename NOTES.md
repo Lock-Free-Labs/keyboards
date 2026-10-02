@@ -218,8 +218,12 @@ macOS gives those keys no action, so a swipe did nothing. The four keys of this
 port are the macOS defaults in System Settings > Keyboard > Keyboard Shortcuts >
 Mission Control. These shortcuts must be on. macOS turns them on by default.
 
+The four swipe rows do nothing now, because the right half sends no swipe. See
+[The swipes are off](#the-swipes-are-off). The swipe keys stay in
+`config/tps43-listener.dtsi` for timmattison/keyboards#14.
+
 Nobody knows yet if the TPS43 sends `INPUT_BTN_EAST` for a swipe to the right.
-[The tests after the flash](#the-tests-after-the-flash) find out.
+The tests of timmattison/keyboards#14 find out.
 
 This file compiles into the left half, so a change to it needs a flash of the
 left half only.
@@ -464,11 +468,35 @@ CAUTION: THE TRACKPAD SECTION OF `README.md` STILL SAYS D0, AND IT SAYS THAT D4
 CANNOT BE USED. THAT TEXT IS OUT OF DATE. `14867ca` CHANGED IT, AND `2d3502e`
 CHANGED THE OVERLAY BACK BUT NOT THE README. TRUST D4.
 
-The overlay turns on scroll, zoom, single tap, two-finger tap, press-and-hold,
-and swipes. A swipe comes from one finger or from three fingers. The overlay
-also sets `switch-xy`. The axis properties `switch-xy`, `invert-x`, `invert-y`,
-and `invert-scroll-y` compile into the right half. A change to them needs a
-flash of the right half.
+The overlay turns on scroll, zoom, single tap, two-finger tap, and
+press-and-hold. It turns on no swipe. See [The swipes are off](#the-swipes-are-off).
+The overlay also sets `switch-xy`. The axis properties `switch-xy`, `invert-x`,
+`invert-y`, and `invert-scroll-y` compile into the right half. A change to them
+needs a flash of the right half.
+
+### The swipes are off
+
+`config/sofle_right.overlay` does not set `swipes`. That property turns on the
+one-finger swipe of the TPS43 (`drivers/input/tps43.c` lines 599 to 606, at
+`c329f30`). The TPS43 calls a movement a swipe when the finger travels a set
+distance within a set time. The overlay sets neither value, and a fast
+one-finger flick of the cursor meets the default values of the chip. The left
+half then sent Control+Up (Mission Control) or Control+Down (application
+windows). No value of `swipe-initial-distance` or `swipe-initial-time` can
+separate a fast flick from a one-finger swipe, because they are the same
+movement.
+
+The overlay does not set `three-finger-swipe` either. The stock code of that
+swipe sends a swipe for one count of movement, can send two directions at
+once, and sends the swipe again after 300 ms. timmattison/keyboards#14 patches
+the driver and turns on the three-finger swipe.
+
+The devicetree case `tests/tps43-gestures` tests the gesture properties of the
+right half. It fails if `swipes` or `three-finger-swipe` comes back. See
+[Procedure: run the firmware tests](#procedure-run-the-firmware-tests).
+
+A change of these properties needs a flash of the right half. See
+[Procedure: flash the right half](#procedure-flash-the-right-half).
 
 ### The scroll speed
 
@@ -606,10 +634,18 @@ deletes the artifact of that run on 2026-12-30.
 
 ## Procedure: run the firmware tests
 
-The tests build the real firmware code of the left half for the `native_sim`
-board. They feed mock trackpad events to `config/tps43-listener.dtsi` and
-compare the mouse log with a saved snapshot. Each case is a directory in
-`tests/`. Thus a test shows what the listener chain does, with no flash.
+Each case is a directory in `tests/`, of one of two kinds:
+
+- A **snapshot case** holds `native_sim.keymap`. It builds the real firmware
+  code of the left half for the `native_sim` board. It feeds mock trackpad
+  events to `config/tps43-listener.dtsi` and compares the mouse log with a
+  saved snapshot. Thus it shows what the listener chain does, with no flash.
+- A **devicetree case** holds `devicetree.json`. It configures the real build
+  of one shield, as GitHub Actions does, and stops after CMake. Then it compares
+  the properties of one node in the generated devicetree header with the values
+  in the file. Thus it shows the trackpad settings that the driver of the right
+  half compiles in. A configure takes seconds, not minutes.
+  `tests/tps43-gestures` is a devicetree case.
 
 Run the tests before each flash. Run them again after each move of the ZMK pin
 or of a driver pin in `config/west.yml`. A ZMK change can change what the
@@ -629,14 +665,22 @@ listener does with the same overlay.
    The command exits with 0 when every case passes, and with 1 when one fails.
 6. If a case fails, read the diff above the `FAILED` line. A line that starts
    with `-` is the expected log. A line that starts with `+` is the new log.
+   A devicetree case prints one line for each wrong property, for example
+   `swipes of azoteq,tps43 in sofle_right is 1, expected 0`.
    If the build fails, the script prints the last 100 lines of the build log.
-7. To write a new case, make `tests/<name>/` with `native_sim.keymap`,
+7. To write a new snapshot case, make `tests/<name>/` with `native_sim.keymap`,
    `native_sim.conf`, and `events.patterns`. Run
    `scripts/firmware-test.ts --accept tests/<name>` once to write
    `keycode_events.snapshot`. Check each line of the snapshot by hand. Never use
    `--accept` to make a failing case pass. A case fails when its snapshot is
    missing or has no non-blank line, because such a case tests nothing.
-8. To test the script itself, run `scripts/firmware-test.ts --self-test`.
+8. To write a new devicetree case, make `tests/<name>/devicetree.json` with
+   the keys `board`, `shield`, `compatible`, and `properties`. Copy the
+   board and the shield from `build.yaml`. Name each property as the binding of
+   its driver names it, and give `true`, `false`, or an integer. Run the case
+   before the change that it tests, and make sure that it fails. An unknown key,
+   a misspelt property, and an empty `properties` each make the case fail.
+9. To test the script itself, run `scripts/firmware-test.ts --self-test`.
 
 The name of the Docker volume is `zmk-config-sofle-west-` and 12 hex digits of
 the hash of `config/west.yml`. A new manifest gives a new volume. Old volumes
@@ -831,7 +875,8 @@ Do this procedure in these cases:
 - The move to ZMK `main`, or any move of the ZMK pin, changes the ZMK code of
   the right half. Flash the right half after the left half, with the file of the
   same build.
-- A change of the right half, such as the trackpad axis properties.
+- A change of the right half, such as the trackpad axis properties or the
+  gesture properties.
 
 1. Flash the left half first.
 2. Connect the right half to the computer with a USB cable.
@@ -897,10 +942,9 @@ Compare each key with the wired Sofle.
       not pan it.
 - [ ] A pinch on the trackpad zooms a browser page. Command+Minus and
       Command+Equal do this on macOS.
-- [ ] A swipe up opens Mission Control. A swipe down shows the windows of the
-      front application. Press Escape after each swipe.
-- [ ] Make two or more Spaces in Mission Control. A swipe right moves one Space
-      to the right. A swipe left moves one Space to the left.
+- [ ] Flick one finger fast across the trackpad, 20 times in each direction.
+      Only the cursor moves. Mission Control, the application windows, and the
+      Spaces do not change.
 
 The scroll tests are the five checks of timmattison/keyboards#7, on the items
 above:
@@ -909,10 +953,11 @@ above:
 - A slow, short two-finger movement scrolls a long web page.
 - A horizontal two-finger movement scrolls sideways at a similar speed.
 - The right encoder still sends one unit for each detent.
-- Pinch zoom and the swipes operate as before.
+- Pinch zoom operates as before.
 
-The last check compares with the firmware before the change. It does not
-prove that a swipe right moves a Space.
+The last check compares with the firmware before the change. When
+timmattison/keyboards#7 merged, the last check also covered the swipes. They are off now. See
+[The swipes are off](#the-swipes-are-off).
 
 If the right encoder scrolls too little, set `ZMK_POINTING_DEFAULT_SCRL_VAL` to
 156 in `config/sofle.keymap`, and keep `tap-ms` at 24. A speed of 125 or more,
@@ -950,7 +995,8 @@ setting on the board. If Google Maps then zooms too fast, or the right encoder
 scrolls too much, set the earlier speed again. Then accept the slower page
 scroll.
 
-If a swipe does nothing, open System Settings > Keyboard > Keyboard Shortcuts >
+After timmattison/keyboards#14 turns the swipes on again: if a swipe does
+nothing, open System Settings > Keyboard > Keyboard Shortcuts >
 Mission Control. Turn on "Mission Control", "Application windows", "Move left a
 space", and "Move right a space". If the Space moves in the wrong direction,
 swap `LC(RIGHT)` and `LC(LEFT)` in `config/tps43-listener.dtsi`. If a swipe up
@@ -1018,6 +1064,7 @@ The commit messages and the issues of timmattison/keyboards are the record.
 | The port, timmattison/keyboards#4 | Replace the vendor keymap with the wired Sofle keymap, take `ADJ` from the Corne, and remove the vendor combos. Remove the nice!view shields. Send macOS shortcuts from the trackpad gestures, with the Mission Control and Spaces shortcuts on the swipes. Name the keyboard `SofleWireless`. Pin the two driver modules. |
 | The move to ZMK `main`, timmattison/keyboards#9 | Move from ZMK `v0.3` to `main`, pinned at `5b51501`, to get zmkfirmware/zmk#3110. That fix stops the freeze of the right half that timmattison/keyboards#8 describes. Use the board `nice_nano@2.0.0//zmk`, and keep both driver modules and the keymap. Flash both halves, the left half first. The result of the freeze test is in [The result of the freeze test](#the-result-of-the-freeze-test). |
 | The scroll speed, timmattison/keyboards#7 | Divide the trackpad scroll by 8 on the left half, with `zip_scroll_scaler`. 8 passed the scroll tests on 2026-10-02, on the firmware of run 37012990402. That build is ZMK `v0.3` from before the move to ZMK `main`. The board tests on a `5b51501` build are not done yet. Keep `scroll-sensitivity` at 100 on the right half. Stop `INPUT_BTN_TOUCH` before the listener, because ZMK main presses the left button for it. |
+| The one-finger swipe, timmattison/keyboards#14 | Remove `swipes` from `config/sofle_right.overlay`, because a fast one-finger flick of the cursor opened Mission Control. Keep the swipe keys of `tps43-listener.dtsi` for the three-finger swipes of timmattison/keyboards#14. Add devicetree cases to `scripts/firmware-test.ts`, and add `tests/tps43-gestures`. Flash the right half. |
 
 Each change merges into `main` as one commit, so this table names the issue of
 each change and no commit of its branch. `git log --oneline 2d3502e..main`

@@ -44,7 +44,13 @@
         single-tap;
         two-finger-tap;
         press-and-hold;
-        swipes;
+        // No swipes. The swipes property turns on the one-finger swipe of
+        // the TPS43, and the TPS43 reports a fast one-finger flick of the
+        // cursor as a swipe. The left half then sent Control+Up (Mission
+        // Control) or Control+Down (application windows).
+        // timmattison/keyboards#14 brings the swipes back as three-finger
+        // swipes. tests/tps43-gestures fails if swipes comes back. A change
+        // here needs a flash of the right half.
 
         // Uncomment/adjust after test-fitting the module, depending on
         // how it ends up mounted (rotation/mirroring vs. the datasheet
