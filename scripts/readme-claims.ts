@@ -1800,8 +1800,11 @@ function wirelessFixture(bullets: readonly string[]): string {
 
 /** The bullet lines that the wireless Corne section holds today. */
 const WIRELESS_BULLETS: readonly string[] = [
-  "- Controllers are `nice_nano_v2`. Displays are `nice_view`.",
+  "- Controllers are nice!nano v2, and `build.yaml` names the board",
+  "  `nice_nano@2.0.0//zmk`. Displays are `nice_view`.",
   "- The Bluetooth name is `CorneWireless`.",
+  "- ZMK Studio is on, and only the **left** half talks to it over USB.",
+  "- GitHub Actions builds the firmware. I do not build it on this machine.",
   "- `scripts/get-firmware.ts` in that repository gets the newest green firmware",
   "  into `firmware/<date>-<short hash>/`, with a manifest that names the commit.",
   "- The keymap is `config/corne.keymap`. The options are `config/corne.conf`.",
@@ -2190,18 +2193,30 @@ function selfTest(): void {
   );
 
   // The wireless Corne section names the files of `zmk-config-corne` between
-  // backticks. A word with a slash and no `<` is a path, and every other word
-  // of the list is a name. One fixture for each form a backticked word arrives
-  // in: a board, a shield, a Bluetooth name, a template, a path, and a path on
-  // a line that continues a bullet.
+  // backticks. A word with a slash, no `<`, and no empty segment is a path, and
+  // every other word of the list is a name. One fixture for each form a
+  // backticked word arrives in: a board name on a line that continues a bullet,
+  // a file with no slash, a shield, a Bluetooth name, a template, a path, and a
+  // path on a line that continues a bullet.
   assert.deepEqual(
     parseWirelessCornePaths(wirelessFixture(WIRELESS_BULLETS)).map((claim) => [claim.line, claim.path]),
     [
-      [9, "scripts/get-firmware.ts"],
-      [11, "config/corne.keymap"],
-      [11, "config/corne.conf"],
+      [12, "scripts/get-firmware.ts"],
+      [14, "config/corne.keymap"],
+      [14, "config/corne.conf"],
     ],
     "every path of the bullet list, each with its line",
+  );
+
+  // A Zephyr board name holds a slash, and it is no file. Its SoC part can
+  // stand empty, and that puts two slashes together. A path holds no empty
+  // segment, so the word is a name.
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture(["- The board is `nice_nano//zmk`. The keymap is `config/corne.keymap`."]),
+    ).map((claim) => claim.path),
+    ["config/corne.keymap"],
+    "a board name with an empty segment is no path",
   );
 
   // The prose above the bullet list names the remote of the repository, and a
