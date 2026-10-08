@@ -95,16 +95,22 @@ remote points to the vendor. Thus a vendor fix can merge in.
 
 The right half is the central half (timmattison/keyboards#15). It holds the
 trackpad and runs the keymap, so the trackpad events go to the computer
-directly. A keymap change or a trackpad change thus needs a flash of the right
-half only. After a move of the ZMK pin, flash both halves with files of the
-same build, the right half first. The two halves must run the same ZMK. After a
-change of the left half, flash the left half. Before timmattison/keyboards#15,
-the left half was the central half.
+directly. Before timmattison/keyboards#15, the left half was the central half.
 
-CAUTION: DO NOT FLASH `settings_reset` FOR A KEYMAP CHANGE.
+CAUTION: FOR THE FIRST FLASH AFTER timmattison/keyboards#15, DO THE SWITCH PROCEDURE IN `NOTES.md`.
+THAT PROCEDURE FLASHES `settings_reset` TO BOTH HALVES, AND THEN THE NEW FILES TO BOTH HALVES.
+IF YOU FLASH ONLY ONE HALF AT THAT TIME, THE HALVES DO NOT CONNECT.
+
+After the switch, flash these halves:
+
+- After a keymap change or a trackpad change, flash the right half only.
+- After a move of the ZMK pin, flash both halves with files of the same build,
+  the right half first. The two halves must run the same ZMK.
+- After a change of the left half only, flash the left half.
+
+CAUTION: AFTER THE SWITCH, DO NOT FLASH `settings_reset` FOR A KEYMAP CHANGE.
 IT ERASES THE PAIRING BETWEEN THE HALVES, AND EACH PAIRING WITH A COMPUTER.
 AFTER THAT, YOU MUST FLASH BOTH HALVES AND PAIR EACH COMPUTER AGAIN.
-THE SWITCH OF THE CENTRAL HALF NEEDS IT ONE TIME. `NOTES.md` GIVES THAT PROCEDURE.
 
 [`NOTES.md`](zmk-config-sofle/NOTES.md) in that repository gives the layers,
 the route to each layer, the Bluetooth keys, the reason for each option, the
