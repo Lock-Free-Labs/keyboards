@@ -2199,11 +2199,11 @@ function selfTest(): void {
   );
 
   // The wireless Corne section names the files of `zmk-config-corne` between
-  // backticks. A word with a slash, no `<`, and no empty segment is a path, and
-  // every other word of the list is a name. One fixture for each form a
-  // backticked word arrives in: a board name on a line that continues a bullet,
-  // a file with no slash, a shield, a Bluetooth name, a template, a path, and a
-  // path on a line that continues a bullet.
+  // backticks. A word with a slash, no `<`, no `@`, and no empty segment is a
+  // path, and every other word of the list is a name. One fixture for each form
+  // a backticked word arrives in: a board name on a line that continues a
+  // bullet, a file with no slash, a shield, a Bluetooth name, a template, a
+  // path, and a path on a line that continues a bullet.
   assert.deepEqual(
     parseWirelessCornePaths(wirelessFixture(WIRELESS_BULLETS)).map((claim) => [claim.line, claim.path]),
     [
@@ -2223,6 +2223,17 @@ function selfTest(): void {
     ).map((claim) => claim.path),
     ["config/corne.keymap"],
     "a board name with an empty segment is no path",
+  );
+
+  // A Zephyr board name can give its revision after `@` and give each part of
+  // its SoC, and then it holds no empty segment. The `@` alone makes the word a
+  // name.
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture(["- The board is `nice_nano@2.0.0/nrf52840/zmk`. The keymap is `config/corne.keymap`."]),
+    ).map((claim) => claim.path),
+    ["config/corne.keymap"],
+    "a board name with a revision is no path",
   );
 
   // The prose above the bullet list names the remote of the repository, and a
