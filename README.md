@@ -83,22 +83,32 @@ remote points to the vendor. Thus a vendor fix can merge in.
 - Controllers are nice!nano v2. The keyboard has no displays.
 - Each half has one encoder. The right half has an Azoteq TPS43 trackpad.
 - The Bluetooth name is `SofleWireless`.
-- ZMK Studio is on, and only the **left** half talks to it over USB.
-- ZMK is `main`, pinned at `5b51501`, the merge of zmkfirmware/zmk#3110. That
-  commit stops the freeze of the right half. `config/west.yml` and the workflow
-  name the same hash. `build.yaml` names the board `nice_nano@2.0.0//zmk`, as
-  the Corne does. The Corne follows the `main` branch and pins no commit.
+- ZMK Studio is on, and only the **right** half talks to it over USB.
+- ZMK is `main`, pinned at `5b51501` (timmattison/keyboards#9), the merge of
+  zmkfirmware/zmk#3110. That commit stops the freeze of the right half.
+  `config/west.yml` and the workflow name the same hash. `build.yaml` names the
+  board `nice_nano@2.0.0//zmk`, as the Corne does. The Corne follows the `main`
+  branch and pins no commit.
 - GitHub Actions builds `sofle_left`, `sofle_right`, and `settings_reset`.
   I do not build it on this machine.
 - The keymap is `config/sofle.keymap`. The options are `config/sofle.conf`.
 
-The keymap runs on the left half, which is the central half. So a keymap change
-needs a flash of the left half only. Flash the right half only when its
-trackpad fails the test before the flash, or when the ZMK pin moves. A move of
-the pin needs a flash of both halves, the left half first, because the two
-halves must run the same ZMK.
+The right half is the central half (timmattison/keyboards#15). It holds the
+trackpad and runs the keymap, so the trackpad events go to the computer
+directly. Before timmattison/keyboards#15, the left half was the central half.
 
-CAUTION: DO NOT FLASH `settings_reset` FOR A KEYMAP CHANGE.
+CAUTION: FOR THE FIRST FLASH AFTER timmattison/keyboards#15, DO THE SWITCH PROCEDURE IN `NOTES.md`.
+THAT PROCEDURE FLASHES `settings_reset` TO BOTH HALVES, AND THEN THE NEW FILES TO BOTH HALVES.
+IF YOU FLASH ONLY ONE HALF AT THAT TIME, THE HALVES DO NOT CONNECT.
+
+After the switch, flash these halves:
+
+- After a keymap change or a trackpad change, flash the right half only.
+- After a move of the ZMK pin, flash both halves with files of the same build,
+  the right half first. The two halves must run the same ZMK.
+- After a change of the left half only, flash the left half.
+
+CAUTION: AFTER THE SWITCH, DO NOT FLASH `settings_reset` FOR A KEYMAP CHANGE.
 IT ERASES THE PAIRING BETWEEN THE HALVES, AND EACH PAIRING WITH A COMPUTER.
 AFTER THAT, YOU MUST FLASH BOTH HALVES AND PAIR EACH COMPUTER AGAIN.
 
@@ -260,10 +270,8 @@ here. This script only names the positions.
 The Corne comparison is green. It compares 126 positions and keeps 21
 wireless-only keys.
 
-Until the port of the wireless Sofle merges into `main` of `zmk-config-sofle`,
-`./check-parity.sh` exits 2. The main checkout holds the vendor keymap until
-then, and the script refuses its layer names. To check the port before the
-merge, give `--sofle-keymap` the keymap of the branch.
+The wireless Sofle comparison is green too. It compares 180 positions and 12
+encoder directions, and keeps 0 wireless-only bindings.
 
 ### The 7 positions that parted, and how each one settled
 
@@ -291,7 +299,9 @@ same keys on both keyboards over the cleaner pattern on one.
 
 CAUTION: A GREEN `--check` MEANS THE KEYMAP FILES AGREE, NOT THE KEYBOARDS.
 THE CORNE CARRIES THE OLD KEYMAP UNTIL I FLASH BOTH HALVES.
-THE WIRELESS SOFLE CARRIES THE VENDOR KEYMAP UNTIL I FLASH ITS LEFT HALF.
+THE WIRELESS SOFLE CARRIES THE KEYMAP OF ITS LAST FLASH UNTIL I FLASH ITS RIGHT HALF.
+FOR THE FIRST FLASH AFTER timmattison/keyboards#15, DO THE SWITCH PROCEDURE IN `zmk-config-sofle/NOTES.md`.
+IF I FLASH ONLY ONE HALF AT THAT TIME, THE HALVES DO NOT CONNECT.
 
 Run a command that gives no `--root` from `~/code/keyboards`:
 
