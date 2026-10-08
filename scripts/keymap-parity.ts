@@ -54,14 +54,18 @@
  * route is a sequence of presses and releases that turns `ADJ` on. The search
  * follows the layer state of ZMK. A key resolves from the highest layer that is
  * on, a key that is held cannot be pressed again, and the conditional layers
- * settle after each change. The layer keys are `&mo`, `&lt`, `&tog`, `&to`,
- * and `&sl`. The wireless Sofle has no `&mo 3` key. A conditional layer turns
- * `ADJ` on when `NAV` and `SYM` are both on, so the gesture is the same as on
- * the Corne. No route is a difference. The search waits after each step, which
- * defeats each combo of two or more positions. It never presses a position
- * that a combo of one position takes. So it never gives a false route. It can
- * give a false "no route", for example when a layer key stands inside a
- * behavior or in the bindings of a combo. `routeTo` gives the details.
+ * settle after each change. The layer state of ZMK `main` holds a lock for
+ * each layer, because zmkfirmware/zmk#2717 added it. This model follows ZMK
+ * commit `5b51501`, the commit on ZMK `main` that `zmk-config-sofle` pins in
+ * `config/west.yml`. The layer keys are `&mo`, `&lt`, `&tog`, `&to`, and `&sl`.
+ * `&tog` and `&to` lock their layer, and `&mo` does not. The wireless Sofle
+ * has no `&mo 3` key. A conditional layer turns `ADJ` on when `NAV` and `SYM`
+ * are both on, so the gesture is the same as on the Corne. No route is a
+ * difference. The search waits after each step, which defeats each combo of two
+ * or more positions. It never presses a position that a combo of one position
+ * takes. So it never gives a false route. It can give a false "no route", for
+ * example when a layer key stands inside a behavior or in the bindings of a
+ * combo. `routeTo` gives the details.
  *
  * The script compares the keymap only. It reads no timing value from either
  * side. The Sofle timing lives in the `settings` and `tap_dance` blocks of the
@@ -201,7 +205,7 @@ const SHARED_PER_LAYER = ALPHA_ROWS.length * SOFLE_COLUMNS * 2 + LEFT_THUMBS.len
  * Source: `layouts.LAYOUT.layout[].matrix` in
  * `vial-qmk/keyboards/sofle/rev1/keyboard.json`. The QMK `LAYOUT` lists the 60
  * cells in the order of the `default_transform` of the `sofle` shield of ZMK
- * `v0.3`, so layout index i is ZMK binding position i. Each line below is one
+ * `5b51501`, so layout index i is ZMK binding position i. Each line below is one
  * row of the keymap, left half first. Position 42 (`[4, 5]`) and position 43
  * (`[9, 5]`) are the left and the right encoder push. ZMK puts them in the
  * middle of the bottom row of letters, as `RC(4,5) RC(4,6)`.
@@ -1915,7 +1919,7 @@ interface BuiltInSensorBehavior extends Omit<SensorBehavior, "where"> {
  * writes them.
  *
  * `inc_dec_kp` comes from `app/dts/behaviors/sensor_rotate_key_press.dtsi` at
- * ZMK `v0.3`: the node `/behaviors/enc_key_press`, with the labels
+ * ZMK `5b51501`: the node `/behaviors/enc_key_press`, with the labels
  * `inc_dec_kp` and `inc_dec_cp`. It is a `zmk,behavior-sensor-rotate-var` node
  * with `bindings = <&kp>, <&kp>`. So `&inc_dec_kp A B` sends `kp A` clockwise
  * and `kp B` counterclockwise. ZMK keeps `inc_dec_cp` as an old label of the
@@ -2101,7 +2105,7 @@ function rotation(words: readonly string[], tree: Devicetree): string[] {
  *
  * The `sensor-bindings` property holds one binding for each encoder, the left
  * encoder first, as the shield lists them in `sensors`. A layer with no such
- * property is transparent for both encoders: `app/src/keymap.c` of ZMK `v0.3`
+ * property is transparent for both encoders: `app/src/keymap.c` of ZMK `5b51501`
  * skips a layer whose sensor binding has no behavior.
  *
  * @param layer The layer node.
@@ -2162,9 +2166,11 @@ interface LayerBehavior {
 /**
  * The layer behaviors of ZMK, by label, with the count of parameters that
  * each one takes and what it does. The first parameter of each one is the
- * layer. ZMK `v0.3` defines them in `app/dts/behaviors/`: `&mo` (momentary
+ * layer. ZMK `5b51501` defines them in `app/dts/behaviors/`: `&mo` (momentary
  * layer), `&lt` (layer tap), `&tog` (toggle layer), `&to` (to layer), and `&sl`
- * (sticky layer).
+ * (sticky layer). `&tog` and `&to` carry the `locking` property by default,
+ * and `&mo` does not. So `&tog` and `&to` lock their layer, and `lockingAction`
+ * says which action does.
  */
 const LAYER_BEHAVIORS: ReadonlyMap<string, LayerBehavior> = new Map<string, LayerBehavior>([
   ["mo", { parameters: 1, action: MOMENTARY }],
@@ -2322,7 +2328,7 @@ function readConditionalLayers(tree: Devicetree, layerOf: IndexResolver): Condit
  * `compatible = "zmk,combos"`, in a root block of the file. The
  * `key-positions` of each one names its positions. `resolveCells` reads it.
  *
- * ZMK `v0.3` fires a combo when each of its positions is down
+ * ZMK `5b51501` fires a combo when each of its positions is down
  * (`position_state_down` in `app/src/combo.c`). So a combo of one position
  * fires at its press, and the keymap never sees the press. No wait changes
  * this. A combo of two or more positions fires only when its presses come
@@ -2407,10 +2413,22 @@ interface HeldKey {
   readonly key: LayerKey;
 }
 
-/** One state of the keyboard in the route search. */
-interface SearchState {
-  /** The layer state of ZMK: bit N is set when layer N is on. */
+/** The layer state of ZMK, as the route search models it. */
+interface LayerState {
+  /** Bit N is set when layer N is on. */
   readonly layers: number;
+  /** Bit N is set when layer N is locked on. A locked layer is also on. */
+  readonly locks: number;
+  /**
+   * Bit N is set when a conditional layer locked layer N. ZMK keeps this in
+   * the static `layer_locked_by_conditional` of `app/src/conditional_layer.c`,
+   * so it stays across events.
+   */
+  readonly conditionalLocks: number;
+}
+
+/** One state of the keyboard in the route search. */
+interface SearchState extends LayerState {
   /** Each key that is held down, in ascending position. */
   readonly held: readonly HeldKey[];
 }
@@ -2432,11 +2450,28 @@ function layerBit(layer: number): number {
 
 /**
  * Say whether a layer is on for a key, as `zmk_keymap_layer_active` in
- * `app/src/keymap.c` of ZMK `v0.3` says: its bit is set, or it is the default
+ * `app/src/keymap.c` of ZMK `5b51501` says: its bit is set, or it is the default
  * layer.
  */
 function layerActive(layers: number, layer: number): boolean {
   return layer === BASE_LAYER || (layers & layerBit(layer)) !== 0;
+}
+
+/**
+ * Say whether a layer is locked, as `zmk_keymap_layer_locked` in
+ * `app/src/keymap.c` of ZMK `5b51501` says: its lock bit is set, or it is the
+ * default layer.
+ */
+function layerLocked(locks: number, layer: number): boolean {
+  return layer === BASE_LAYER || (locks & layerBit(layer)) !== 0;
+}
+
+/**
+ * Say whether a layer action locks its layer. `&tog` and `&to` carry the
+ * `locking` property by default, and `&mo` does not.
+ */
+function lockingAction(action: LayerAction): boolean {
+  return action !== MOMENTARY;
 }
 
 /**
@@ -2448,12 +2483,37 @@ function bitsSet(layers: number, wanted: readonly number[]): boolean {
 }
 
 /**
- * Write the bit of one layer, as `set_layer_state` in `app/src/keymap.c` of ZMK
- * `v0.3` does. It refuses to turn the default layer off.
+ * Write the bit of one layer in a bit set, as `set_layer_state` in
+ * `app/src/keymap.c` of ZMK `5b51501` does. It refuses to turn the default
+ * layer off. `changeLayer` adds the rules of the locks.
+ *
+ * @param bits The bit set, such as the layers or the locks.
+ * @param layer The layer to write.
+ * @param on The new value of the bit.
+ * @returns The bit set with the new bit.
  */
-function writeLayer(layers: number, layer: number, on: boolean): number {
-  if (layer === BASE_LAYER && !on) return layers;
-  return on ? layers | layerBit(layer) : layers & ~layerBit(layer);
+function writeLayer(bits: number, layer: number, on: boolean): number {
+  if (layer === BASE_LAYER && !on) return bits;
+  return on ? bits | layerBit(layer) : bits & ~layerBit(layer);
+}
+
+/**
+ * Change one layer, as `set_layer_state` in `app/src/keymap.c` of ZMK `5b51501`
+ * does. It never turns the default layer off. A change that does not lock
+ * never turns a locked layer off. A change that locks writes the lock bit
+ * with the layer bit.
+ */
+function changeLayer(state: LayerState, layer: number, on: boolean, locking: boolean): LayerState {
+  if (layer === BASE_LAYER && !on) return state;
+  if (!locking && !on && (state.locks & layerBit(layer)) !== 0) return state;
+  const layers = writeLayer(state.layers, layer, on);
+  const locks = locking ? writeLayer(state.locks, layer, on) : state.locks;
+  return layers === state.layers && locks === state.locks ? state : { ...state, layers, locks };
+}
+
+/** The text that names a layer state, to find a state that comes back. */
+function layerStateKey(state: LayerState): string {
+  return `${state.layers}/${state.locks}/${state.conditionalLocks}`;
 }
 
 /** The names of the layers whose bit is set, such as `{NAV, SYM}`. */
@@ -2463,85 +2523,128 @@ function layerStateText(layers: number, names: readonly string[]): string {
 
 /**
  * Apply the conditional layers after a change of the layer state, as
- * `layer_state_changed_listener` in `app/src/conditional_layer.c` of ZMK `v0.3`
- * does.
+ * `layer_state_changed_listener` in `app/src/conditional_layer.c` of ZMK
+ * `5b51501` does.
  *
- * A pass first finds the then-layers that must be on. A then-layer must be on
- * when any conditional layer with that then-layer has each of its if-layers on
- * in the raw layer state. Then the pass turns each then-layer on or off, in
- * ascending order. So a conditional layer also turns its then-layer off again
- * after a key turns it on. Each change raises a new event, so the passes
- * repeat until a pass changes nothing.
+ * A pass first reads each conditional layer, in file order. A then-layer must
+ * be on when any conditional layer with that then-layer has each of its
+ * if-layers on in the raw layer state. A then-layer is locked by a conditional
+ * layer when each of its if-layers is locked in the raw lock state, and the
+ * pass keeps this in `conditionalLocks`. Then the pass visits each then-layer,
+ * in ascending order, and reads the live state, which its own changes move.
+ * A layer that must be on turns on when it is off, or when it must lock and is
+ * not locked. A layer that must be off turns off when it is on and not locked,
+ * or when its conditional lock is set. Then the pass clears the conditional
+ * lock of that layer. Each change raises a new event, so the passes repeat
+ * until a pass changes neither the layers nor the locks.
  *
- * @param layers The layer state just after the change.
+ * @param state The layer state just after the change.
  * @param rules The layers and the conditional layers of the keymap.
- * @returns The layer state after the last pass.
+ * @returns The layer state after the last pass, with its conditional locks.
  * @throws If a pass gives a layer state that an earlier pass gave. A pass
  *   follows from its layer state alone, so ZMK then loops without end, and the
  *   script cannot answer.
  */
-function settleConditionalLayers(layers: number, rules: LayerRules): number {
-  const seen = new Set<number>([layers]);
-  for (let current = layers; ; ) {
-    const wanted = new Set(rules.conditionals.filter((c) => bitsSet(current, c.ifLayers)).map((c) => c.thenLayer));
-    let next = current;
-    for (const layer of rules.thenLayers) {
-      const on = wanted.has(layer);
-      if (on !== layerActive(next, layer)) next = writeLayer(next, layer, on);
+function settleConditionalLayers(state: LayerState, rules: LayerRules): LayerState {
+  const seen = new Set<string>([layerStateKey(state)]);
+  for (let current = state; ; ) {
+    let conditionalLocks = current.conditionalLocks;
+    const wanted = new Set<number>();
+    for (const c of rules.conditionals) {
+      if (bitsSet(current.layers, c.ifLayers)) wanted.add(c.thenLayer);
+      if (bitsSet(current.locks, c.ifLayers)) conditionalLocks |= layerBit(c.thenLayer);
     }
-    if (next === current) return current;
-    if (seen.has(next)) {
+    let next: LayerState = { ...current, conditionalLocks };
+    for (const layer of rules.thenLayers) {
+      const locking = (next.conditionalLocks & layerBit(layer)) !== 0;
+      const active = layerActive(next.layers, layer);
+      const locked = layerLocked(next.locks, layer);
+      if (wanted.has(layer)) {
+        if (!active || (locking && !locked)) next = changeLayer(next, layer, true, locking);
+      } else {
+        if (active && (!locked || locking)) next = changeLayer(next, layer, false, locking);
+        next = { ...next, conditionalLocks: next.conditionalLocks & ~layerBit(layer) };
+      }
+    }
+    if (next.layers === current.layers && next.locks === current.locks) return next;
+    if (seen.has(layerStateKey(next))) {
       throw new Error(
-        `the conditional layers never settle from the layer state ${layerStateText(layers, rules.names)}: ` +
+        `the conditional layers never settle from the layer state ${layerStateText(state.layers, rules.names)}: ` +
           "each pass changes a layer, and the state comes back, so ZMK loops without end",
       );
     }
-    seen.add(next);
+    seen.add(layerStateKey(next));
     current = next;
   }
 }
 
 /**
- * Turn one layer on or off, and settle the conditional layers when its bit
- * changes. `set_layer_state` raises a layer event only when the bit changes.
+ * Change one layer, and settle the conditional layers when the layer state
+ * changes. `set_layer_state` raises a layer event only when a bit changes.
  */
-function setLayer(layers: number, layer: number, on: boolean, rules: LayerRules): number {
-  const next = writeLayer(layers, layer, on);
-  return next === layers ? layers : settleConditionalLayers(next, rules);
+function setLayer(state: LayerState, layer: number, on: boolean, locking: boolean, rules: LayerRules): LayerState {
+  const next = changeLayer(state, layer, on, locking);
+  return next === state ? state : settleConditionalLayers(next, rules);
 }
 
 /**
- * Press one layer key, as its behavior in ZMK `v0.3` does, and settle the
+ * Press one layer key, as its behavior in ZMK `5b51501` does, and settle the
  * conditional layers after each change.
  *
- * - `&mo`, `&lt`, and `&sl` turn their layer on (`behavior_momentary_layer.c`).
- * - `&tog` turns its layer off when it is on, and on when it is off
- *   (`behavior_toggle_layer.c` and `zmk_keymap_layer_toggle`).
- * - `&to` turns each layer off, from the last layer down to layer 0, and then
- *   turns its layer on (`zmk_keymap_layer_to`). Each change raises its own
- *   event.
+ * - `&mo`, `&lt`, and `&sl` turn their layer on without a lock
+ *   (`behavior_momentary_layer.c`).
+ * - `&tog` carries `locking`. It turns its layer off when the layer is on and
+ *   locked, and on with a lock otherwise. So `&tog` locks a layer that is on
+ *   without a lock (`behavior_toggle_layer.c` and `zmk_keymap_layer_toggle`).
+ * - `&to` carries `locking`. It turns each layer off, from the last layer down
+ *   to layer 0, and then turns its layer on with a lock (`zmk_keymap_layer_to`).
+ *   Each change raises its own event.
+ *
+ * @param state The layer state at the press.
+ * @param key The layer key that the press found.
+ * @param rules The layers and the conditional layers of the keymap.
+ * @returns The layer state after the press and the last pass of the
+ *   conditional layers.
  */
-function pressLayerKey(layers: number, key: LayerKey, rules: LayerRules): number {
+function pressLayerKey(state: LayerState, key: LayerKey, rules: LayerRules): LayerState {
+  const locking = lockingAction(key.action);
   switch (key.action) {
     case MOMENTARY:
-      return setLayer(layers, key.layer, true, rules);
-    case TOGGLE:
-      return setLayer(layers, key.layer, !layerActive(layers, key.layer), rules);
+      return setLayer(state, key.layer, true, locking, rules);
+    case TOGGLE: {
+      const off = layerActive(state.layers, key.layer) && layerLocked(state.locks, key.layer);
+      return setLayer(state, key.layer, !off, locking, rules);
+    }
     case TO_LAYER: {
-      let next = layers;
+      let next = state;
       for (let layer = rules.names.length - 1; layer >= BASE_LAYER; layer--) {
-        next = setLayer(next, layer, false, rules);
+        next = setLayer(next, layer, false, locking, rules);
       }
-      return setLayer(next, key.layer, true, rules);
+      return setLayer(next, key.layer, true, locking, rules);
     }
   }
 }
 
 /**
+ * Release one layer key. The release turns the layer of the key off without
+ * a lock, as `behavior_momentary_layer.c` of ZMK `5b51501` does, so it cannot
+ * turn a locked layer off.
+ *
+ * @param state The layer state at the release.
+ * @param key The layer key that the press found.
+ * @param rules The layers and the conditional layers of the keymap.
+ * @returns The layer state after the release and the last pass of the
+ *   conditional layers.
+ */
+function releaseLayerKey(state: LayerState, key: LayerKey, rules: LayerRules): LayerState {
+  return setLayer(state, key.layer, false, false, rules);
+}
+
+/**
  * Find the binding that a press of one position invokes, as
- * `zmk_keymap_position_state_changed` in `app/src/keymap.c` of ZMK `v0.3` does:
- * the first binding that is not `&trans`, from the highest layer that is on
- * down to layer 0.
+ * `zmk_keymap_position_state_changed` in `app/src/keymap.c` of ZMK `5b51501`
+ * does: the first binding that is not `&trans`, from the highest layer that is
+ * on down to layer 0.
  *
  * @param layers The layer state at the press.
  * @param position The binding position.
@@ -2565,7 +2668,7 @@ function resolveLayerKey(
 
 /** The text that the route search keys a state on, to visit it once. */
 function searchStateKey(state: SearchState): string {
-  return `${state.layers}:${state.held.map((h) => `${h.position}.${h.key.holder}`).join(",")}`;
+  return `${layerStateKey(state)}:${state.held.map((h) => `${h.position}.${h.key.holder}`).join(",")}`;
 }
 
 /**
@@ -2575,24 +2678,27 @@ function searchStateKey(state: SearchState): string {
  * the target layer on. The search visits the states of the keyboard breadth
  * first. A state is the layer state of ZMK and the keys that are held down,
  * each with the layer key that its press found. The rules come from the source
- * of ZMK `v0.3`:
+ * of ZMK `5b51501`:
  *
  * - The layer state starts empty, and no key is held. Layer 0 is the default
  *   layer. A key resolves through it always, and `set_layer_state` refuses to
  *   turn it off. But the conditional layers read the raw layer state, so they
- *   see layer 0 on only after a key turns it on.
+ *   see layer 0 on only after a key turns it on. The layer state also holds a
+ *   lock bit for each layer. `changeLayer` gives the rules of the locks: a
+ *   change that does not lock cannot turn a locked layer off.
  * - A press resolves its position from the highest layer that is on, down
  *   through `&trans`. `resolveLayerKey` gives the rule. The search presses only
  *   a position that resolves to a layer key, because another key changes no
  *   layer. It does not press a key that is held, or a position that a combo of
  *   one position takes. `readComboPositions` gives the rule.
- * - `&mo N` turns N on at the press and off at the release. `&lt N KEY` does
- *   the same when it is held past its tapping term, because its hold binding
- *   is `&mo`. `&sl N` is a sticky key whose binding is `&mo`, and the search
- *   models it as `&mo N`.
- * - `&tog N` turns N off when it is on, and on when it is off. `&to N` turns
- *   each layer off, and then turns N on. The search taps each one, because a
- *   hold only blocks its position. `pressLayerKey` gives the rules.
+ * - `&mo N` turns N on at the press and off at the release, without a lock.
+ *   `&lt N KEY` does the same when it is held past its tapping term, because
+ *   its hold binding is `&mo`. `&sl N` is a sticky key whose binding is `&mo`,
+ *   and the search models it as `&mo N`.
+ * - `&tog N` turns N off when it is on and locked, and on with a lock
+ *   otherwise. So it locks a layer that a held `&mo` turned on. `&to N` turns
+ *   each layer off, and then turns N on with a lock. The search taps each one,
+ *   because a hold only blocks its position. `pressLayerKey` gives the rules.
  * - After each change of the layer state, the conditional layers settle.
  *   `settleConditionalLayers` gives the rules.
  *
@@ -2607,8 +2713,9 @@ function searchStateKey(state: SearchState): string {
  * one position fires at its press, and no wait changes this. So the search
  * never presses its position. Thus the search never gives a false route, which
  * would pass a keymap whose Bluetooth keys are out of reach. This is true for
- * the layer behaviors with the properties that ZMK gives them. The search does
- * not read a reference override such as `&sl { lazy; };`. ZMK also holds a
+ * the layer behaviors with the properties that ZMK gives them, such as
+ * `locking`. The search does not read a reference override such as
+ * `&sl { lazy; };` or `&tog { /delete-property/ locking; };`. ZMK also holds a
  * limited count of hold-taps and sticky keys at the same time, such as
  * `CONFIG_ZMK_BEHAVIOR_STICKY_KEY_MAX_HELD`, and the search does not count
  * them.
@@ -2694,7 +2801,7 @@ function routeTo(keymap: KeymapTree, target: string, names: readonly string[]): 
     };
   };
 
-  const start: SearchState = { layers: 0, held: [] };
+  const start: SearchState = { layers: 0, locks: 0, conditionalLocks: 0, held: [] };
   const queue: SearchState[] = [start];
   const seen = new Set<string>([searchStateKey(start)]);
   const visit = (state: SearchState): void => {
@@ -2711,24 +2818,25 @@ function routeTo(keymap: KeymapTree, target: string, names: readonly string[]): 
   };
 
   for (let next = 0; next < queue.length; next++) {
-    const { layers, held } = queue[next];
+    const state = queue[next];
+    const { layers, held } = state;
     for (let position = 0; position < names.length; position++) {
       if (comboPositions.has(position) || held.some((h) => h.position === position)) continue;
       const key = resolveLayerKey(layers, position, bindings);
       if (key === undefined) continue;
-      const after = pressLayerKey(layers, key, rules);
-      const route = reached(after, key);
+      const after = pressLayerKey(state, key, rules);
+      const route = reached(after.layers, key);
       if (route !== undefined) return route;
       // A tap of `&tog` or `&to` leaves its position free.
       const stillHeld =
         key.action === MOMENTARY ? [...held, { position, key }].sort((a, b) => a.position - b.position) : held;
-      visit({ layers: after, held: stillHeld });
+      visit({ ...after, held: stillHeld });
     }
     for (const { position, key } of held) {
-      const after = setLayer(layers, key.layer, false, rules);
-      const route = reached(after, undefined);
+      const after = releaseLayerKey(state, key, rules);
+      const route = reached(after.layers, undefined);
       if (route !== undefined) return route;
-      visit({ layers: after, held: held.filter((h) => h.position !== position) });
+      visit({ ...after, held: held.filter((h) => h.position !== position) });
     }
   }
   return undefined;
@@ -5276,6 +5384,37 @@ function selfTest(): void {
       conditionalBlock(conditionalLayer("0 1", "3")),
       { kind: CONDITIONAL_ROUTE, node: "adj_layer", ifLayers: ["DEF", "NAV"] },
     ],
+    // At the pin, &tog on a layer that is on but not locked locks it. The held
+    // &mo 1 turned NAV on without a lock, so &tog 1 locks NAV. The release of
+    // the NAV thumb cannot turn a locked layer off, so NAV stays on, and the
+    // press of the NAV thumb resolves &mo 3 on NAV.
+    [
+      "&tog 1 on NAV while &mo 1 holds NAV, which locks NAV so the release keeps it on",
+      { DEF: { [navThumb]: "mo 1" }, NAV: { 12: "tog 1", [navThumb]: "mo 3" } },
+      "",
+      "",
+      byKey("NAV", "thumb NAV", "mo 3"),
+    ],
+    // At the pin, a conditional layer turns its then-layer off only when that
+    // layer is not locked. &tog 2 on NAV locks SYM. The conditional layer
+    // nav_sym wants SYM off once NAV is off, but the lock keeps SYM on, and
+    // SYM holds &mo 3 at the NAV thumb, which the release of NAV freed.
+    [
+      "&tog 2 on NAV, which locks SYM so a conditional layer cannot turn SYM off",
+      { DEF: { [navThumb]: "mo 1" }, NAV: { 12: "tog 2" }, SYM: { [navThumb]: "mo 3" } },
+      "",
+      conditionalBlockOf([["nav_sym", conditionalLayer("1", "2")]]),
+      byKey("SYM", "thumb NAV", "mo 3"),
+    ],
+    // At the pin, &to locks its layer. The conditional layer wants ADJ off
+    // while NAV and SYM are off, but the lock keeps ADJ on.
+    [
+      "&to 3 on DEF, which locks ADJ so a conditional layer cannot turn ADJ off",
+      { DEF: { 12: "to 3" } },
+      "",
+      conditionalBlock(conditionalLayer("1 2", "3")),
+      byKey("DEF", "top TAB", "to 3"),
+    ],
     // ZMK fires a combo only when each of its positions is down. The wait
     // after each press gives the press back to the keymap.
     [
@@ -5409,6 +5548,108 @@ function selfTest(): void {
   ];
   for (const [what, layers, before, after, message] of unfinishedRoutes) {
     assert.throws(() => routeOf(layers, before, after), message, `${what} stops the run`);
+  }
+
+  // A conditional layer locks its then-layer when each of its if-layers is
+  // locked, and then it can turn that layer off again. This table calls the
+  // transition functions and not `routeOf`, because no route to a layer of a
+  // 4-layer keymap tells this rule apart: the route search stops at the first
+  // press that turns the target on, and the end state alone shows the rule.
+  // Each case asserts the full layer state: the layers, the locks, and the
+  // conditional locks. The layers alone do not show a wrong lock.
+  const layerKey = (action: typeof MOMENTARY | typeof TOGGLE, layer: number): LayerKey => ({
+    action,
+    layer,
+    holder: BASE_LAYER,
+    route: {
+      kind: KEY_ROUTE,
+      layer: "DEF",
+      position: "top TAB",
+      binding: `${action === MOMENTARY ? "mo" : "tog"} ${layer}`,
+    },
+  });
+  const fullStateText = (state: LayerState, names: readonly string[]): string =>
+    `layers ${layerStateText(state.layers, names)}, locks ${layerStateText(state.locks, names)}, ` +
+    `conditionalLocks ${layerStateText(state.conditionalLocks, names)}`;
+  const lockRules: LayerRules = {
+    names: ["DEF", "NAV", "SYM"],
+    conditionals: [{ node: "nav_sym", ifLayers: [1], thenLayer: 2 }],
+    thenLayers: [2],
+  };
+  const chainRules: LayerRules = {
+    names: ["DEF", "NAV", "SYM", "ADJ"],
+    conditionals: [
+      { node: "nav_sym", ifLayers: [1], thenLayer: 2 },
+      { node: "sym_adj", ifLayers: [2], thenLayer: 3 },
+    ],
+    thenLayers: [2, 3],
+  };
+  type LockStep = readonly ["press" | "release", typeof MOMENTARY | typeof TOGGLE, number];
+  const lockTransitions: readonly (readonly [string, LayerRules, readonly LockStep[], string])[] = [
+    [
+      // MUTATION: a conditional layer that does not turn its then-layer off
+      // with a lock leaves SYM on after the second &tog 1.
+      "&tog 1, &tog 2, &tog 1 leave NAV and SYM off: the conditional layer locked SYM, and then turned it off with a lock",
+      lockRules,
+      [
+        ["press", TOGGLE, 1],
+        ["press", TOGGLE, 2],
+        ["press", TOGGLE, 1],
+      ],
+      "layers {}, locks {}, conditionalLocks {}",
+    ],
+    [
+      // MUTATION: a conditional layer that turns its then-layer on without
+      // `locking` leaves SYM without a lock.
+      "&tog 1 locks NAV, and the conditional layer locks SYM",
+      lockRules,
+      [["press", TOGGLE, 1]],
+      "layers {NAV, SYM}, locks {NAV, SYM}, conditionalLocks {SYM}",
+    ],
+    [
+      // MUTATION: a conditional layer that does not lock a then-layer that is
+      // on without a lock leaves SYM without a lock.
+      "&mo 1 turns SYM on without a lock, and then &tog 1 locks NAV and SYM",
+      lockRules,
+      [
+        ["press", MOMENTARY, 1],
+        ["press", TOGGLE, 1],
+      ],
+      "layers {NAV, SYM}, locks {NAV, SYM}, conditionalLocks {SYM}",
+    ],
+    [
+      // MUTATION: a conditional layer that keeps its conditional lock after it
+      // turns SYM off turns SYM off again at the release of &mo 1.
+      "the second &tog 1 clears the conditional lock of SYM, so SYM stays on with the lock of &tog 2 after the release of &mo 1",
+      lockRules,
+      [
+        ["press", TOGGLE, 1],
+        ["press", TOGGLE, 1],
+        ["press", MOMENTARY, 1],
+        ["press", TOGGLE, 2],
+        ["release", MOMENTARY, 1],
+      ],
+      "layers {SYM}, locks {SYM}, conditionalLocks {}",
+    ],
+    [
+      // MUTATION: a settle loop that stops when only the locks change does
+      // not lock ADJ, the then-layer of the conditional layer that SYM drives.
+      "a chain of two conditional layers locks SYM and then ADJ",
+      chainRules,
+      [
+        ["press", MOMENTARY, 1],
+        ["press", TOGGLE, 1],
+      ],
+      "layers {NAV, SYM, ADJ}, locks {NAV, SYM, ADJ}, conditionalLocks {SYM, ADJ}",
+    ],
+  ];
+  for (const [what, rules, steps, expected] of lockTransitions) {
+    let state: LayerState = { layers: 0, locks: 0, conditionalLocks: 0 };
+    for (const [step, action, layer] of steps) {
+      const key = layerKey(action, layer);
+      state = step === "press" ? pressLayerKey(state, key, rules) : releaseLayerKey(state, key, rules);
+    }
+    assert.equal(fullStateText(state, rules.names), expected, what);
   }
 
   // A second root block of conditional layers. The devicetree compiler merges
