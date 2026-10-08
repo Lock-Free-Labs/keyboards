@@ -262,6 +262,9 @@ const TEMPLATE_MARK = "<";
 /** Two separators together: an empty segment, which no path holds. */
 const EMPTY_SEGMENT = PATH_SEPARATOR.repeat(2);
 
+/** The mark that gives the revision of a Zephyr board name, and no path. */
+const REVISION_MARK = "@";
+
 /** What every bullet of a Markdown list starts with. */
 const BULLET_MARK = "- ";
 
@@ -849,19 +852,27 @@ export function parseTwoFileSection(readme: string): TwoFileSection {
 /**
  * Say whether one backticked word of a bullet list names a file.
  *
- * The word is a path when it holds a slash, holds no `<`, and holds no empty
- * segment. The slash keeps a plain board, the shield, and the Bluetooth name
- * out, because a plain name holds no slash. The `<` keeps a template out,
+ * The word is a path when it holds a slash, and holds no `<`, no `@`, and no
+ * empty segment. The slash keeps a plain board, the shield, and the Bluetooth
+ * name out, because a plain name holds no slash. The `<` keeps a template out,
  * because the angle marks stand where each run writes a value of its own, and
- * no file carries the word itself. The empty segment keeps a Zephyr board name
- * such as `nice_nano//zmk` out: its SoC part stands empty, and that puts two
- * slashes together.
+ * no file carries the word itself.
+ *
+ * A Zephyr board name holds a slash as well, and the two other marks keep it
+ * out. The `@` keeps `nice_nano@2.0.0/nrf52840/zmk` out, because the revision
+ * of a board stands after it. The empty segment keeps `nice_nano//zmk` out:
+ * its SoC part stands empty, and that puts two slashes together.
  *
  * @param token One word between backticks, without the backticks.
  * @returns True when the word names a file below a child repository.
  */
 function namesPath(token: string): boolean {
-  return token.includes(PATH_SEPARATOR) && !token.includes(TEMPLATE_MARK) && !token.includes(EMPTY_SEGMENT);
+  return (
+    token.includes(PATH_SEPARATOR) &&
+    !token.includes(TEMPLATE_MARK) &&
+    !token.includes(REVISION_MARK) &&
+    !token.includes(EMPTY_SEGMENT)
+  );
 }
 
 /**
