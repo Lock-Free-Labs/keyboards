@@ -430,13 +430,16 @@ or "wireless", because I own two of each. A bare "Corne" or "Sofle" stops the
 run.
 
 The script keeps no list of the paths. It reads the bullet list of the wireless
-Corne section, and it takes each backticked word that holds a slash and holds no
-`<`. Each of those words must name a file that stands in `zmk-config-corne`. The
-slash keeps `nice_nano_v2`, `nice_view`, and `CorneWireless` out, because a
-board, a shield, and a Bluetooth name hold no slash. The `<` keeps
+Corne section, and it takes each backticked word that holds a slash, and holds
+no `<`, no `@`, and no empty segment. Each of those words must name a file that
+stands in `zmk-config-corne`. The slash keeps `nice_view` and `CorneWireless`
+out, because a shield and a Bluetooth name hold no slash. The `<` keeps
 `firmware/<date>-<short hash>/` out, because that word is a template and no file
-carries it. A section with no bullet list, and a bullet list with no path, both
-stop the run. So a new path of that section never goes unchecked.
+carries it. The board name `nice_nano@2.0.0//zmk` holds a slash, and the two
+other marks keep it out. The `@` comes before the revision of a board, and a
+path holds no empty segment. A section with no bullet list, and a bullet list
+with no path, both stop the run. So a new path of that section never goes
+unchecked.
 
 An argument that the script does not read stops the run with exit code 2, as
 in `keymap-parity.ts`. A misspelled `--branchh main` thus stops the run and

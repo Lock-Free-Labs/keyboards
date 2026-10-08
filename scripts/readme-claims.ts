@@ -9,11 +9,11 @@
  *
  * The README also names files of `zmk-config-corne`, in the bullet list of the
  * wireless Corne section. That repository holds the truth for those. A
- * backticked word of the list is a path when it holds a slash and holds no `<`,
- * and each path must stand in the working tree of `zmk-config-corne`. A pointer
- * into a child repository goes stale the same way a keyboard claim does, and
- * the list comes from the README, so a new path arrives at this check with no
- * help from anybody.
+ * backticked word of the list is a path when it holds a slash, and holds no
+ * `<`, no `@`, and no empty segment. Each path must stand in the working tree
+ * of `zmk-config-corne`. A pointer into a child repository goes stale the same
+ * way a keyboard claim does, and the list comes from the README, so a new path
+ * arrives at this check with no help from anybody.
  *
  * The build script builds more keyboards than the keyboard table holds, and two
  * lists in this script say which keyboard takes which part.
@@ -882,11 +882,10 @@ function namesPath(token: string): boolean {
  * The prose around it names the remote of the repository, which holds a slash
  * as well, and a remote is no file.
  *
- * A backticked word of the list is a path when it holds a slash and holds no
- * `<`. The slash keeps the board, the shield, and the Bluetooth name out,
- * because a name holds no slash. The `<` keeps `firmware/<date>-<short hash>/`
- * out, because that word is a template: each run fills the parts between the
- * angle marks in, and no file carries the word itself.
+ * A backticked word of the list is a path when it holds a slash, and holds no
+ * `<`, no `@`, and no empty segment. So the template
+ * `firmware/<date>-<short hash>/` and the board name `nice_nano@2.0.0//zmk`
+ * stay out. `namesPath` gives the reason for each mark.
  *
  * The list comes from the README, so a new file arrives here with no help from
  * anybody. That is the same promise `assertScopeCoversBuildScript` makes for a
