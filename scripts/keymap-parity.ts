@@ -439,15 +439,17 @@ const TRANSLATIONS: Record<string, string> = {
   KC_KP_PLUS: "kp PLUS",
   KC_KP_EQUAL: "kp EQUAL",
   // The home row mods. QMK writes the modifier into the keycode. ZMK writes it
-  // into the `hm` hold-tap behavior, which carries the timing.
-  "LCTL_T(KC_A)": "hm LCTRL A",
-  "LALT_T(KC_S)": "hm LEFT_ALT S",
-  "LGUI_T(KC_D)": "hm LEFT_GUI D",
-  "LSFT_T(KC_F)": "hm LEFT_SHIFT F",
-  "RSFT_T(KC_J)": "hm RIGHT_SHIFT J",
-  "RGUI_T(KC_K)": "hm RIGHT_GUI K",
-  "RALT_T(KC_L)": "hm RIGHT_ALT L",
-  "RCTL_T(KC_SCOLON)": "hm RCTRL SEMI",
+  // into a hold-tap behavior, which carries the timing: `hml` for the keys of
+  // the left hand and `hmr` for the keys of the right hand. Each hand has its
+  // own node, because each node takes one list of trigger positions.
+  "LCTL_T(KC_A)": "hml LCTRL A",
+  "LALT_T(KC_S)": "hml LEFT_ALT S",
+  "LGUI_T(KC_D)": "hml LEFT_GUI D",
+  "LSFT_T(KC_F)": "hml LEFT_SHIFT F",
+  "RSFT_T(KC_J)": "hmr RIGHT_SHIFT J",
+  "RGUI_T(KC_K)": "hmr RIGHT_GUI K",
+  "RALT_T(KC_L)": "hmr RIGHT_ALT L",
+  "RCTL_T(KC_SCOLON)": "hmr RCTRL SEMI",
 };
 
 for (const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") TRANSLATIONS[`KC_${letter}`] = `kp ${letter}`;
