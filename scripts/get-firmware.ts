@@ -32,8 +32,13 @@
  * the run, because a silent rename is how the wrong half gets flashed.
  *
  * This script is a copy of `scripts/get-firmware.ts` in `zmk-config-corne`, at
- * `f0b6568`. The Sofle copy adds the branch. A fix to a part that both copies
- * share belongs in both.
+ * `f0b6568`. The Sofle copy adds three parts:
+ *   - The branch (`--branch`).
+ *   - The skip of pull request runs (`judgeEvent`).
+ *   - `parseManifest`.
+ * `scripts/keymap-image.ts` reads each manifest with `parseManifest`. A sync
+ * from the Corne copy must keep it. A fix to a part that both copies share
+ * belongs in both.
  *
  * Usage:
  *   scripts/get-firmware.ts                Get the firmware of the checkout's branch.
@@ -552,6 +557,204 @@ export function renderManifest(manifest: Manifest): string {
     ...nameRows,
     ``,
   ].join("\n");
+}
+
+/** The title line of a manifest. The first group is the directory name. */
+const MANIFEST_TITLE = /^# Firmware (.+)$/;
+
+/** The heading above the table of files to flash. */
+const FLASH_HEADING = "## Flash these files";
+
+/** The heading above the table of ZMK names. */
+const NAMES_HEADING = "## The names that ZMK wrote";
+
+/** A row of the flash table. It captures the name, the bytes, and the checksum, and skips the cell between. */
+const FLASH_ROW = /^\| `([^`]+)\.uf2` \|.* \| ([^|]*) \| `([^`]*)` \|$/;
+
+/** A row of the names table. It captures the name and the name that ZMK wrote. */
+const NAMES_ROW = /^\| `([^`]+)\.uf2` \| `(.*)` \|$/;
+
+/** The value of the Artifact row. The group is the identifier. */
+const ARTIFACT_VALUE = new RegExp(`^\`${FIRMWARE_ARTIFACT}\`, id (.*)$`);
+
+/** A full commit hash. */
+const COMMIT_FORM = /^[0-9a-f]{40}$/;
+
+/** A SHA-256 checksum. */
+const SHA256_FORM = /^[0-9a-f]{64}$/;
+
+/** A whole number. */
+const WHOLE_NUMBER = /^\d+$/;
+
+/**
+ * Read the value of one Fact row.
+ *
+ * The row is not split on a pipe, because a free-text value can hold an
+ * escaped pipe. The key before the value and the last ` |` frame the value.
+ *
+ * @param lines The lines of the manifest.
+ * @param key The text of the first cell of the row.
+ * @returns The text between the key and the end of the row.
+ * @throws Error When the row is missing or appears twice.
+ */
+function factValue(lines: readonly string[], key: string): string {
+  const prefix = `| ${key} | `;
+  const rows = lines.filter((line) => line.startsWith(prefix) && line.endsWith(" |"));
+  if (rows.length !== 1) {
+    throw new Error(`the manifest has ${rows.length} "${key}" rows, and it must have 1`);
+  }
+  return rows[0].slice(prefix.length, rows[0].length - " |".length);
+}
+
+/**
+ * Take the text out of its code span.
+ *
+ * @param value The cell, with a backtick at each end.
+ * @param key The name of the fact, for the error message.
+ * @returns The text between the backticks.
+ * @throws Error When the cell has no backtick at an end.
+ */
+function unquote(value: string, key: string): string {
+  if (value.length < 2 || !value.startsWith("`") || !value.endsWith("`")) {
+    throw new Error(`the "${key}" value is not a code span: ${value}`);
+  }
+  return value.slice(1, -1);
+}
+
+/**
+ * Read a whole number.
+ *
+ * @param value The text of the number.
+ * @param key The name of the fact, for the error message.
+ * @returns The number.
+ * @throws Error When the text is not a whole number that fits a safe integer.
+ */
+function wholeNumber(value: string, key: string): number {
+  const number = Number(value);
+  if (!WHOLE_NUMBER.test(value) || !Number.isSafeInteger(number)) {
+    throw new Error(`the ${key} is not a whole number: ${value}`);
+  }
+  return number;
+}
+
+/**
+ * Undo `cell`. `cell` puts a backslash before each pipe and changes nothing
+ * else, so the exact inverse takes out the backslash that stands before a
+ * pipe. A backslash in the original text stays, because `cell` never changes it.
+ *
+ * @param value The text of a cell that went through `cell`.
+ * @returns The original text.
+ */
+function uncell(value: string): string {
+  return value.replaceAll("\\|", "|");
+}
+
+/**
+ * Prove that a file name is one of the firmware names.
+ *
+ * @param name The name, without the `.uf2` suffix.
+ * @param table The name of the table, for the error message.
+ * @returns The same name, as a firmware name.
+ * @throws Error When the name is none of `FIRMWARE_NAMES`.
+ */
+function firmwareName(name: string, table: string): FirmwareName {
+  if (!isFirmwareName(name)) {
+    throw new Error(`the ${table} table holds ${name}.uf2, and that is none of ${FIRMWARE_NAMES.join(", ")}`);
+  }
+  return name;
+}
+
+/**
+ * Read the manifest of one build.
+ *
+ * This is the inverse of `renderManifest`. It also reads the manifests that
+ * older versions wrote, so it ignores the "Flash it to" cell and every
+ * caution line. It takes the name, the bytes, and the checksum of a file from
+ * the flash table, and the name that ZMK wrote from the names table.
+ *
+ * @param text The Markdown of a `MANIFEST.md`.
+ * @returns The facts of the build.
+ * @throws Error When a fact is missing, appears twice, or has a bad form.
+ */
+export function parseManifest(text: string): Manifest {
+  const lines = text.split("\n");
+
+  const title = lines.map((line) => MANIFEST_TITLE.exec(line)).find((match) => match !== null);
+  if (title === undefined || title === null) {
+    throw new Error("the manifest has no title line, and the title names the directory");
+  }
+
+  const commit = unquote(factValue(lines, "Commit"), "Commit");
+  if (!COMMIT_FORM.test(commit)) {
+    throw new Error(`the commit is not 40 lower-case hex characters: ${commit}`);
+  }
+  const artifact = ARTIFACT_VALUE.exec(factValue(lines, "Artifact"));
+  if (artifact === null) {
+    throw new Error(`the "Artifact" value does not name the ${FIRMWARE_ARTIFACT} artifact and its id`);
+  }
+
+  const flash: { name: FirmwareName; bytes: number; sha256: string }[] = [];
+  const originals = new Map<FirmwareName, string>();
+  let section: "flash" | "names" | null = null;
+  for (const line of lines) {
+    if (line.startsWith("## ")) {
+      section = line === FLASH_HEADING ? "flash" : line === NAMES_HEADING ? "names" : null;
+    } else if (section === "flash" && line.startsWith("| `")) {
+      const row = FLASH_ROW.exec(line);
+      if (row === null) {
+        throw new Error(`a row of the flash table has no bytes and no checksum: ${line}`);
+      }
+      const name = firmwareName(row[1], "flash");
+      if (flash.some((file) => file.name === name)) {
+        throw new Error(`the flash table holds ${name}.uf2 twice`);
+      }
+      const sha256 = row[3];
+      if (!SHA256_FORM.test(sha256)) {
+        throw new Error(`the sha256 of ${name}.uf2 is not 64 lower-case hex characters: ${sha256}`);
+      }
+      flash.push({ name, bytes: wholeNumber(row[2], `bytes of ${name}.uf2`), sha256 });
+    } else if (section === "names" && line.startsWith("| `")) {
+      const row = NAMES_ROW.exec(line);
+      if (row === null) {
+        throw new Error(`a row of the names table has no ZMK name: ${line}`);
+      }
+      const name = firmwareName(row[1], "names");
+      if (originals.has(name)) {
+        throw new Error(`the names table holds ${name}.uf2 twice`);
+      }
+      originals.set(name, uncell(row[2]));
+    }
+  }
+
+  if (flash.length === 0) {
+    throw new Error("the flash table has no rows");
+  }
+  for (const name of originals.keys()) {
+    if (!flash.some((file) => file.name === name)) {
+      throw new Error(`the names table holds ${name}.uf2, and the flash table does not`);
+    }
+  }
+  const files: FileFact[] = flash.map((file) => {
+    const original = originals.get(file.name);
+    if (original === undefined) {
+      throw new Error(`the names table has no row for ${file.name}.uf2`);
+    }
+    return { name: file.name, original, bytes: file.bytes, sha256: file.sha256 };
+  });
+
+  return {
+    directory: title[1],
+    repo: factValue(lines, "Repository"),
+    commit,
+    subject: uncell(factValue(lines, "Subject")),
+    branch: uncell(unquote(factValue(lines, "Branch"), "Branch")),
+    runId: wholeNumber(factValue(lines, "Run id"), "Run id"),
+    runUrl: factValue(lines, "Run"),
+    builtAt: factValue(lines, "Built"),
+    artifactId: wholeNumber(artifact[1], "Artifact id"),
+    files,
+    head: factValue(lines, "The checkout at the download"),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -1382,7 +1585,7 @@ function selfTest(): void {
     { name: "sofle_right", original: RIGHT_FILE, bytes: 644096, sha256: "b".repeat(64) },
     { name: "settings_reset", original: RESET_FILE, bytes: 105472, sha256: "c".repeat(64) },
   ];
-  const text = renderManifest({
+  const baseManifest: Manifest = {
     directory: "2026-08-18-6ff5669",
     repo: "timmattison/zmk-config-sofle",
     commit: FULL_SHA,
@@ -1394,7 +1597,8 @@ function selfTest(): void {
     artifactId: 11072116787,
     files,
     head: "HEAD is this commit, and the working tree is clean",
-  });
+  };
+  const text = renderManifest(baseManifest);
 
   assert.match(text, /^# Firmware 2026-08-18-6ff5669/, "the manifest opens with the directory name");
   assert.ok(text.includes(FULL_SHA), "the manifest holds the whole hash, not the short form");
@@ -1439,7 +1643,7 @@ function selfTest(): void {
 
   // A pipe closes a cell of a Markdown table, so every value that this script
   // neither builds nor proves must carry an escape into the manifest.
-  const pipedLines = renderManifest({
+  const pipedManifest: Manifest = {
     directory: "2026-08-18-6ff5669",
     repo: "timmattison/zmk-config-sofle",
     commit: FULL_SHA,
@@ -1451,7 +1655,8 @@ function selfTest(): void {
     artifactId: 11072116787,
     files: [{ name: "sofle_left", original: "sofle_left a|b-nice_nano_v2.uf2", bytes: 861184, sha256: "a".repeat(64) }],
     head: "HEAD is this commit, and the working tree is clean",
-  }).split("\n");
+  };
+  const pipedLines = renderManifest(pipedManifest).split("\n");
 
   assert.ok(
     pipedLines.includes("| Subject | fix: read a\\|b from the buffer |"),
@@ -1464,6 +1669,105 @@ function selfTest(): void {
   assert.ok(
     pipedLines.includes("| `sofle_left.uf2` | `sofle_left a\\|b-nice_nano_v2.uf2` |"),
     "a pipe in the ZMK file name stays inside its cell",
+  );
+
+  // --- parseManifest -------------------------------------------------------
+  // Each function must read what the other writes.
+  assert.deepEqual(parseManifest(renderManifest(baseManifest)), baseManifest, "a manifest makes the round trip");
+  assert.deepEqual(parseManifest(renderManifest(pipedManifest)), pipedManifest, "a manifest with pipes makes the round trip");
+
+  // A backslash before a pipe and a trailing backslash prove that the unescape is exact.
+  const slashManifest: Manifest = { ...baseManifest, subject: "a\\|b and a\\" };
+  assert.ok(
+    slashManifest.subject.includes("\\|") && slashManifest.subject.endsWith("\\"),
+    "the fixture holds a backslash before a pipe and a trailing backslash",
+  );
+  assert.deepEqual(
+    parseManifest(renderManifest(slashManifest)),
+    slashManifest,
+    "a backslash before a pipe and a trailing backslash make the round trip",
+  );
+
+  // An older version wrote other text in the "Flash it to" cell and a caution about one half.
+  const olderCommit = "0123456789abcdef0123456789abcdef01234567";
+  const olderManifest = [
+    "# Firmware 2026-08-01-0123456",
+    "",
+    "GitHub Actions built this firmware. `scripts/get-firmware.ts` wrote this",
+    "file. Git tracks none of it.",
+    "",
+    "| Fact | Value |",
+    "| --- | --- |",
+    `| Commit | \`${olderCommit}\` |`,
+    "| Subject | feat: an older build |",
+    "| Branch | `main` |",
+    "| Built | 2026-08-01T00:05:28Z |",
+    "| Run | https://github.com/timmattison/zmk-config-sofle/actions/runs/1 |",
+    "| Run id | 1 |",
+    "| Artifact | `firmware`, id 2 |",
+    "| Repository | timmattison/zmk-config-sofle |",
+    "| The checkout at the download | HEAD is this commit, and the working tree is clean |",
+    "",
+    "## Flash these files",
+    "",
+    "CONNECT ONE HALF AT A TIME, AND FLASH `sofle_left.uf2` TO THE LEFT HALF ONLY.",
+    "",
+    "| File | Flash it to | Bytes | SHA-256 |",
+    "| --- | --- | --- | --- |",
+    `| \`sofle_left.uf2\` | The left half | 386048 | \`${"d".repeat(64)}\` |`,
+    `| \`sofle_right.uf2\` | The right half, only for a change that acts on the right half | 300000 | \`${"e".repeat(64)}\` |`,
+    "",
+    "## The names that ZMK wrote",
+    "",
+    "| File | The name inside the artifact |",
+    "| --- | --- |",
+    `| \`sofle_left.uf2\` | \`${LEFT_FILE}\` |`,
+    `| \`sofle_right.uf2\` | \`${RIGHT_FILE}\` |`,
+    "",
+  ].join("\n");
+  const older = parseManifest(olderManifest);
+  assert.equal(older.commit, olderCommit, "an older manifest gives its commit");
+  assert.equal(older.subject, "feat: an older build", "an older manifest gives its subject");
+  assert.deepEqual(
+    older.files.map((file) => file.sha256),
+    ["d".repeat(64), "e".repeat(64)],
+    "an older manifest gives the checksum of each file",
+  );
+
+  // Each edit below must change the text, or the fixture no longer tests its fault.
+  const goodText = renderManifest(baseManifest);
+  const edit = (from: string, to: string): string => {
+    const edited = goodText.replaceAll(from, to);
+    assert.notEqual(edited, goodText, `the edit of ${from} changed the manifest`);
+    return edited;
+  };
+  const dropLines = (prefix: string): string => {
+    const lines = goodText.split("\n");
+    const kept = lines.filter((line) => !line.startsWith(prefix));
+    assert.notEqual(kept.length, lines.length, `a line starts with ${prefix}`);
+    return kept.join("\n");
+  };
+  assert.throws(() => parseManifest(dropLines("| Commit | ")), /Commit/, "a manifest without a Commit row fails");
+  assert.throws(
+    () => parseManifest(edit(`\`${FULL_SHA}\``, `\`${FULL_SHA.slice(0, 7)}\``)),
+    /commit/i,
+    "a commit of 7 characters fails",
+  );
+  assert.throws(
+    () => parseManifest(edit(`\`${"a".repeat(64)}\``, `\`${"a".repeat(63)}\``)),
+    /sha256/,
+    "a checksum of 63 characters fails",
+  );
+  assert.throws(() => parseManifest(""), /title/, "an empty text fails");
+  assert.throws(
+    () => parseManifest(dropLines("| `sofle_right.uf2` | `")),
+    /sofle_right/,
+    "a names table without the row of sofle_right fails",
+  );
+  assert.throws(
+    () => parseManifest(edit("sofle_left.uf2", "sofle_middle.uf2")),
+    /sofle_middle/,
+    "a file name that is not a firmware name fails",
   );
 
   // --- scratchName ---------------------------------------------------------

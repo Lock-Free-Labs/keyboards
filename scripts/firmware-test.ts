@@ -54,10 +54,10 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 
 /**
@@ -146,12 +146,15 @@ const CONFIG_BEGIN = "=== BEGIN zephyr/.config ===";
 const CONFIG_END = "=== END zephyr/.config ===";
 
 /**
- * The Python program that turns `build.yaml` into JSON.
+ * The Python program that turns YAML into JSON.
  *
- * West needs PyYAML, so the image always holds a real YAML parser. The program
- * reads the file on standard input, so the run needs no mount.
+ * The program reads YAML on standard input and writes JSON on standard output.
+ * Thus a run needs no mount. `firmware-test.ts` runs it in the ZMK image to
+ * read `build.yaml`. West needs PyYAML, so the image holds a YAML parser.
+ * `keymap-image.ts` runs it in the keymap-drawer environment, which holds
+ * PyYAML too.
  */
-const YAML_TO_JSON = "import json, sys, yaml; json.dump(yaml.safe_load(sys.stdin), sys.stdout)";
+export const YAML_TO_JSON = "import json, sys, yaml; json.dump(yaml.safe_load(sys.stdin), sys.stdout)";
 
 /**
  * The message when the manifest is not in the container.
@@ -1448,6 +1451,27 @@ function selfTest(): void {
   assert.equal(extractConfig(`${CONFIG_BEGIN}\nCONFIG_A=y\n`), null, "a missing end marker gives null");
   assert.equal(extractConfig("CONFIG_A=y\n"), null, "no marker gives null");
 
+  // The entry-point guard.
+  const entryDir = join(tmpdir(), `firmware-test-entry-${process.pid}-${process.hrtime.bigint()}`);
+  mkdirSync(entryDir, { recursive: true });
+  try {
+    const modulePath = join(entryDir, "module.ts");
+    const otherPath = join(entryDir, "other.ts");
+    const linkPath = join(entryDir, "link.ts");
+    writeFileSync(modulePath, "export {};\n");
+    writeFileSync(otherPath, "export {};\n");
+    symlinkSync(modulePath, linkPath);
+    const moduleUrl = pathToFileURL(modulePath).href;
+    assert.equal(runsAsEntryPoint(moduleUrl, modulePath), true, "the command line names the module");
+    assert.equal(runsAsEntryPoint(moduleUrl, linkPath), true, "the command line names a link to the module");
+    assert.equal(runsAsEntryPoint(pathToFileURL(linkPath).href, modulePath), true, "the module URL goes through a link");
+    assert.equal(runsAsEntryPoint(moduleUrl, otherPath), false, "the command line names another file");
+    assert.equal(runsAsEntryPoint(moduleUrl, join(entryDir, "missing.ts")), false, "a missing path gives false");
+    assert.equal(runsAsEntryPoint(import.meta.url, undefined), false, "no path gives false, also for the module that runs");
+  } finally {
+    rmSync(entryDir, { recursive: true, force: true });
+  }
+
   console.log("self-test: all assertions passed");
 }
 
@@ -1478,4 +1502,36 @@ function main(): void {
   }
 }
 
-main();
+/**
+ * Tell if the command line named the module of `moduleUrl`.
+ *
+ * A script exports its parts, so another file can import them. An import must
+ * run nothing. Only the run from the command line does the work, and this
+ * guard is the line between the two.
+ *
+ * Both sides go through `realpathSync`, because this repository stands behind a
+ * symbolic link. An unresolved comparison holds two names of one file apart,
+ * and the tool then runs for nobody.
+ *
+ * Each script passes its own `import.meta.url` and `process.argv[1]`. The
+ * second argument has no default value, because an explicit `undefined` would
+ * take the default and hide the case of a command line without a path.
+ * `scripts/get-firmware.ts` keeps its own copy, because it is a copy of the
+ * script in `zmk-config-corne`.
+ *
+ * @param moduleUrl The `import.meta.url` of the module that asks.
+ * @param invoked The path that the command line named. Each caller gives
+ *   `process.argv[1]`. It is undefined when the command line named no path.
+ * @returns True when both name one file, and false in every other case, an
+ *   unreadable path among them.
+ */
+export function runsAsEntryPoint(moduleUrl: string, invoked: string | undefined): boolean {
+  if (invoked === undefined) return false;
+  try {
+    return realpathSync(invoked) === realpathSync(fileURLToPath(moduleUrl));
+  } catch {
+    return false;
+  }
+}
+
+if (runsAsEntryPoint(import.meta.url, process.argv[1])) main();

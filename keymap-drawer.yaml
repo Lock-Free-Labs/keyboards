@@ -1,0 +1,26 @@
+# The label map of keymap-drawer for config/sofle.keymap.
+#
+# keymap-drawer names most ZMK bindings by itself. For each other binding it
+# prints the raw binding, for example `&studio_unlock`, and a raw binding is
+# too wide for a key. This file gives each one a short label.
+#
+# scripts/keymap-image.ts reads this file from the checkout that holds the
+# script, for each commit. Thus an old firmware gets these labels too. The
+# self-test of that script parses config/sofle.keymap with this file, and it
+# fails on each raw binding that shows. When you add a behavior that
+# keymap-drawer cannot name, add its label here.
+#
+# timmattison/keyboards#5 parses the same keymap for the HUD. It must use this
+# file too, so that the two images agree.
+parse_config:
+  raw_binding_map:
+    "&mkp LCLK": LClk
+    "&mkp RCLK": RClk
+    "&studio_unlock": Unlock
+    "&bootloader": Boot
+    # Only the vendor keymap of 2d3502e holds this binding.
+    "&caps_word": Caps Word
+draw_config:
+  # With dark mode, the SVG has no background, and the layer titles draw badly
+  # on it. Light mode on a white background reads correctly in a dark terminal.
+  dark_mode: false

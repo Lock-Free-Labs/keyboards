@@ -14,7 +14,9 @@ Six parts of `README.md` are wrong for this keyboard:
   This keyboard has no displays, and `build.yaml` builds no `nice_view` file.
   See [Build targets](#build-targets).
 - The Keymap image shows the vendor layers and the vendor combos. This port
-  replaces them. See [The layers](#the-layers).
+  replaces them. See [The layers](#the-layers). To see the keymap of a
+  firmware as an image, see
+  [Procedure: see the keymap of a firmware](#procedure-see-the-keymap-of-a-firmware).
 - The trackpad section gives RDY on D0. The vendor confirmed D4 on 2026-09-29.
   See [The trackpad](#the-trackpad).
 - The trackpad section says that swipe and zoom send the Windows and Linux
@@ -426,7 +428,9 @@ DEFAULT BRANCH OF THE MODULE.
 
 ## The layers
 
-Four layers, defined in `config/sofle.keymap`.
+Four layers, defined in `config/sofle.keymap`. To see them as an image, run
+`./scripts/keymap-image.ts --commit HEAD`. See
+[Procedure: see the keymap of a firmware](#procedure-see-the-keymap-of-a-firmware).
 
 | Number | Name | Display name | Source | Contents |
 | --- | --- | --- | --- | --- |
@@ -757,7 +761,15 @@ that name stops the run, because a firmware directory that a person built by
 hand is a thing to keep.
 
 The tool is a copy of `scripts/get-firmware.ts` in `zmk-config-corne`. This
-copy adds the branch. A fix to a part that both copies share belongs in both.
+copy adds three parts:
+
+- The branch (`--branch`).
+- The skip of pull request runs (`judgeEvent`).
+- `parseManifest`.
+
+`scripts/keymap-image.ts` reads each manifest with `parseManifest`. A sync from
+the Corne copy must keep it. A fix to a part that both copies share belongs in
+both.
 
 Git tracks none of it. `.gitignore` keeps `firmware/` out.
 
@@ -783,6 +795,158 @@ gh run download 36797392166 -R timmattison/zmk-config-sofle -n firmware -D firmw
 The command keeps the file names that ZMK wrote, and it writes no `MANIFEST.md`.
 In a checkout that already holds `firmware/6ff5669/`, skip the command. GitHub
 deletes the artifact of that run on 2026-12-30.
+
+## Procedure: see the keymap of a firmware
+
+`scripts/keymap-image.ts` shows the keymap of a firmware as an image in the
+terminal. It works for each firmware in `firmware/`, for a `.uf2` file in a
+different directory, and for a commit with no firmware.
+
+1. Open a terminal that shows images, for example iTerm2. `ic` draws the image.
+2. Run `./scripts/keymap-image.ts`, and name the firmware to look at.
+3. Read the header above the image. It names the commit, and the route that
+   the tool used to find that commit.
+
+| Command | Result |
+| --- | --- |
+| `./scripts/keymap-image.ts` | The keymap of `firmware/latest` |
+| `./scripts/keymap-image.ts firmware/2026-10-02-c588d45` | The keymap of one firmware directory |
+| `./scripts/keymap-image.ts ~/Downloads/sofle_right.uf2` | The keymap of the `.uf2` file of the central half, in a different directory |
+| `./scripts/keymap-image.ts --commit 6ff5669` | The keymap of a commit, with no firmware |
+| `./scripts/keymap-image.ts --layer NavNum` | One layer only. Give `--layer` one time for each layer. |
+| `./scripts/keymap-image.ts --out keymap.png` | The same image, and keep the PNG |
+| `./scripts/keymap-image.ts --self-test` | Run the tests for the tool itself |
+
+The tool reads the `firmware/` directory and the git history of the checkout
+that holds the tool, not of the current directory. Thus it works from
+`~/code/keyboards` too. A path that you give is relative to the current
+directory.
+
+### How the tool finds the keymap
+
+A `.uf2` file holds no keymap that a tool can read. ZMK compiles the keymap
+into devicetree structs. The file also holds no commit of this repository.
+Thus the tool finds the commit first, and it draws `config/sofle.keymap` at
+that commit. It parses the keymap with the other files of `config/` at that
+commit and with each local file that the keymap includes outside `config/`
+(the files that the proof compares), so a local `#include` resolves:
+
+| You give | The tool finds the commit in | The route in the header |
+| --- | --- | --- |
+| `--commit <rev>` | `git rev-parse` | `--commit` |
+| Nothing | `firmware/latest/MANIFEST.md` | `manifest` |
+| A directory with a `MANIFEST.md` | That manifest | `manifest` |
+| A `.uf2` file | The manifest that holds the SHA-256 of the file | `SHA-256` |
+| A directory with no `MANIFEST.md` | The short hash at the start of its name | `directory name` |
+
+The three directories `2d3502e-vendor`, `6ff5669`, and `f459a85` have no
+manifest. A manual `gh run download` made them before `get-firmware.ts`
+existed. The name of each one starts with its commit.
+
+A `.uf2` file beside a `MANIFEST.md` must have a SHA-256 that the manifest
+holds. A `.uf2` file in a different directory has no manifest beside it, thus
+the tool finds its SHA-256 in each `firmware/*/MANIFEST.md` of the checkout.
+
+ZMK compiles the keymap into the central half only. Thus a `.uf2` file proves
+a keymap only when it is the file of the central half at its commit. The file
+`settings_reset.uf2` and the file of the peripheral half hold no keymap. Their
+bytes stay the same across builds that hold different keymaps, thus the tool
+refuses them in both routes.
+
+The tool finds the central half from the text of the conf files at the commit.
+It reads `CONFIG_ZMK_SPLIT_ROLE_CENTRAL` in `config/sofle_left.conf` and in
+`config/sofle_right.conf`. A file that does not name the symbol gives `y` for
+the left half and `n` for the right half, because the ZMK sofle shield makes
+the left half central by default. Exactly one half must be central. Commit
+`b2122d6` moved the central role from the left half to the right half. Thus the
+central half is not the same at all commits. The tool does not run a ZMK build
+for each commit, because a build needs Docker and minutes.
+
+Two builds can give the same file. For example, the left file of `c588d45`,
+`65c1aa3`, and `96964e1` is the same. At those commits the left half is
+central, and each commit holds the same `config/sofle.keymap` and the same
+local files that it includes. The tool then
+shows that keymap and names each commit.
+
+The tool reads `MANIFEST.md` with `parseManifest` of `get-firmware.ts`, the
+inverse of the function that writes it. A round-trip test in the self-test of
+`get-firmware.ts` keeps the two functions together.
+
+### When the tool stops
+
+Exit code 1 means that the tool cannot prove which keymap the firmware holds.
+It then shows no image:
+
+- No manifest holds the SHA-256 of the file. The message gives the SHA-256.
+  If you know the commit, give it with `--commit`. When the name of the
+  directory of the file starts with a commit hash that git knows, the message
+  also tells you to give that directory.
+- A `MANIFEST.md` does not parse. The message names it. The tool reads a
+  manifest in the directory that you give, beside the `.uf2` file, and in
+  `firmware/` for the scan. The scan does not skip a bad manifest.
+- The file stands beside a manifest that does not hold its SHA-256. The file
+  is not the firmware that the manifest names.
+- The manifests of two commits hold the SHA-256, and the keymaps, or the local
+  files that they include, are different. Give the firmware directory, or `--commit`.
+- The file is `settings_reset.uf2` or the file of the peripheral half. Those
+  files hold no keymap. Give the file of the central half of the same build,
+  the firmware directory, or `--commit`. The message names the central half
+  and the path of its file for each build that the file matches. A copy of
+  `settings_reset.uf2` matches every build, thus the message lists them all.
+  A build whose commit this repository does not hold stays in the list. Its
+  line says that the script cannot name its central half.
+- The config of the commit names no single central half. The shared file
+  `config/sofle.conf` names `CONFIG_ZMK_SPLIT_ROLE_CENTRAL`, or the two
+  halves do not give exactly one central half. Use `--commit`.
+- A directory has no manifest, and its name starts with no commit hash.
+- A manifest names a commit that this repository does not hold. A squash
+  merge removes the commits of a branch from every branch, thus `git fetch`
+  with no hash does not get them. The message names every missing commit and
+  gives one `git fetch origin <hash>...` command. If the fetch fails, use
+  `--commit` with the commit that the branch merged as.
+- The commit holds no `config/sofle.keymap`.
+
+Exit code 2 means that the tool could not run. A bad argument, a path that
+does not exist, a missing tool, a missing `keymap-drawer.yaml`, an unknown
+`--layer`, or a failure of keymap-drawer, `rsvg-convert`, or `ic` gives it.
+The message names the cause. With `--out`, the PNG stays even when `ic`
+fails.
+
+### What the image does not show
+
+- **A change that ZMK Studio saved.** That change lives in the settings of the
+  right half, not in the firmware. The image shows the keymap of the build. See
+  [Procedure: change the keymap with ZMK Studio](#procedure-change-the-keymap-with-zmk-studio).
+- **The encoder rotations.** The `sensor-bindings` of the encoders do not show.
+- **The trackpad gestures.** The gestures of `config/tps43-listener.dtsi` do
+  not show.
+
+### The tools and the label map
+
+| Tool | Install it with | Its job |
+| --- | --- | --- |
+| `uvx` | `brew install uv` | Runs keymap-drawer `0.23.0`. The pin keeps a new release from changing the image. |
+| `rsvg-convert` | `brew install librsvg` | Makes a PNG on a white background. `ic` cannot open an SVG. |
+| `ic` | `cargo install --path src/ic`, in `~/code/tools` | Shows the PNG in the terminal |
+
+The tool finds the three tools before it starts, and it names each one that is
+missing.
+
+`keymap-drawer.yaml` at the root of this repository is the label map. It gives
+a short label to each binding that keymap-drawer cannot name, for example
+`&studio_unlock`. The tool reads the label map of its own checkout for each
+commit. Thus an old firmware gets the new labels too.
+
+When you add a behavior that keymap-drawer cannot name, add its label to
+`keymap-drawer.yaml`. The self-test parses `config/sofle.keymap` with each local
+file that it includes, and it fails on each raw binding that shows.
+
+timmattison/keyboards#5 parses this keymap with keymap-drawer too. It must use
+`keymap-drawer.yaml`, so that the two images agree.
+
+The image is in light mode on a white background. With dark mode, the SVG has
+no background, and the layer titles draw badly. The light image reads
+correctly in a dark terminal.
 
 ## Procedure: run the firmware tests
 
@@ -1330,6 +1494,7 @@ The commit messages and the issues of timmattison/keyboards are the record.
 | The one-finger swipe, timmattison/keyboards#14 | Remove `swipes` from `config/sofle_right.overlay`, because a fast one-finger flick of the cursor opened Mission Control. Keep the swipe keys of `tps43-listener.dtsi` for the three-finger swipes of timmattison/keyboards#14. Add devicetree cases to `scripts/firmware-test.ts`, and add `tests/tps43-gestures`. Flash the right half. |
 | The central half, timmattison/keyboards#15 | Make the right half the central half, so that the trackpad events go to the computer directly and never use the link between the halves. A USB log showed that link stall at random, and the split queue of the right half discarded 7.1% of the trackpad events (timmattison/keyboards#8). Close #8, because the driver read the trackpad on time. Test the role of each half with build cases that read `zephyr/.config`. Erase every pairing one time, with `settings_reset` on both halves. |
 | The 1M PHY, timmattison/keyboards#20 | Turn off the 2M PHY on both halves with `CONFIG_BT_CTLR_PHY_2M=n`. The change gives about 3 dB more margin on the link between the halves. A leg between the halves delayed the keys of the left half, and they came out after the keys of the right half. Name the PHY, not `CONFIG_ZMK_BLE_EXPERIMENTAL_CONN`. Test each half with a build case that reads `zephyr/.config`. Flash both halves, the right half first, with no `settings_reset`. |
+| The keymap image, timmattison/keyboards#18 | Show the keymap of a firmware with `scripts/keymap-image.ts`. Find the commit through `MANIFEST.md`, because a `.uf2` file holds no readable keymap and no commit. Draw with keymap-drawer `0.23.0` through `uvx`, with the label map `keymap-drawer.yaml`, in light mode. When two commits give the same file, accept the match only if their keymaps are the same. |
 
 Each change merges into `main` as one commit, so this table names the issue of
 each change and no commit of its branch. `git log --oneline 2d3502e..main`
