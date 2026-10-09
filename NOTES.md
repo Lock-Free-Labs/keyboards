@@ -255,7 +255,8 @@ The Corne `NOTES.md` explains the Zephyr 4.1 board names. The old name
 | `CONFIG_EC11_TRIGGER_GLOBAL_THREAD` | `y` | The encoder interrupts run on the global work queue. The ZMK encoder docs give this pair of options. |
 | `CONFIG_ZMK_SLEEP` | `y` | Deep sleep, to save the battery. |
 | `CONFIG_ZMK_IDLE_SLEEP_TIMEOUT` | `900000` | Deep sleep after 15 minutes with no activity. This is the ZMK default. The vendor wrote it out. |
-| `CONFIG_BT_CTLR_TX_PWR_PLUS_8` | `y` | Radio power of +8 dBm, for range. The vendor set it. The Corne uses the same value. |
+| `CONFIG_BT_CTLR_TX_PWR_PLUS_8` | `y` | Radio power of +8 dBm, for range. +8 dBm is the maximum of the nRF52840. The vendor set it. The Corne uses the same value. |
+| `CONFIG_BT_CTLR_PHY_2M` | `n` | Each link uses the 1M PHY, not the 2M PHY. The 1M PHY gives about 3 dB more margin, so a leg between the halves delays fewer keys of the left half. See [The link between the halves uses the 1M PHY](#the-link-between-the-halves-uses-the-1m-phy). |
 | `CONFIG_ZMK_KEYBOARD_NAME` | `"SofleWireless"` | It matches `CorneWireless`. It differs from the wired Sofle and from the vendor name `Sofle`. |
 | `CONFIG_ZMK_STUDIO` | `yes` | Lets me edit the keymap live. Kconfig reads only the first letter, so `yes` gives `y`. The build log shows `CONFIG_ZMK_STUDIO=y`. |
 | `CONFIG_ZMK_POINTING` | `y` | Pointing support. The mouse buttons, the scroll encoder, and the trackpad need it. |
@@ -286,6 +287,68 @@ queue for the input events of a peripheral half. When it was full, it discarded
 the oldest event. Before the switch of the central half, this queue held each
 trackpad event of the right half, and it discarded 7.1% of them in the log of
 timmattison/keyboards#8.
+
+### The link between the halves uses the 1M PHY
+
+With a leg between the halves, the keys of the left half arrived late. They
+came out after the keys of the right half. The keys `W E M O` could give
+`M O W E`. timmattison/keyboards#20 holds the decisions.
+
+The cause is that a key event has no time. The left half is the peripheral half.
+Its key event holds only the key position and the press state
+(`key_position_event` in `app/include/zmk/split/transport/types.h` at ZMK
+`5b51501`). When a leg blocks the radio, the left half sends the packet again at
+each connection event, every 7.5 ms. The right half gives each key the time at
+which it arrives. Thus a late key comes after the keys that the right half read
+in that time.
+
+The 1M PHY gives more margin. `ZMK_SPLIT_BLE` selects `BT_AUTO_PHY_UPDATE`, so
+the Zephyr host asks for the 2M PHY on each connection
+(`subsys/bluetooth/host/conn.c`). The nRF52840 datasheet gives a sensitivity of
+about −92 dBm at 2M and −95 dBm at 1M. Thus the 1M PHY gives about 3 dB more
+margin, in both directions.
+
+`CONFIG_BT_CTLR_PHY_2M=n` in `config/sofle.conf` removes the 2M PHY from the
+controller. The host does not ask for it. The controller refuses a 2M request
+from the other half or from the computer. On the nRF52840, nothing selects
+`BT_CTLR_PHY_2M`. The only `select` of it is `BT_CTLR_PHY_2M_NRF`, which is for
+the nRF51. Thus Kconfig keeps `n` with no warning.
+
+The option names the PHY, not `CONFIG_ZMK_BLE_EXPERIMENTAL_CONN`. At `5b51501`,
+that option only changes the default of `BT_CTLR_PHY_2M` to `n` (`app/Kconfig`).
+Its help says that it holds settings "planned to be default in future versions".
+A later move of the ZMK pin can thus add more changes, with no change in this
+repository.
+
+The change has two costs. The link to the computer also uses the 1M PHY. The
+trackpad sends a small report about every 13 ms, and the 1M PHY has sufficient
+capacity for that rate. Each packet also stays on the air about twice as long,
+so both halves use a little more battery.
+
+The issue rejected these options:
+
+- More transmit power. +8 dBm is the maximum, and both halves use it.
+- A shorter connection interval. `CONFIG_ZMK_SPLIT_BLE_PREF_INT` is 6, which is
+  7.5 ms. That is the minimum of Bluetooth LE.
+- A time in each key event. The split protocol of ZMK has no field for it, so
+  that is a change to ZMK.
+- The coded PHY. It gives about 11 dB more than the 2M PHY (−103 dBm), but ZMK
+  has no option for it. It needs a C module in this repository, and it uses more
+  battery.
+
+3 dB can be too small, because a leg absorbs much of the signal at 2.4 GHz.
+[The leg test](#procedure-the-leg-test) shows the result. If the delays stay,
+timmattison/keyboards#21 tries the coded PHY.
+
+The build cases `tests/sofle-left-radio` and `tests/sofle-right-radio` read
+`CONFIG_BT_CTLR_PHY_2M` and `CONFIG_BT_CTLR_TX_PWR_DBM` from the build of each
+half. The power value is in each case, so a later change cannot lower it with no
+failure. See [Procedure: run the firmware tests](#procedure-run-the-firmware-tests).
+
+The option compiles into both halves. Flash the right half first, then the left
+half, with files of the same build. The pairings stay, because the two halves
+agree on the PHY again at each connection. Do not flash `settings_reset`. See
+[Procedure: flash the right half](#procedure-flash-the-right-half).
 
 ### The trackpad gestures send macOS shortcuts
 
@@ -735,8 +798,10 @@ kinds of case, with no flash:
 `tests/tps43-gestures` is a devicetree case. The build cases
 `tests/sofle-right-central` and `tests/sofle-left-peripheral` test which half is
 the central half. Only the build knows the role, so the case asks the build and
-reads no source text. A configure step compiles nothing, so each devicetree case
-and each build case takes a few seconds.
+reads no source text. The build cases `tests/sofle-right-radio` and
+`tests/sofle-left-radio` test the PHY and the transmit power of each half. A
+configure step compiles nothing, so each devicetree case and each build case
+takes a few seconds.
 
 Run the tests before each flash. Run them again after each move of the ZMK pin
 or of a driver pin in `config/west.yml`. A ZMK change can change what the
@@ -865,6 +930,35 @@ keyboard freezes.
 
 Add a row for each test. Keep the old rows.
 
+## Procedure: the leg test
+
+This test shows if the 1M PHY of timmattison/keyboards#20 stops the keys of the
+left half from arriving late. Do it before the flash of #20 and after it. Use the
+same position of the halves, the same position of the leg, and the same USB
+cables each time.
+
+1. Put the halves where a leg between them caused the fault.
+2. Open a text editor.
+3. Put your leg between the halves.
+4. Type `wemo` and a space, 50 times, at your usual speed. The keys `w` and `e`
+   are on the left half. The keys `m` and `o` are on the right half.
+5. Count the words that are not `wemo`.
+6. Record the date, the firmware, and the count in the table below.
+
+The test passes when the count after the flash is less than the count before it.
+If the count does not decrease, try the coded PHY in timmattison/keyboards#21.
+See
+[The link between the halves uses the 1M PHY](#the-link-between-the-halves-uses-the-1m-phy).
+
+### The result of the leg test
+
+| Date | Firmware | Words that are not wemo, of 50 | Verdict |
+| --- | --- | --- | --- |
+| Not done yet | The 2M PHY, before the flash of timmattison/keyboards#20 | Not done yet | Not done yet. Do the test before the flash. |
+| 2026-10-09 | The 1M PHY, `firmware/2026-10-09-8b50040/`, from run 37941628828 | 0. Both legs were between the halves, and they blocked the line of sight. The number of words typed is not recorded. | Pass. No word came out of order, with two legs. The procedure uses one leg. No count before the flash exists, but before the flash one leg changed the order of the keys. |
+
+Add a row for each test. Keep the old rows.
+
 ## Which method reaches which half
 
 `app/src/behaviors/behavior_reset.c` of ZMK `5b51501` sets
@@ -908,6 +1002,10 @@ halves on different ZMK commits. See [ZMK and Zephyr versions](#zmk-and-zephyr-v
 The `steps` of each encoder compiles into the half that holds that encoder. A
 change of `steps` thus needs a flash of both halves.
 
+The radio options of `sofle.conf`, such as `CONFIG_BT_CTLR_PHY_2M`, compile into
+both halves. A change of one thus needs a flash of both halves, the right half
+first.
+
 Each module pin names the commit that the vendor builds already fetched. A
 later move of a module pin needs a flash of the half that its module acts on.
 Both modules act on the right half. See
@@ -946,7 +1044,8 @@ CONNECT ONE HALF AT A TIME, AND FLASH `sofle_right` TO THE RIGHT HALF ONLY.
 7. Wait for the drive to close. macOS can show a message that the disk did not
    eject correctly. Ignore it.
 8. Wait for the right half to restart and to connect to the left half.
-9. For a move of the ZMK pin, flash the left half now. Otherwise, do
+9. For a move of the ZMK pin or a change of the radio options in `sofle.conf`,
+   flash the left half now. Otherwise, do
    [the tests after the flash](#the-tests-after-the-flash).
 
 The computer keeps its pairing.
@@ -958,6 +1057,9 @@ The left half is the peripheral half. Flash it in these cases:
 - A move of the ZMK pin. Flash it after the right half, with the file of the
   same build.
 - A change of `sofle_left.conf`, or of the `steps` of the left encoder.
+- A change of the radio options in `sofle.conf`, such as
+  `CONFIG_BT_CTLR_PHY_2M`. Flash it after the right half, with the file of the
+  same build.
 - The switch of the central half. See
   [Procedure: switch the central half to the right half](#procedure-switch-the-central-half-to-the-right-half).
 
@@ -1069,6 +1171,9 @@ Compare each key with the wired Sofle.
       volume changes at once.
 - [ ] After the move to ZMK `main`: do [the freeze test](#procedure-the-freeze-test)
       again, and add a row to its result table.
+- [ ] After the change to the 1M PHY (timmattison/keyboards#20): do
+      [the leg test](#procedure-the-leg-test) again, and add a row to its
+      result table.
 - [ ] After the move to ZMK `main`: click a mouse button on the trackpad, and
       release it. Do this while the halves are far apart, and while you type
       fast. The click must end. If a click stays held until the next click, a
@@ -1224,6 +1329,7 @@ The commit messages and the issues of timmattison/keyboards are the record.
 | The scroll speed, timmattison/keyboards#7 | Divide the trackpad scroll by 8 on the left half, with `zip_scroll_scaler`. 8 passed the scroll tests on 2026-10-02, on the firmware of run 37012990402. That build is ZMK `v0.3` from before the move to ZMK `main`. The board tests on a `5b51501` build are not done yet. Keep `scroll-sensitivity` at 100 on the right half. Stop `INPUT_BTN_TOUCH` before the listener, because ZMK main presses the left button for it. |
 | The one-finger swipe, timmattison/keyboards#14 | Remove `swipes` from `config/sofle_right.overlay`, because a fast one-finger flick of the cursor opened Mission Control. Keep the swipe keys of `tps43-listener.dtsi` for the three-finger swipes of timmattison/keyboards#14. Add devicetree cases to `scripts/firmware-test.ts`, and add `tests/tps43-gestures`. Flash the right half. |
 | The central half, timmattison/keyboards#15 | Make the right half the central half, so that the trackpad events go to the computer directly and never use the link between the halves. A USB log showed that link stall at random, and the split queue of the right half discarded 7.1% of the trackpad events (timmattison/keyboards#8). Close #8, because the driver read the trackpad on time. Test the role of each half with build cases that read `zephyr/.config`. Erase every pairing one time, with `settings_reset` on both halves. |
+| The 1M PHY, timmattison/keyboards#20 | Turn off the 2M PHY on both halves with `CONFIG_BT_CTLR_PHY_2M=n`. The change gives about 3 dB more margin on the link between the halves. A leg between the halves delayed the keys of the left half, and they came out after the keys of the right half. Name the PHY, not `CONFIG_ZMK_BLE_EXPERIMENTAL_CONN`. Test each half with a build case that reads `zephyr/.config`. Flash both halves, the right half first, with no `settings_reset`. |
 
 Each change merges into `main` as one commit, so this table names the issue of
 each change and no commit of its branch. `git log --oneline 2d3502e..main`
