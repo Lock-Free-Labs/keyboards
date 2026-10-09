@@ -68,9 +68,28 @@
  * key stands inside a behavior or in the bindings of a combo. `routeTo` gives
  * the details.
  *
- * The script compares the keymap only. It reads no timing value from either
- * side. The Sofle timing lives in the `settings` and `tap_dance` blocks of the
- * export. The Corne timing lives in the `hm` behavior and in `corne.conf`.
+ * The script also checks the rules of the home row mods, because I keep the
+ * keyboards the same in their settings too, as far as the firmwares let me.
+ * The wired Sofle keeps its rules in the `settings` block of the export. Each
+ * wireless keyboard keeps them in the `hml` and `hmr` hold-tap nodes of
+ * `config/homerow-mods.dtsi`, which its keymap includes. The reader names each
+ * quoted `#include`, so the script reads that file too. Each rule must agree
+ * in both directions (timmattison/keyboards#10 and #11):
+ *
+ * - Flow Tap, Vial setting 27, of 0 means no idle rule: no `global-quick-tap`
+ *   and no `require-prior-idle-ms` on any node. A term above 0 means one of
+ *   the two on each node.
+ * - Permissive Hold, Vial setting 22, means the `balanced` flavor.
+ * - Chordal Hold, Vial setting 26, means `hold-trigger-key-positions` and
+ *   `hold-trigger-on-release` on each node. Each trigger list must hold each
+ *   key of the other hand and each thumb key, and no key of its own hand. The
+ *   keys that bind a node give its hand, and `SOFLE_MATRIX_ORDER` gives the
+ *   hand of each position, so a wrong number in a list cannot pass.
+ *
+ * The script compares no millisecond value: not the tapping term, and not the
+ * quick tap term. QMK and ZMK count those times in different ways, so the
+ * values do not translate. The on and off state of each rule does.
+ * `homeRowDifferences` gives the details.
  *
  * The script reads the ZMK keymap with a small devicetree reader, never with a
  * pattern over the text. A pattern that looks for `bindings = <` also finds it
@@ -98,7 +117,11 @@
  * own heading. Each of its lines of differences starts with `Sofle ADJ`, and
  * it names the binding of the Corne and the binding of the Sofle. The route to
  * the Sofle `ADJ` follows on stdout, as the key or the conditional layer that
- * turns `ADJ` on. When no route exists, one line on stderr says so.
+ * turns `ADJ` on. When no route exists, one line on stderr says so. The check
+ * of the home row mods comes last, under its own heading. It gives the three
+ * settings and the place of each node on stdout. Each of its lines of
+ * differences on stderr names the keyboard and the node, and the setting that
+ * the node differs from.
  *
  * Three options change where the script looks. Each one takes the value that
  * follows it:
@@ -114,10 +137,11 @@
  * The exit code is the answer, and each code means one thing:
  *
  *   0   Both wireless keymaps match the export at every compared position, the
- *       two `ADJ` layers match at every shared position, and a route reaches
- *       the Sofle `ADJ`.
- *   1   One of the comparisons differs, or more than one does, or no route
- *       reaches the Sofle `ADJ`. The positions and the missing route stand on
+ *       two `ADJ` layers match at every shared position, a route reaches the
+ *       Sofle `ADJ`, and each home row mod node agrees with each setting.
+ *   1   One of the comparisons differs, or more than one does, no route
+ *       reaches the Sofle `ADJ`, or a home row mod node differs from a
+ *       setting. The positions, the missing route, and the nodes stand on
  *       stderr.
  *   2   The script could not answer, so nobody knows whether they match. Bad
  *       usage, a keymap of another shape, a missing or unreadable file, a
@@ -126,7 +150,9 @@
  *       no translation, a layer name that no `#define` gives a number, a layer
  *       number past the last layer, a conditional layer or a combo that the
  *       script cannot read, conditional layers that never settle, a route
- *       search that does not finish. The reason stands on stderr as one line.
+ *       search that does not finish, an export with no valid tap-hold
+ *       settings, a home row mod node that the script cannot find or read.
+ *       The reason stands on stderr as one line.
  *       The script reads and compares all three keymaps before it prints a
  *       line, so this code never comes after half a report.
  *
@@ -3620,15 +3646,44 @@ export interface HomeRowCheck {
   readonly differences: readonly HomeRowDifference[];
 }
 
-/** Check the home row mods of both wireless keyboards against the settings. */
+/**
+ * Check the home row mods of both wireless keyboards against the tap-hold
+ * settings of the wired Sofle.
+ *
+ * Each keyboard uses its own sides and its own position names. A check that
+ * used the sides of one keyboard for the other would read the wrong hand.
+ *
+ * @param exported The parsed export of the wired Sofle.
+ * @param corne The Corne keymap and its layers.
+ * @param sofle The wireless Sofle keymap and its layers.
+ * @param read Reads a file. The tests pass their own.
+ * @returns The settings, the nodes of each keyboard, and each difference.
+ * @throws If the export holds no valid tap-hold settings, or if the nodes of a
+ *   keyboard cannot be read. The message names the keyboard.
+ */
 export function checkHomeRowMods(
   exported: unknown,
   corne: HomeRowKeyboard,
   sofle: HomeRowKeyboard,
   read: (path: string) => string,
 ): HomeRowCheck {
-  void [exported, corne, sofle, read];
-  return { settings: { permissiveHold: false, chordalHold: false, flowTapMs: 0 }, nodes: [], differences: [] };
+  const settings = tapHoldSettings(exported);
+  const keyboards = [
+    { name: CORNE, keyboard: corne, sides: CORNE_SIDES, names: POSITION_NAMES },
+    { name: SOFLE, keyboard: sofle, sides: SOFLE_SIDES, names: SOFLE_POSITION_NAMES },
+  ];
+  const checked = keyboards.map(({ name, keyboard, sides, names }) => {
+    const nodes = withContext(
+      () => homeRowNodes(keyboard.path, read),
+      (message) => `the wireless ${name} home row mods: ${message}`,
+    );
+    return { name, nodes, differences: homeRowDifferences(name, nodes, keyboard.layers, settings, sides, names) };
+  });
+  return {
+    settings,
+    nodes: checked.map(({ name, nodes }) => [name, nodes] as const),
+    differences: checked.flatMap(({ differences }) => differences),
+  };
 }
 
 /** Every argument that names a mode or an option starts with these two marks. */
@@ -7201,9 +7256,56 @@ function reportAdj(
 }
 
 /**
+ * The line that heads the part of the report about the home row mods and the
+ * tap-hold settings of the wired Sofle.
+ */
+const HOME_ROW_HEADING = `--- home row mods against the Vial settings of the wired ${SOFLE} ---`;
+
+/** The width of the label of a node in a report line. */
+const LABEL_WIDTH = 4;
+
+/** The word for a switch of the Vial settings. */
+function onOff(on: boolean): string {
+  return on ? "on" : "off";
+}
+
+/**
+ * Print what the check of the home row mods found, under its own heading.
+ *
+ * The settings and the place of each node stand on stdout. Each difference
+ * stands on stderr, with the keyboard and the label of its node, so a reader
+ * can tell it from a difference of the keymaps.
+ *
+ * @param exportPath The Vial export.
+ * @param check What `checkHomeRowMods` found.
+ * @returns True when each node of both keyboards agrees with each setting.
+ */
+function reportHomeRow(exportPath: string, check: HomeRowCheck): boolean {
+  const { settings } = check;
+  console.log(`\n${HOME_ROW_HEADING}`);
+  console.log(`wired: ${exportPath}`);
+  console.log(
+    `${settingText(PERMISSIVE_HOLD_SETTING)} ${onOff(settings.permissiveHold)}, ` +
+      `${settingText(CHORDAL_HOLD_SETTING)} ${onOff(settings.chordalHold)}, ` +
+      `${settingText(FLOW_TAP_SETTING)} ${settings.flowTapMs} ms`,
+  );
+  for (const [keyboard, nodes] of check.nodes) {
+    for (const node of nodes) console.log(`${keyboard} ${node.label.padEnd(LABEL_WIDTH)} ${node.where}`);
+  }
+  if (check.differences.length === 0) {
+    console.log("the home row mods of both wireless keyboards agree with every setting");
+    return true;
+  }
+  console.error(`\n${check.differences.length} difference(s) between the home row mods and the Vial settings:`);
+  for (const d of check.differences) console.error(`   ${d.keyboard} ${d.label.padEnd(LABEL_WIDTH)} ${d.text}`);
+  return false;
+}
+
+/**
  * Read the three keymaps and compare each wireless keymap with the wired one.
  * Then compare the Sofle `ADJ` layer with the Corne `ADJ` layer, and look for
- * a route to the Sofle `ADJ`.
+ * a route to the Sofle `ADJ`. Last, check the home row mods of both wireless
+ * keyboards against the tap-hold settings of the export.
  *
  * The run reads and compares everything before it prints a line. So a keymap
  * that it cannot read or understand stops the run with one line and no half
@@ -7216,10 +7318,14 @@ function reportAdj(
  *   keeps.
  * @returns `EXIT_MATCH` when both wireless keymaps agree with the wired keymap
  *   at every compared position, the two `ADJ` layers agree at every shared
- *   position, and a route reaches the Sofle `ADJ`. `EXIT_DIFFER` when any
- *   position differs, or when no route reaches the Sofle `ADJ`.
+ *   position, a route reaches the Sofle `ADJ`, and the home row mods agree
+ *   with the tap-hold settings. `EXIT_DIFFER` when any position differs, when
+ *   no route reaches the Sofle `ADJ`, or when a home row mod node differs from
+ *   a setting.
  * @throws If the comparison cannot be made: a directory with no export of this
- *   keyboard, a keymap of another shape, a keycode with no translation. The
+ *   keyboard, a keymap of another shape, a keycode with no translation, an
+ *   export with no valid tap-hold settings, a home row mod node that the
+ *   reader cannot find or read. The
  *   caller turns any of these into `EXIT_BROKEN`, which is never `EXIT_DIFFER`:
  *   a broken script must not read as parted keymaps.
  */
@@ -7260,11 +7366,18 @@ function run(root: string, keymapPath: string, sofleKeymapPath: string, print: b
     ),
   }));
   const adj = compareAdj(keymap[ADJ_LAYER], sofle.layers[ADJ_LAYER]);
+  const homeRow = checkHomeRowMods(
+    exported,
+    { path: keymapPath, layers: keymap },
+    { path: sofleKeymapPath, layers: sofle.layers },
+    read,
+  );
 
   const corneMatches = reportCorne(exportPath, keymapPath, corneResults, print);
   const sofleMatches = reportSofle(exportPath, sofleKeymapPath, sofleResults, print);
   const adjMatches = reportAdj(keymapPath, sofleKeymapPath, adj, sofle.adjRoute);
-  return corneMatches && sofleMatches && adjMatches ? EXIT_MATCH : EXIT_DIFFER;
+  const homeRowMatches = reportHomeRow(exportPath, homeRow);
+  return corneMatches && sofleMatches && adjMatches && homeRowMatches ? EXIT_MATCH : EXIT_DIFFER;
 }
 
 /**
