@@ -2431,6 +2431,68 @@ function selfTest(): void {
     ["config/corne.keymap", "config/corne.conf"],
     "a nested item with another mark is a continuation",
   );
+  // MUTATION: a `#` line inside a fenced code block is a shell comment, and no
+  // heading. A fence after the list holds one, and a bullet stands below it.
+  // The bullet is a second list, so the run must stop.
+  assert.throws(
+    () =>
+      parseWirelessCornePaths(
+        wirelessFixture([
+          "- The keymap is `config/corne.keymap`.",
+          "",
+          "```sh",
+          "# get it",
+          "./scripts/get-firmware.ts",
+          "```",
+          "",
+          "- The script is `scripts/missing.ts`.",
+        ]),
+      ),
+    /a bullet stands after the bullet list/,
+    "a # line in a fence after the list",
+  );
+  // A fence in the prose above the list holds a `#` line.
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture(["```sh", "# get it", "git clone x", "```", "", "- The keymap is `config/corne.keymap`."]),
+    ).map((claim) => claim.path),
+    ["config/corne.keymap"],
+    "a fence in the prose above the list",
+  );
+  // An indented fence inside a bullet holds a `#` line, a `- ` line, and a line
+  // with one backtick. The fence is code, so none of the three is a finding.
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture([
+        "- The keymap is `config/corne.keymap`. Get the firmware with:",
+        "",
+        "  ```sh",
+        "  # get it",
+        "  - no bullet",
+        "  echo `x",
+        "  ```",
+        "",
+        "- The options are `config/corne.conf`.",
+      ]),
+    ).map((claim) => claim.path),
+    ["config/corne.keymap", "config/corne.conf"],
+    "an indented fence inside a bullet",
+  );
+  // A tilde fence is a fence as well.
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture(["~~~sh", "# get it", "git clone x", "~~~", "", "- The keymap is `config/corne.keymap`."]),
+    ).map((claim) => claim.path),
+    ["config/corne.keymap"],
+    "a tilde fence in the prose above the list",
+  );
+  // MUTATION: a fence that never closes hides every line below it. The parser
+  // cannot tell where the author meant it to end, so the run must stop.
+  assert.throws(
+    () => parseWirelessCornePaths(wirelessFixture(["- The keymap is `config/corne.keymap`.", "", "```sh", "# get it"])),
+    /fenced code block never closes/,
+    "a fence that never closes",
+  );
 
   // A build that renames its firmware per side gives two files. A build that
   // keeps one name gives one, whatever the count of builds is.
