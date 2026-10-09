@@ -118,7 +118,7 @@
  * an option that stands twice. A skipped argument is a request that nobody
  * carries out.
  */
-import { spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -1950,6 +1950,40 @@ function withZmkRoot<T>(files: Readonly<Record<string, string>>, action: (root: 
 }
 
 /**
+ * Run a copy of this script where no `node_modules` directory can be found.
+ *
+ * The copy stands in a directory of its own below the temporary directory, with
+ * a `package.json` that makes it an ES module, as the real one is. No parent
+ * directory holds `node_modules`, so the Markdown parser cannot load. The run
+ * uses `--check` against an empty root. The name of the directory holds the
+ * process ID and a clock reading in nanoseconds, so two runs never share one.
+ * The child gets no `GIT_` variable, so it never reaches the repository of the
+ * caller.
+ *
+ * @returns The result of the run, with its exit status and its standard error.
+ */
+function runWithoutParser(): SpawnSyncReturns<string> {
+  const base = join(tmpdir(), `readme-claims-no-parser-${process.pid}-${process.hrtime.bigint()}`);
+  const scripts = join(base, "scripts");
+  const emptyRoot = join(base, "root");
+  mkdirSync(scripts, { recursive: true });
+  mkdirSync(emptyRoot, { recursive: true });
+  try {
+    writeFileSync(join(base, "package.json"), JSON.stringify({ type: "module" }));
+    const copy = join(scripts, "readme-claims.ts");
+    writeFileSync(copy, readFileSync(fileURLToPath(import.meta.url)));
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+    return spawnSync(process.execPath, [...process.execArgv, copy, "--check", "--root", emptyRoot], {
+      encoding: "utf8",
+      timeout: 60_000,
+      env,
+    });
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+}
+
+/**
  * The wireless Corne section, with the bullet lines that a test gives.
  *
  * The prose above the list names the remote of the repository, which holds a
@@ -2440,66 +2474,62 @@ function selfTest(): void {
     /names no file of zmk-config-corne/,
   );
 
-  // MUTATION: a bullet below prose must stop the run. The scan reads the whole
-  // section, so a path after a break in the list never goes unchecked. One
+  // MUTATION: a break in the list must not hide a path. The parser reads the
+  // list as CommonMark does, so a path after the break is still checked. One
   // fixture for each form that the break arrives in.
-  assert.throws(
-    () =>
-      parseWirelessCornePaths(
-        wirelessFixture([
-          "- The keymap is `config/corne.keymap`.",
-          "",
-          "Some prose.",
-          "",
-          "- The options are `config/missing.conf`.",
-        ]),
-      ),
-    /a bullet stands after the bullet list/,
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture([
+        "- The keymap is `config/corne.keymap`.",
+        "",
+        "Some prose.",
+        "",
+        "- The options are `config/missing.conf`.",
+      ]),
+    ).map((claim) => claim.path),
+    ["config/corne.keymap", "config/missing.conf"],
     "a bullet below prose",
   );
-  assert.throws(
-    () =>
-      parseWirelessCornePaths(
-        wirelessFixture([
-          "- The keymap is `config/corne.keymap`.",
-          "The options come next.",
-          "- The options are `config/corne.conf`.",
-        ]),
-      ),
-    /a line with no indent follows a bullet/,
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture([
+        "- The keymap is `config/corne.keymap`.",
+        "The options come next.",
+        "- The options are `config/corne.conf`.",
+      ]),
+    ).map((claim) => claim.path),
+    ["config/corne.keymap", "config/corne.conf"],
     "a lazy continuation line",
   );
-  assert.throws(
-    () =>
-      parseWirelessCornePaths(
-        wirelessFixture([
-          "- The keymap is `config/corne.keymap`.",
-          "",
-          "Some prose.",
-          "",
-          "* The options are `config/missing.conf`.",
-        ]),
-      ),
-    /reads "- " items alone/,
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture([
+        "- The keymap is `config/corne.keymap`.",
+        "",
+        "Some prose.",
+        "",
+        "* The options are `config/missing.conf`.",
+      ]),
+    ).map((claim) => claim.path),
+    ["config/corne.keymap", "config/missing.conf"],
     "an item with a star mark",
   );
-  assert.throws(
-    () =>
-      parseWirelessCornePaths(
-        wirelessFixture(["- The keymap is `config/corne.keymap`.", "", "1. The options are `config/missing.conf`."]),
-      ),
-    /reads "- " items alone/,
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture(["- The keymap is `config/corne.keymap`.", "", "1. The options are `config/missing.conf`."]),
+    ).map((claim) => claim.path),
+    ["config/corne.keymap", "config/missing.conf"],
     "an ordered item",
   );
   // MUTATION: a code span that wraps to the next line must stop the run. The
-  // scan reads one line at a time, so a wrapped span hides its path and moves
-  // the backtick pairs of the line below it. One fixture for each count.
+  // parser gives such a span a start line and an end line that differ. A wrapped
+  // span is a path that the author may have split by chance, so the run stops.
   assert.throws(
     () =>
       parseWirelessCornePaths(
         wirelessFixture(["- The keymap is `config/", "  corne.keymap`. The options are `config/corne.conf`."]),
       ),
-    /odd count of backticks/,
+    /wraps to the next line/,
     "a code span that wraps to the next line",
   );
   assert.throws(
@@ -2507,11 +2537,11 @@ function selfTest(): void {
       parseWirelessCornePaths(
         wirelessFixture(["- The board is `nice_view`, and the keymap is `config/", "  corne.keymap`."]),
       ),
-    /odd count of backticks/,
+    /wraps to the next line/,
     "a wrapped code span on a bullet that also holds a full span",
   );
   // A nested item with another mark continues the bullet above it. That is no
-  // new list, and the rule for other marks must leave it alone.
+  // new list, and the parser must give both paths once.
   assert.deepEqual(
     parseWirelessCornePaths(
       wirelessFixture(["- The keymap is `config/corne.keymap`.", "  * The options are `config/corne.conf`."]),
@@ -2521,22 +2551,21 @@ function selfTest(): void {
   );
   // MUTATION: a `#` line inside a fenced code block is a shell comment, and no
   // heading. A fence after the list holds one, and a bullet stands below it.
-  // The bullet is a second list, so the run must stop.
-  assert.throws(
-    () =>
-      parseWirelessCornePaths(
-        wirelessFixture([
-          "- The keymap is `config/corne.keymap`.",
-          "",
-          "```sh",
-          "# get it",
-          "./scripts/get-firmware.ts",
-          "```",
-          "",
-          "- The script is `scripts/missing.ts`.",
-        ]),
-      ),
-    /a bullet stands after the bullet list/,
+  // The bullet is a second list, and its path is a claim.
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture([
+        "- The keymap is `config/corne.keymap`.",
+        "",
+        "```sh",
+        "# get it",
+        "./scripts/get-firmware.ts",
+        "```",
+        "",
+        "- The script is `scripts/missing.ts`.",
+      ]),
+    ).map((claim) => claim.path),
+    ["config/corne.keymap", "scripts/missing.ts"],
     "a # line in a fence after the list",
   );
   // A fence in the prose above the list holds a `#` line.
@@ -2574,13 +2603,77 @@ function selfTest(): void {
     ["config/corne.keymap"],
     "a tilde fence in the prose above the list",
   );
-  // MUTATION: a fence that never closes hides every line below it. The parser
-  // cannot tell where the author meant it to end, so the run must stop.
-  assert.throws(
-    () => parseWirelessCornePaths(wirelessFixture(["- The keymap is `config/corne.keymap`.", "", "```sh", "# get it"])),
-    /fenced code block never closes/,
+  // A fence that never closes runs to the end of the document. GitHub renders it
+  // that way, so the lines below the opener are code and hold no claim.
+  assert.deepEqual(
+    parseWirelessCornePaths(wirelessFixture(["- The keymap is `config/corne.keymap`.", "", "```sh", "# get it"])).map(
+      (claim) => claim.path,
+    ),
+    ["config/corne.keymap"],
     "a fence that never closes",
   );
+  // MUTATION: a fence can open on a bullet line. The opener then stands after
+  // the list mark, and a scan of line starts misses it. Its closing line then
+  // opens a false fence, and that fence takes in the bullets below it as code.
+  // One fixture for each mark.
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture([
+        "- The keymap is `config/corne.keymap`.",
+        "- ~~~sh",
+        "  ./scripts/get-firmware.ts",
+        "  ~~~",
+        "- The options are `config/missing.conf`.",
+        "",
+        "~~~sh",
+        "git clone x",
+        "~~~",
+      ]),
+    ).map((claim) => claim.path),
+    ["config/corne.keymap", "config/missing.conf"],
+    "a tilde fence that opens on a bullet line",
+  );
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture([
+        "- The keymap is `config/corne.keymap`.",
+        "- ````sh",
+        "  ./scripts/get-firmware.ts",
+        "  ````",
+        "- The options are `config/missing.conf`.",
+        "",
+        "````sh",
+        "git clone x",
+        "````",
+      ]),
+    ).map((claim) => claim.path),
+    ["config/corne.keymap", "config/missing.conf"],
+    "a four-backtick fence that opens on a bullet line",
+  );
+  // MUTATION: a list in a block quote is a list of the section. Its paths are
+  // claims, and a scan of line starts gives them no check.
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture(["- The keymap is `config/corne.keymap`.", "", "> - The options are `config/missing.conf`."]),
+    ).map((claim) => claim.path),
+    ["config/corne.keymap", "config/missing.conf"],
+    "a list in a block quote after the list",
+  );
+  // A code span of two backticks can hold one backtick. It is a valid span, and
+  // it is no wrapped span.
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture(["- The keymap is `config/corne.keymap`, and the prompt shows `` ` ``."]),
+    ).map((claim) => claim.path),
+    ["config/corne.keymap"],
+    "a valid double-backtick span that holds one backtick",
+  );
+  // MUTATION: a Markdown parser that is not installed must give exit code 2 and
+  // a message that names `pnpm install`. A static import would exit 1 with a
+  // stack, and exit 1 means a claim differs.
+  const withoutParser = runWithoutParser();
+  assert.equal(withoutParser.status, EXIT_BROKEN, "a missing Markdown parser keeps exit code 2");
+  assert.match(withoutParser.stderr, /pnpm install/, "a missing Markdown parser tells the reader to install it");
 
   // A build that renames its firmware per side gives two files. A build that
   // keeps one name gives one, whatever the count of builds is.
