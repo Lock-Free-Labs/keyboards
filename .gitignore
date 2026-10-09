@@ -9,5 +9,8 @@
 # Worktree containers that nwt creates next to a repository.
 *-worktrees/
 
+# The packages that pnpm installs from package.json.
+node_modules/
+
 # macOS
 .DS_Store

@@ -5,8 +5,8 @@ Start here. The full path is `~/code/keyboards`.
 
 This map is a private repository of its own, `git@github.com:timmattison/keyboards.git`.
 It tracks this file, [`CLAUDE.md`](CLAUDE.md), [`TODO.md`](TODO.md),
-`.review-decisions.md`, `scripts/`, and the two root scripts `check-parity.sh`
-and `check-readme.sh`.
+`.review-decisions.md`, `scripts/`, `package.json`, `pnpm-lock.yaml`, and the
+two root scripts `check-parity.sh` and `check-readme.sh`.
 
 The child directories are `zmk-config-corne/`, `zmk-config-sofle/`,
 `vial-qmk/`, `vial/`, and `qmk_firmware/`. Each one keeps its own history and
@@ -398,9 +398,10 @@ conditional layer: `NAV` and `SYM` together turn on `ADJ`. `NOTES.md` in
 
 The keyboard table and the firmware names are claims about `vial-qmk`. The
 two-file count is a claim about `vial-qmk`, `zmk-config-corne`, and
-`zmk-config-sofle`. The paths of the bullet list of the wireless Corne section
-are claims about `zmk-config-corne`. A path is a backticked word with a slash.
-This script compares every path against the tree.
+`zmk-config-sofle`. The paths of the lists of the wireless Corne section are
+claims about `zmk-config-corne`. A path is a backticked word with a slash. This
+script parses the README as CommonMark, as GitHub renders it, and it compares
+every path against the tree.
 
 It reads the `vial` branch of `vial-qmk` through a detached worktree of its own,
 so it changes nothing in `vial-qmk`. It compiles no firmware. It puts a fake
@@ -409,7 +410,10 @@ reads the `build.yaml` of each wireless keyboard for the shields that GitHub
 Actions builds. It reads `zmk-config-corne` from the working tree, on the
 branch that stands there.
 
-`./check-readme.sh` runs this script against `~/code/keyboards`.
+`./check-readme.sh` runs this script against `~/code/keyboards`. Run
+`pnpm install` once in `~/code/keyboards` before the first run. The script needs
+the Markdown parser that this command installs. Without it, the script stops
+with exit code 2 and tells you to run the command.
 
 The exit code is the answer, and each code means one thing:
 
@@ -430,22 +434,20 @@ names its keyboard in bold. A Corne bullet or a Sofle bullet must say "wired"
 or "wireless", because I own two of each. A bare "Corne" or "Sofle" stops the
 run.
 
-The script keeps no list of the paths. It reads the bullet list of the wireless
-Corne section, and it takes each backticked word that holds a slash, and holds
-no `<`, no `@`, and no empty segment. Each of those words must name a file that
-stands in `zmk-config-corne`. The slash keeps `nice_view` and `CorneWireless`
-out, because a shield and a Bluetooth name hold no slash. The `<` keeps
+The script keeps no list of the paths. It reads every list of the wireless
+Corne section, whatever its mark, and wherever it stands, even in a block quote.
+It takes each backticked word of a list that holds a slash, and holds no `<`, no
+`@`, and no empty segment. Each of those words must name a file that stands in
+`zmk-config-corne`. The slash keeps `nice_view` and `CorneWireless` out, because
+a shield and a Bluetooth name hold no slash. The `<` keeps
 `firmware/<date>-<short hash>/` out, because that word is a template and no file
 carries it. The board name `nice_nano@2.0.0//zmk` holds a slash, and the two
 other marks keep it out. The `@` comes before the revision of a board, and a
-path holds no empty segment. A section with no bullet list, and a bullet list
-with no path, both stop the run. Five more forms stop it as well: a bullet
-after prose, a line with no indent directly below a bullet, an item with a mark
-other than `- `, a line with an odd count of backticks, where a code span
-wraps to the next line, and a fenced code block that never closes. The script
-reads `- ` items alone. It skips each fenced code block, because a `#` line or a
-`- ` line inside one is code. So a new backticked word with a slash in that
-bullet list never goes unchecked. A file at the root of `zmk-config-corne`, such
+path holds no empty segment. A section with no list, and lists with no path,
+both stop the run. A code span of a list that wraps to the next line stops the
+run as well. A fenced code block holds no claim, because a `#` line or a `- `
+line inside one is code. So a new backticked word with a slash in a list of that
+section never goes unchecked. A file at the root of `zmk-config-corne`, such
 as `build.yaml`, holds no slash, and the script does not check it. The link to
 `NOTES.md` below the list goes unchecked as well.
 

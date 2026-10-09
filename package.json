@@ -1,0 +1,11 @@
+{
+  "name": "keyboards",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "mdast-util-from-markdown": "^2.1.0"
+  },
+  "devDependencies": {
+    "@types/mdast": "^4.0.4"
+  }
+}

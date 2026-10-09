@@ -7,14 +7,18 @@
  * `vial-qmk/build-my-keyboard.sh` holds the truth. Nothing else holds the two
  * together, so a change to the build script leaves the README wrong in silence.
  *
- * The README also names files of `zmk-config-corne`, in the bullet list of the
- * wireless Corne section. That repository holds the truth for those. A
- * backticked word of the list is a path when it holds a slash, and holds no
- * `<`, no `@`, and no empty segment. Each path must stand in the working tree
- * of `zmk-config-corne`. A pointer into a child repository goes stale the same
- * way a keyboard claim does, and the list comes from the README, so a new path
- * arrives at this check with no help from anybody. A file at the root of the
- * repository holds no slash, so the list must not rely on this check for it.
+ * The README also names files of `zmk-config-corne`, in the lists of the
+ * wireless Corne section. That repository holds the truth for those. A parser
+ * reads the README as CommonMark, as GitHub renders it. A code span of a list is
+ * a path when it holds a slash, and holds no `<`, no `@`, and no empty segment.
+ * Each path must stand in the working tree of `zmk-config-corne`. A pointer
+ * into a child repository goes stale the same way a keyboard claim does, and
+ * the lists come from the README, so a new path arrives at this check with no
+ * help from anybody. A file at the root of the repository holds no slash, so
+ * the lists must not rely on this check for it.
+ *
+ * The parser is the package `mdast-util-from-markdown`. Run `pnpm install` once
+ * in the directory that holds `package.json`, before the first run.
  *
  * The build script builds more keyboards than the keyboard table holds, and two
  * lists in this script say which keyboard takes which part.
@@ -90,7 +94,8 @@
  *       cannot be read, a branch that does not resolve, a keyboard of the build
  *       script in neither list of the scope, a bootloader with no known
  *       firmware format, a table of another shape, a wireless Corne section of
- *       another shape. The reason stands on stderr as one line.
+ *       another shape, a Markdown parser that is not installed. The reason
+ *       stands on stderr as one line.
  *
  * A caller must be able to tell 1 from 2: a wrong README is a README to fix,
  * and a script that could not answer is a script to fix. So no failure of the
@@ -101,15 +106,11 @@
  * read. A keyboard in neither list of the scope, a row for a keyboard that
  * nobody builds, a bootloader that maps to no firmware format, a `build.yaml`
  * that is absent, cannot be read, or names no shield, a table of another shape,
- * a wireless Corne section with no bullet list, a bullet list with no path:
- * each one stops the run with exit code 2 and names what it could not resolve.
- * The bullet list of the wireless Corne section stops the run in five more
- * forms:
- *   - a bullet after the list ended
- *   - a line with no indent below a bullet
- *   - an item with another list mark
- *   - a list line with an odd count of backticks
- *   - a fenced code block that never closes
+ * a wireless Corne section with no list, lists with no path, a code span of a
+ * list that wraps to the next line: each one stops the run with exit code 2 and
+ * names what it could not resolve. A Markdown parser that is not installed
+ * stops the whole run with exit code 2, before any mode starts.
+ *
  * The message of a `build.yaml` failure names `--root`, because the wrong root
  * is the usual cause.
  *
@@ -125,6 +126,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import assert from "node:assert/strict";
+import type { Nodes, Root } from "mdast";
 
 /** The child repositories, and the files this script reads from each one. */
 const VIAL_QMK_DIR = "vial-qmk";
@@ -255,9 +257,11 @@ const TWO_FILE_ANCHOR = /^(\S+) of my keyboards give two files:$/;
 /**
  * The heading of the section that names the files of the wireless Corne.
  *
- * The section holds one bullet list, and that list names the files of
- * `zmk-config-corne` that the reader goes to. A heading of another shape stops
- * the run, because a section that nobody found is a section that nobody checked.
+ * The section holds lists, and those lists name the files of
+ * `zmk-config-corne` that the reader goes to. The parser matches this pattern
+ * against the source text of each heading of the README. A heading of another
+ * shape stops the run, because a section that nobody found is a section that
+ * nobody checked.
  */
 const WIRELESS_HEADING = new RegExp(`^##\\s+The wireless Corne\\s+—\\s+\`${ZMK_CORNE_DIR}/\`\\s*$`);
 
@@ -276,43 +280,32 @@ const REVISION_MARK = "@";
 /** What every bullet of a Markdown list starts with. */
 const BULLET_MARK = "- ";
 
-/** The mark that opens and closes a Markdown code span. */
-const BACKTICK = "`";
+/** The npm package that reads Markdown as CommonMark does, as GitHub renders it. */
+const MARKDOWN_PARSER_PACKAGE = "mdast-util-from-markdown";
 
-/** What the first word of an item has in any list mark other than `BULLET_MARK`. */
-const OTHER_LIST_MARK = /^(?:[*+]|\d+[.)]) /;
+/** The command that installs `MARKDOWN_PARSER_PACKAGE`. */
+const INSTALL_COMMAND = "pnpm install";
 
-/** The state of the scan before the first bullet of the list. */
-const BEFORE_LIST = "before";
-
-/** The state of the scan inside the bullet list. */
-const IN_LIST = "in";
-
-/** The state of the scan after a blank line and prose ended the bullet list. */
-const AFTER_LIST = "after";
-
-/** The three states of the scan of the wireless Corne section. */
-type ListState = typeof BEFORE_LIST | typeof IN_LIST | typeof AFTER_LIST;
-
-/** What every Markdown heading starts with. */
-const HEADING_MARK = "#";
+/** The function that turns the text of a Markdown file into a syntax tree. */
+type MarkdownParser = (markdown: string) => Root;
 
 /**
- * The first line of a fenced code block, after its indent. Three or more
- * backticks open one, and the info string after them holds no backtick. Three
- * or more tildes open one as well. Group 1 holds the backticks, and group 2
- * holds the tildes. The closing line repeats the mark at least as many times.
+ * The Markdown parser, or the error that says why it did not load.
+ *
+ * A static import of a package that is absent would fail before `main` runs.
+ * Node would print a stack and exit 1, and exit 1 means a claim differs. So the
+ * import happens here, and `main` reports a failure of it with exit code 2.
+ * `parseWirelessCornePaths` throws the same error when a library caller uses it.
  */
-const FENCE_OPENER_LINE = /^(?:(`{3,})[^`]*|(~{3,}).*)$/;
-
-/** The role of the line that opens a fenced code block. */
-const FENCE_OPENER = "opener";
-
-/** The role of each line after the opener of a fenced code block, the closing line included. */
-const FENCE_BODY = "body";
-
-/** The role of one line in a fenced code block. */
-type FenceRole = typeof FENCE_OPENER | typeof FENCE_BODY;
+const markdownParser: MarkdownParser | Error = await import("mdast-util-from-markdown").then(
+  (module) => module.fromMarkdown,
+  (cause: unknown) =>
+    new Error(
+      `the Markdown parser "${MARKDOWN_PARSER_PACKAGE}" did not load — run "${INSTALL_COMMAND}" in ` +
+        `${resolve(dirname(fileURLToPath(import.meta.url)), "..")}, the directory that holds package.json`,
+      { cause },
+    ),
+);
 
 /** The number words that the count sentence can hold, from one upward. */
 const NUMBER_WORDS = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"] as const;
@@ -893,7 +886,7 @@ export function parseTwoFileSection(readme: string): TwoFileSection {
 }
 
 /**
- * Say whether one backticked word of a bullet list names a file.
+ * Say whether one code span of a list names a file.
  *
  * The word is a path when it holds a slash, and holds no `<`, no `@`, and no
  * empty segment. The slash keeps a plain board, the shield, and the Bluetooth
@@ -918,104 +911,72 @@ function namesPath(token: string): boolean {
   );
 }
 
+/** A Markdown node with the position that the parser gave it. */
+type PlacedNode = Nodes & { position: NonNullable<Nodes["position"]> };
+
 /**
- * Find the end of the wireless Corne section, and find its fenced code blocks.
+ * Give the position of one node, and fail when the parser gave it none.
  *
- * The section ends at the next heading of any depth. The bullet list stands
- * inside it, so a list of the section below is no list of this one. A `#` line
- * inside a fenced code block is a shell comment and no heading, so it does not
- * end the section.
+ * The parser sets a position on each node that it reads from text. A node with
+ * none would get a line of zero or a guess, and a guess hides a claim.
  *
- * A fenced code block opens with three or more backticks or tildes. It closes
- * at the first later line that repeats the same mark at least as many times and
- * holds nothing else.
- *
- * @param lines The lines of `README.md`.
- * @param heading The index of the heading line of the section.
- * @returns The index of the first line after the section, which is the length
- *   of `lines` when no heading follows. Also the role of each line that stands
- *   in a fenced code block: the opener, or a line after it.
- *
- * @throws If a fenced code block opens and never closes. The parser cannot tell
- *   where the author meant the block to end, and a guess hides lines.
+ * @param node A node of the syntax tree.
+ * @returns The same node, typed with its position.
+ * @throws If the node holds no position.
  */
-function readSection(
-  lines: readonly string[],
-  heading: number,
-): { end: number; fences: Map<number, FenceRole> } {
-  const fences = new Map<number, FenceRole>();
-  let opener: number | undefined;
-  let closing: RegExp | undefined;
-  for (let index = heading + 1; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (opener !== undefined && closing !== undefined) {
-      fences.set(index, FENCE_BODY);
-      if (closing.test(line.trimStart())) {
-        opener = undefined;
-        closing = undefined;
-      }
-      continue;
-    }
-    const match = FENCE_OPENER_LINE.exec(line.trimStart());
-    if (match !== null) {
-      const mark = match[1] ?? match[2];
-      opener = index;
-      closing = new RegExp(`^${mark[0]}{${mark.length},}\\s*$`);
-      fences.set(index, FENCE_OPENER);
-      continue;
-    }
-    if (line.startsWith(HEADING_MARK)) return { end: index, fences };
+function placed(node: Nodes): PlacedNode {
+  if (node.position === undefined) {
+    throw new Error(`${README_NAME}: the Markdown parser gave a ${node.type} node no position`);
   }
-  if (opener !== undefined) {
-    throw new Error(
-      `${README_NAME} line ${opener + 1}: the fenced code block never closes, so the lines below it go unread — ` +
-        "close it with a line that repeats the mark of the opener",
-    );
-  }
-  return { end: lines.length, fences };
+  return node as PlacedNode;
 }
 
 /**
- * Read every path of `zmk-config-corne` that the bullet list of the wireless
- * Corne section names.
+ * Read every path of `zmk-config-corne` that the lists of the wireless Corne
+ * section name.
  *
- * The section holds one bullet list, and this function reads that list alone.
- * The prose around it names the remote of the repository, which holds a slash
- * as well, and a remote is no file.
+ * The parser reads the README as CommonMark, as GitHub renders it. The section
+ * is the top-level nodes between the wireless Corne heading and the next
+ * heading of any depth. Each list of the section holds claims, whatever its
+ * mark, and wherever it stands: at the top level, in a block quote, or inside
+ * another list. Each code span of a list is a claim. A fenced code block, an
+ * indented code block, and a line of prose are no claim. So a `#` line, a `- `
+ * line, or a backtick inside a fence changes nothing.
  *
- * A backticked word of the list is a path when it holds a slash, and holds no
- * `<`, no `@`, and no empty segment. So the template
- * `firmware/<date>-<short hash>/` and the board name `nice_nano@2.0.0//zmk`
- * stay out. `namesPath` gives the reason for each mark.
+ * The prose around the list names the remote of the repository, which holds a
+ * slash as well, and a remote is no file.
+ *
+ * A code span of a list is a path when it holds a slash, and holds no `<`, no
+ * `@`, and no empty segment. So the template `firmware/<date>-<short hash>/`
+ * and the board name `nice_nano@2.0.0//zmk` stay out. `namesPath` gives the
+ * reason for each mark.
  *
  * The list comes from the README, so a new path (a word with a slash) arrives
  * here with no help from anybody. A file at the root of `zmk-config-corne`,
  * such as `build.yaml`, holds no slash, and it does not arrive here.
  *
- * The scan reads the section to its end. A blank line and then prose ends the
- * list, and the prose is no claim. The prose does not end the scan. A fenced
- * code block is no part of the list and holds no claim. Its lines are code, so
- * a `#` line, a `- ` line, or a backtick inside one changes nothing.
- *
  * @param readme The whole text of `README.md`.
  * @returns Each path, with the line that carries it. A path stands here once
- *   for each line, because each line is a claim of its own.
+ *   for each code span, because each span is a claim of its own.
  *
- * @throws If the README holds no wireless Corne section, or more than one, or a
- *   section with no bullet list, or a bullet list with no path. Each one of
- *   those checks nothing at all, and it reports clean for that reason. It also
- *   throws when a bullet stands after the list ended, when a line with no indent
- *   follows a bullet (a lazy continuation), and when an item has a list mark
- *   other than `- `. Each one of those hides a path from the check. It also
- *   throws when a line of the list holds an odd count of backticks, because a
- *   code span wraps to the next line there. It also throws when a fenced code
- *   block opens and never closes, because the lines below it go unchecked.
+ * @throws If the Markdown parser did not load. Also if the README holds no
+ *   wireless Corne section, or more than one, or a section with no list, or
+ *   lists with no path. Each one of those checks nothing at all, and it reports
+ *   clean for that reason. It also throws when a code span of a list wraps to
+ *   the next line, because a path that the author split by chance goes
+ *   unchecked.
  */
 export function parseWirelessCornePaths(readme: string): NamedPath[] {
-  const lines = readme.split("\n");
+  if (markdownParser instanceof Error) throw markdownParser;
+  const top = markdownParser(readme).children;
   const headings: number[] = [];
-  for (const [index, line] of lines.entries()) {
-    if (WIRELESS_HEADING.test(line.trim())) headings.push(index);
+  for (const [index, node] of top.entries()) {
+    if (node.type !== "heading") continue;
+    const { start, end } = placed(node).position;
+    if (start.offset === undefined || end.offset === undefined) {
+      throw new Error(`${README_NAME} line ${start.line}: the Markdown parser gave a heading no offset`);
+    }
+    if (WIRELESS_HEADING.test(readme.slice(start.offset, end.offset).trim())) headings.push(index);
   }
   if (headings.length === 0) {
     throw new Error(`${README_NAME} holds no wireless Corne section — did the heading change shape?`);
@@ -1023,86 +984,41 @@ export function parseWirelessCornePaths(readme: string): NamedPath[] {
   if (headings.length > 1) {
     throw new Error(`${README_NAME} holds ${headings.length} wireless Corne sections, and the script reads one`);
   }
-  const heading = headings[0];
-  const { end, fences } = readSection(lines, heading);
+  const headingLine = placed(top[headings[0]]).position.start.line;
+  const after = top.slice(headings[0] + 1);
+  const next = after.findIndex((node) => node.type === "heading");
+  const section = next === -1 ? after : after.slice(0, next);
+
+  let lists = 0;
+  const spans: PlacedNode[] = [];
+  // Depth first, so the spans stand in the order of the README.
+  const visit = (node: Nodes, inList: boolean): void => {
+    const insideList = inList || node.type === "list";
+    if (node.type === "list") lists += 1;
+    if (node.type === "inlineCode" && insideList) spans.push(placed(node));
+    if ("children" in node) {
+      for (const child of node.children) visit(child, insideList);
+    }
+  };
+  for (const node of section) visit(node, false);
+
+  if (lists === 0) {
+    throw new Error(`${README_NAME} line ${headingLine}: the wireless Corne section has no list below it`);
+  }
   const found: NamedPath[] = [];
-  let state: ListState = BEFORE_LIST;
-  let blankAbove = false;
-  for (let index = heading + 1; index < end; index += 1) {
-    const line = lines[index];
-    const fence = fences.get(index);
-    // A line inside a fenced code block is code. It changes no state, and it
-    // holds no claim. It is a line with text, so a blank line above ends here.
-    if (fence === FENCE_BODY) {
-      blankAbove = false;
-      continue;
-    }
-    // A blank line changes no state. A loose list holds one between two
-    // bullets. The next line needs to know that it stood there.
-    if (line.trim().length === 0) {
-      blankAbove = true;
-      continue;
-    }
-    const afterBlank = blankAbove;
-    blankAbove = false;
-    const trimmed = line.trimStart();
-    // An indented line in the list continues the bullet above it, and it
-    // carries claims of its own.
-    const continues = state === IN_LIST && /^\s/.test(line);
-    if (!continues) {
-      if (trimmed.startsWith(BULLET_MARK)) {
-        if (state === AFTER_LIST) {
-          throw new Error(
-            `${README_NAME} line ${index + 1}: a bullet stands after the bullet list of the wireless Corne ` +
-              "section ended — join the two lists, or remove the prose between them",
-          );
-        }
-        state = IN_LIST;
-      } else if (OTHER_LIST_MARK.test(trimmed)) {
-        // An item with another mark is a list item that this parser does not
-        // read. Its paths would go unchecked with no message.
-        throw new Error(
-          `${README_NAME} line ${index + 1}: an item with a list mark other than "${BULLET_MARK}" stands in ` +
-            `the wireless Corne section — the script reads "${BULLET_MARK}" items alone`,
-        );
-      } else if (state === IN_LIST) {
-        if (!afterBlank) {
-          throw new Error(
-            `${README_NAME} line ${index + 1}: a line with no indent follows a bullet of the wireless Corne ` +
-              "section — indent it to continue the bullet, or put a blank line above it to end the list",
-          );
-        }
-        // A blank line and then prose ends the list.
-        state = AFTER_LIST;
-        continue;
-      } else {
-        // The prose before the list names the remote of the repository, which
-        // holds a slash and is no file. The prose after the list is no claim.
-        continue;
-      }
-    }
-    // The opener takes part in the state rules by its indent, as any line
-    // does. Its backticks mark a fence and no code span, so it holds no claim.
-    if (fence === FENCE_OPENER) continue;
-    // The scan reads one line at a time. A code span that wraps to the next
-    // line leaves one backtick without a pair, and it moves the pairs of the
-    // rest of the line. Its path goes unchecked with no message.
-    if (line.split(BACKTICK).length % 2 === 0) {
+  for (const span of spans) {
+    const { start, end } = span.position;
+    if (start.line !== end.line) {
       throw new Error(
-        `${README_NAME} line ${index + 1}: the line holds an odd count of backticks, so a code span of the ` +
-          "wireless Corne list wraps to the next line — keep each code span on one line",
+        `${README_NAME} line ${start.line}: a code span of the wireless Corne list wraps to the next line — ` +
+          "keep each code span on one line",
       );
     }
-    for (const token of backtickedTokens(line)) {
-      if (namesPath(token)) found.push({ line: index + 1, path: token });
-    }
-  }
-  if (state === BEFORE_LIST) {
-    throw new Error(`${README_NAME} line ${heading + 1}: the wireless Corne section has no bullet list below it`);
+    if (span.type === "inlineCode" && namesPath(span.value)) found.push({ line: start.line, path: span.value });
   }
   if (found.length === 0) {
     throw new Error(
-      `${README_NAME} line ${heading + 1}: the wireless Corne bullet list names no file of ${ZMK_CORNE_DIR} — ` +
+      `${README_NAME} line ${headingLine}: the wireless Corne list names no file of ${ZMK_CORNE_DIR} — ` +
         "did it change shape?",
     );
   }
@@ -1402,7 +1318,7 @@ export function compareTwoFileSection(
 }
 
 /**
- * Compare every path of the wireless Corne bullet list against the tree.
+ * Compare every path of the wireless Corne lists against the tree.
  *
  * @param claims Each path that the README names, with its line.
  * @param holds Says whether one path stands in `zmk-config-corne`. The caller
@@ -1984,11 +1900,11 @@ function runWithoutParser(): SpawnSyncReturns<string> {
 }
 
 /**
- * The wireless Corne section, with the bullet lines that a test gives.
+ * The wireless Corne section, with the lines that a test gives.
  *
- * The prose above the list names the remote of the repository, which holds a
- * slash and is no file. The line below the list names `NOTES.md` through a
- * Markdown link. Both stand outside the bullet list, so neither is a claim.
+ * The prose above the lines names the remote of the repository, which holds a
+ * slash and is no file. The line below them names `NOTES.md` through a
+ * Markdown link. Both stand outside every list, so neither is a claim.
  */
 function wirelessFixture(bullets: readonly string[]): string {
   return [
@@ -2411,7 +2327,7 @@ function selfTest(): void {
       [14, "config/corne.keymap"],
       [14, "config/corne.conf"],
     ],
-    "every path of the bullet list, each with its line",
+    "every path of the list, each with its line",
   );
 
   // A Zephyr board name holds a slash, and it is no file. Its SoC part can
@@ -2436,7 +2352,7 @@ function selfTest(): void {
     "a board name with a revision is no path",
   );
 
-  // The prose above the bullet list names the remote of the repository, and a
+  // The prose above the list names the remote of the repository, and a
   // remote holds a slash as well. The list alone carries the claims.
   assert.deepEqual(
     parseWirelessCornePaths(wirelessFixture(WIRELESS_BULLETS)).map((claim) => claim.path),
@@ -2467,7 +2383,7 @@ function selfTest(): void {
   );
   assert.throws(
     () => parseWirelessCornePaths(wirelessFixture(["The keymap is `config/corne.keymap`."])),
-    /has no bullet list below it/,
+    /has no list below it/,
   );
   assert.throws(
     () => parseWirelessCornePaths(wirelessFixture(["- The Bluetooth name is `CorneWireless`."])),
@@ -3367,6 +3283,12 @@ function check(root: string, readmePath: string, branch: string, scope: Scope): 
  */
 function main(): void {
   const wantStack = process.env[STACK_VARIABLE] !== undefined;
+  // No mode can answer without the parser, so the run stops before it starts.
+  if (markdownParser instanceof Error) {
+    console.error(failureReport(markdownParser, wantStack));
+    process.exitCode = EXIT_BROKEN;
+    return;
+  }
   let given: Arguments;
   try {
     given = parseArguments(process.argv.slice(2));
