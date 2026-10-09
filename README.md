@@ -438,11 +438,13 @@ out, because a shield and a Bluetooth name hold no slash. The `<` keeps
 carries it. The board name `nice_nano@2.0.0//zmk` holds a slash, and the two
 other marks keep it out. The `@` comes before the revision of a board, and a
 path holds no empty segment. A section with no bullet list, and a bullet list
-with no path, both stop the run. Four more forms stop it as well: a bullet
+with no path, both stop the run. Five more forms stop it as well: a bullet
 after prose, a line with no indent directly below a bullet, an item with a mark
-other than `- `, and a line with an odd count of backticks, where a code span
-wraps to the next line. The script reads `- ` items alone. So a new path of
-that section never goes unchecked.
+other than `- `, a line with an odd count of backticks, where a code span
+wraps to the next line, and a fenced code block that never closes. The script
+reads `- ` items alone. It skips each fenced code block, because a `#` line or a
+`- ` line inside one is code. So a new path of that section never goes
+unchecked.
 
 An argument that the script does not read stops the run with exit code 2, as
 in `keymap-parity.ts`. A misspelled `--branchh main` thus stops the run and

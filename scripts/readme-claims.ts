@@ -289,6 +289,23 @@ type ListState = typeof BEFORE_LIST | typeof IN_LIST | typeof AFTER_LIST;
 /** What every Markdown heading starts with. */
 const HEADING_MARK = "#";
 
+/**
+ * The first line of a fenced code block, after its indent. Three or more
+ * backticks open one, and the info string after them holds no backtick. Three
+ * or more tildes open one as well. Group 1 holds the backticks, and group 2
+ * holds the tildes. The closing line repeats the mark at least as many times.
+ */
+const FENCE_OPENER_LINE = /^(?:(`{3,})[^`]*|(~{3,}).*)$/;
+
+/** The role of the line that opens a fenced code block. */
+const FENCE_OPENER = "opener";
+
+/** The role of each line after the opener of a fenced code block, the closing line included. */
+const FENCE_BODY = "body";
+
+/** The role of one line in a fenced code block. */
+type FenceRole = typeof FENCE_OPENER | typeof FENCE_BODY;
+
 /** The number words that the count sentence can hold, from one upward. */
 const NUMBER_WORDS = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"] as const;
 
@@ -894,6 +911,63 @@ function namesPath(token: string): boolean {
 }
 
 /**
+ * Find the end of the wireless Corne section, and find its fenced code blocks.
+ *
+ * The section ends at the next heading of any depth. The bullet list stands
+ * inside it, so a list of the section below is no list of this one. A `#` line
+ * inside a fenced code block is a shell comment and no heading, so it does not
+ * end the section.
+ *
+ * A fenced code block opens with three or more backticks or tildes. It closes
+ * at the first later line that repeats the same mark at least as many times and
+ * holds nothing else.
+ *
+ * @param lines The lines of `README.md`.
+ * @param heading The index of the heading line of the section.
+ * @returns The index of the first line after the section, which is the length
+ *   of `lines` when no heading follows. Also the role of each line that stands
+ *   in a fenced code block: the opener, or a line after it.
+ *
+ * @throws If a fenced code block opens and never closes. The parser cannot tell
+ *   where the author meant the block to end, and a guess hides lines.
+ */
+function readSection(
+  lines: readonly string[],
+  heading: number,
+): { end: number; fences: Map<number, FenceRole> } {
+  const fences = new Map<number, FenceRole>();
+  let opener: number | undefined;
+  let closing: RegExp | undefined;
+  for (let index = heading + 1; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (opener !== undefined && closing !== undefined) {
+      fences.set(index, FENCE_BODY);
+      if (closing.test(line.trimStart())) {
+        opener = undefined;
+        closing = undefined;
+      }
+      continue;
+    }
+    const match = FENCE_OPENER_LINE.exec(line.trimStart());
+    if (match !== null) {
+      const mark = match[1] ?? match[2];
+      opener = index;
+      closing = new RegExp(`^${mark[0]}{${mark.length},}\\s*$`);
+      fences.set(index, FENCE_OPENER);
+      continue;
+    }
+    if (line.startsWith(HEADING_MARK)) return { end: index, fences };
+  }
+  if (opener !== undefined) {
+    throw new Error(
+      `${README_NAME} line ${opener + 1}: the fenced code block never closes, so the lines below it go unread — ` +
+        "close it with a line that repeats the mark of the opener",
+    );
+  }
+  return { end: lines.length, fences };
+}
+
+/**
  * Read every file of `zmk-config-corne` that the wireless Corne section names.
  *
  * The section holds one bullet list, and this function reads that list alone.
@@ -910,7 +984,9 @@ function namesPath(token: string): boolean {
  * new keyboard of the build script.
  *
  * The scan reads the section to its end. A blank line and then prose ends the
- * list, and the prose is no claim. The prose does not end the scan.
+ * list, and the prose is no claim. The prose does not end the scan. A fenced
+ * code block is no part of the list and holds no claim. Its lines are code, so
+ * a `#` line, a `- ` line, or a backtick inside one changes nothing.
  *
  * @param readme The whole text of `README.md`.
  * @returns Each path, with the line that carries it. A path stands here once
@@ -923,7 +999,8 @@ function namesPath(token: string): boolean {
  *   follows a bullet (a lazy continuation), and when an item has a list mark
  *   other than `- `. Each one of those hides a path from the check. It also
  *   throws when a line of the list holds an odd count of backticks, because a
- *   code span wraps to the next line there.
+ *   code span wraps to the next line there. It also throws when a fenced code
+ *   block opens and never closes, because the lines below it go unchecked.
  */
 export function parseWirelessCornePaths(readme: string): NamedPath[] {
   const lines = readme.split("\n");
@@ -938,20 +1015,19 @@ export function parseWirelessCornePaths(readme: string): NamedPath[] {
     throw new Error(`${README_NAME} holds ${headings.length} wireless Corne sections, and the script reads one`);
   }
   const heading = headings[0];
-  // The section ends at the next heading of any depth. The bullet list stands
-  // inside it, so a list of the section below is no list of this one.
-  let end = lines.length;
-  for (let index = heading + 1; index < lines.length; index += 1) {
-    if (lines[index].startsWith(HEADING_MARK)) {
-      end = index;
-      break;
-    }
-  }
+  const { end, fences } = readSection(lines, heading);
   const found: NamedPath[] = [];
   let state: ListState = BEFORE_LIST;
   let blankAbove = false;
   for (let index = heading + 1; index < end; index += 1) {
     const line = lines[index];
+    const fence = fences.get(index);
+    // A line inside a fenced code block is code. It changes no state, and it
+    // holds no claim. It is a line with text, so a blank line above ends here.
+    if (fence === FENCE_BODY) {
+      blankAbove = false;
+      continue;
+    }
     // A blank line changes no state. A loose list holds one between two
     // bullets. The next line needs to know that it stood there.
     if (line.trim().length === 0) {
@@ -996,6 +1072,9 @@ export function parseWirelessCornePaths(readme: string): NamedPath[] {
         continue;
       }
     }
+    // The opener takes part in the state rules by its indent, as any line
+    // does. Its backticks mark a fence and no code span, so it holds no claim.
+    if (fence === FENCE_OPENER) continue;
     // The scan reads one line at a time. A code span that wraps to the next
     // line leaves one backtick without a pair, and it moves the pairs of the
     // rest of the line. Its path goes unchecked with no message.
