@@ -3573,7 +3573,8 @@ function selfTest(): void {
   assert.equal(translate("KC_F12"), "kp F12", "function keycode");
   assert.equal(translate("KC_SLASH"), "kp FSLH", "a keycode that ZMK spells differently");
   assert.equal(translate("LSFT(KC_LBRACKET)"), "kp LBRC", "a shifted keycode");
-  assert.equal(translate("LCTL_T(KC_A)"), "hm LCTRL A", "a home row mod");
+  assert.equal(translate("LCTL_T(KC_A)"), "hml LCTRL A", "a home row mod of the left hand");
+  assert.equal(translate("RSFT_T(KC_J)"), "hmr RIGHT_SHIFT J", "a home row mod of the right hand");
   assert.equal(translate("KC_TRNS"), TRANSPARENT, "transparent");
   assert.equal(translate("MO(2)"), "mo 1", "a layer key, renumbered onto NAV");
   assert.equal(translate("MO(3)"), "mo 2", "a layer key, renumbered onto SYM");
@@ -4656,7 +4657,7 @@ function selfTest(): void {
   // positions prove that the mirror of the export comes back in order.
   const sofleForms: readonly (readonly [string, string, string, string])[] = [
     ["a plain key", "KC_TAB", "kp TAB", "kp ENTER"],
-    ["a home row mod", "LCTL_T(KC_A)", "hm LCTRL A", "kp A"],
+    ["a home row mod", "LCTL_T(KC_A)", "hml LCTRL A", "kp A"],
     ["a mouse click", "KC_BTN1", "mkp LCLK", "mkp RCLK"],
     ["a layer key", "MO(2)", "mo 1", "mo 2"],
     ["a key the wireless Sofle dropped", "KC_HOME", "kp HOME", TRANSPARENT],
