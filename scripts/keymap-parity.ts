@@ -996,6 +996,8 @@ export interface Devicetree {
   readonly blocks: readonly DevicetreeNode[];
   /** Each object-like `#define`, as its name and the text of its value. */
   readonly defines: ReadonlyMap<string, string>;
+  /** Each file that a quoted `#include` names, in file order. */
+  readonly includes: readonly string[];
 }
 
 /** The words that start each message of the reader, with the line. */
@@ -1493,7 +1495,7 @@ function parseBlocks(text: string): DevicetreeNode[] {
  */
 export function readDevicetree(source: string): Devicetree {
   const { text, defines } = preprocess(source);
-  return { blocks: parseBlocks(text), defines };
+  return { blocks: parseBlocks(text), defines, includes: [] };
 }
 
 /** What an error calls each kind of value. */
@@ -3030,6 +3032,74 @@ export function compareAdj(corne: readonly string[], sofle: readonly string[]): 
 }
 
 /** Every argument that names a mode or an option starts with these two marks. */
+// ---------------------------------------------------------------------------
+// The home row mods against the tap-hold settings of the wired Sofle
+// ---------------------------------------------------------------------------
+
+/** The part of a keyboard that a key position belongs to. */
+type Side = "left" | "right" | "thumb";
+const LEFT_SIDE: Side = "left";
+const RIGHT_SIDE: Side = "right";
+const THUMB_SIDE: Side = "thumb";
+
+/** The side of each wireless Sofle position. */
+const SOFLE_SIDES: readonly Side[] = [];
+
+/** The side of each Corne position. */
+const CORNE_SIDES: readonly Side[] = [];
+
+/** The label of each hold-tap behavior that a QMK mod-tap maps to. */
+const HOME_ROW_LABELS: readonly string[] = [];
+
+/** The tap-hold settings of the wired Sofle. */
+export interface TapHoldSettings {
+  readonly permissiveHold: boolean;
+  readonly chordalHold: boolean;
+  readonly flowTapMs: number;
+}
+
+/** Read the tap-hold settings of a Vial export. */
+export function tapHoldSettings(exported: unknown): TapHoldSettings {
+  void exported;
+  return { permissiveHold: false, chordalHold: false, flowTapMs: 0 };
+}
+
+/** One home row mod node of a wireless keymap. */
+export interface HomeRowNode {
+  readonly label: string;
+  readonly where: string;
+  readonly flavor: string;
+  readonly idle: readonly string[];
+  readonly triggers: readonly number[] | undefined;
+  readonly onRelease: boolean;
+}
+
+/** Read the home row mod nodes of a wireless keymap. */
+export function homeRowNodes(keymapPath: string, read: (path: string) => string): HomeRowNode[] {
+  void [keymapPath, read];
+  return [];
+}
+
+/** One way in which a home row mod node does not agree with the settings. */
+export interface HomeRowDifference {
+  readonly keyboard: string;
+  readonly label: string;
+  readonly text: string;
+}
+
+/** Compare the home row mod nodes of a wireless keyboard with the settings. */
+export function homeRowDifferences(
+  keyboard: string,
+  nodes: readonly HomeRowNode[],
+  layers: Readonly<Record<string, readonly string[]>>,
+  settings: TapHoldSettings,
+  sides: readonly Side[],
+  names: readonly string[],
+): HomeRowDifference[] {
+  void [keyboard, nodes, layers, settings, sides, names];
+  return [];
+}
+
 const OPTION_PREFIX = "--";
 
 const CHECK_MODE = "--check";
@@ -6040,6 +6110,300 @@ function selfTest(): void {
     runsAsEntryPoint(IMPORTER, SCRIPT_REAL, links),
     false,
     "another file was the program and this one was imported, so do not run",
+  );
+
+  // -------------------------------------------------------------------------
+  // The home row mods against the tap-hold settings of the wired Sofle
+  // (timmattison/keyboards#10 and #11).
+  // -------------------------------------------------------------------------
+
+  // The three settings come from the `settings` block, by their Vial numbers.
+  const exportWith = (settings: Record<string, unknown>): unknown => ({ settings });
+  const allOn = { "22": 1, "26": 1, "27": 0 };
+  assert.deepEqual(
+    tapHoldSettings(exportWith({ ...allOn, "7": 250, "25": 200 })),
+    { permissiveHold: true, chordalHold: true, flowTapMs: 0 },
+    "Permissive Hold and Chordal Hold on, and no Flow Tap",
+  );
+  assert.deepEqual(
+    tapHoldSettings(exportWith({ "22": 0, "26": 0, "27": 150 })),
+    { permissiveHold: false, chordalHold: false, flowTapMs: 150 },
+    "both switches off, and a Flow Tap term",
+  );
+
+  // MUTATION: a missing or strange setting must stop the run, never read as off.
+  const badSettings: readonly (readonly [string, unknown, RegExp])[] = [
+    ["no settings block", { layout: [] }, /holds no settings block/],
+    ["a settings block that is not an object", { settings: [] }, /settings block of the export is an array/],
+    ["no Permissive Hold", exportWith({ "26": 1, "27": 0 }), /no Permissive Hold \(Vial setting 22\)/],
+    ["no Chordal Hold", exportWith({ "22": 1, "27": 0 }), /no Chordal Hold \(Vial setting 26\)/],
+    ["no Flow Tap", exportWith({ "22": 1, "26": 1 }), /no Flow Tap \(Vial setting 27\)/],
+    ["a Flow Tap term that is text", exportWith({ ...allOn, "27": "0" }), /Vial setting 27\) is "0"/],
+    ["a negative Flow Tap term", exportWith({ ...allOn, "27": -1 }), /Vial setting 27\) is -1/],
+    ["a switch that is not 0 or 1", exportWith({ ...allOn, "22": 2 }), /Vial setting 22\) is 2, not 0 or 1/],
+  ];
+  for (const [what, exported, message] of badSettings) {
+    assert.throws(() => tapHoldSettings(exported), message, `${what} stops the run`);
+  }
+
+  // The reader names each quoted include, in file order, so a caller can read
+  // the file. A system include names a file of ZMK or Zephyr, which no
+  // keyboard repository holds.
+  assert.deepEqual(
+    readDevicetree(
+      '#include <behaviors.dtsi>\n#include "homerow-mods.dtsi"\n#include<c.h>\n#  include  "sub/x.dtsi"  \n/ { };',
+    ).includes,
+    ["homerow-mods.dtsi", "sub/x.dtsi"],
+    "each quoted include, and no system include",
+  );
+  assert.throws(
+    () => readDevicetree("/ { };\n#include HOME_ROW_MODS\n"),
+    /devicetree line 2: the reader cannot read #include HOME_ROW_MODS/,
+    "an include that names no file stops the read",
+  );
+
+  // The hand of each position comes from the Vial matrix cell of the
+  // position. Each thumb key is a side of its own, because a home row key of
+  // either hand takes every thumb as a trigger. The encoder pushes belong to
+  // their hands.
+  const sideCounts = (sides: readonly Side[]): number[] =>
+    [LEFT_SIDE, RIGHT_SIDE, THUMB_SIDE].map((side) => sides.filter((s) => s === side).length);
+  assert.deepEqual(sideCounts(SOFLE_SIDES), [25, 25, 10], "the Sofle has 25 keys on each hand and 10 thumbs");
+  assert.deepEqual([SOFLE_SIDES[42], SOFLE_SIDES[43]], [LEFT_SIDE, RIGHT_SIDE], "each encoder push is on its hand");
+  assert.deepEqual(SOFLE_SIDES.slice(50), Array(10).fill(THUMB_SIDE), "positions 50 to 59 are the Sofle thumbs");
+  assert.deepEqual(
+    SOFLE_SIDES.slice(24, 36),
+    [...Array(6).fill(LEFT_SIDE), ...Array(6).fill(RIGHT_SIDE)],
+    "the Sofle home row splits in the middle",
+  );
+  assert.deepEqual(sideCounts(CORNE_SIDES), [18, 18, 6], "the Corne has 18 keys on each hand and 6 thumbs");
+  assert.deepEqual(CORNE_SIDES.slice(36), Array(6).fill(THUMB_SIDE), "positions 36 to 41 are the Corne thumbs");
+  assert.deepEqual(
+    CORNE_SIDES.slice(12, 24),
+    [...Array(6).fill(LEFT_SIDE), ...Array(6).fill(RIGHT_SIDE)],
+    "the Corne home row splits in the middle",
+  );
+
+  // The labels of the home row mods come from the translations of the QMK
+  // mod-taps, so a new mod-tap node cannot go unchecked.
+  assert.deepEqual(HOME_ROW_LABELS, ["hml", "hmr"], "each mod-tap maps to hml or hmr");
+
+  // The reader of the home row mods: a keymap that includes a file of nodes,
+  // as both wireless keyboards do.
+  const holdTap = (label: string, body: string): string =>
+    `        ${label}: ${label}_node {\n` +
+    '            compatible = "zmk,behavior-hold-tap";\n' +
+    "            #binding-cells = <2>;\n" +
+    "            bindings = <&kp>, <&kp>;\n" +
+    `${body}\n` +
+    "        };\n";
+  const goodLeft =
+    '            flavor = "balanced";\n' +
+    "            quick-tap-ms = <180>;\n" +
+    "            hold-trigger-key-positions = <RIGHT_HAND THUMBS>;\n" +
+    "            hold-trigger-on-release;";
+  const goodRight = goodLeft.replace("RIGHT_HAND", "LEFT_HAND");
+  const nodesFile = (left = goodLeft, right = goodRight, extra = ""): string =>
+    "#define LEFT_HAND 0 1 2\n#define RIGHT_HAND 3 4 5\n#define THUMBS 6 7\n" +
+    `/ {\n    behaviors {\n${holdTap("hml", left)}${holdTap("hmr", right)}    };\n};\n${extra}`;
+  const keymapFile = (include = '#include "nodes.dtsi"', body = ""): string =>
+    `#include <behaviors.dtsi>\n${include}\n/ {\n    keymap {\n        compatible = "zmk,keymap";\n    };\n${body}};\n`;
+  const fakeRead =
+    (files: Readonly<Record<string, string>>) =>
+    (path: string): string => {
+      const text = files[path];
+      if (text === undefined) throw new Error(`ENOENT: no such file, open '${path}'`);
+      return text;
+    };
+  const KEYMAP_FIXTURE = "/kb/config/board.keymap";
+  const NODES_FIXTURE = "/kb/config/nodes.dtsi";
+  const readNodes = (files: Readonly<Record<string, string>>): HomeRowNode[] =>
+    homeRowNodes(KEYMAP_FIXTURE, fakeRead(files));
+
+  const [left, right] = readNodes({ [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile() });
+  assert.deepEqual(
+    left,
+    {
+      label: "hml",
+      where: `${NODES_FIXTURE} line 6`,
+      flavor: "balanced",
+      idle: [],
+      triggers: [3, 4, 5, 6, 7],
+      onRelease: true,
+    },
+    "the left node, with each #define of its file spread into positions",
+  );
+  assert.deepEqual(right.triggers, [0, 1, 2, 6, 7], "the right node");
+
+  const plainLeft = '            flavor = "tap-preferred";\n            quick-tap-ms = <180>;\n            global-quick-tap;';
+  const [oldLeft] = readNodes({ [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile(plainLeft) });
+  assert.deepEqual(
+    [oldLeft.flavor, oldLeft.idle, oldLeft.triggers, oldLeft.onRelease],
+    ["tap-preferred", ["global-quick-tap"], undefined, false],
+    "a node of the old kind: tap-preferred, an idle rule, and no trigger positions",
+  );
+  const [noFlavor] = readNodes({
+    [KEYMAP_FIXTURE]: keymapFile(),
+    [NODES_FIXTURE]: nodesFile("            require-prior-idle-ms = <150>;"),
+  });
+  assert.deepEqual(
+    [noFlavor.flavor, noFlavor.idle],
+    ["hold-preferred", ["require-prior-idle-ms"]],
+    "a node with no flavor has the default of ZMK, and require-prior-idle-ms is an idle rule",
+  );
+
+  // The nodes can stand in the keymap itself, and an include can include
+  // another file.
+  const inlineKeymap =
+    "#define LEFT_HAND 0 1 2\n#define RIGHT_HAND 3 4 5\n#define THUMBS 6 7\n" +
+    `/ {\n    behaviors {\n${holdTap("hml", goodLeft)}${holdTap("hmr", goodRight)}    };\n` +
+    '    keymap {\n        compatible = "zmk,keymap";\n    };\n};\n';
+  assert.deepEqual(
+    readNodes({ [KEYMAP_FIXTURE]: inlineKeymap }).map((node) => node.where),
+    [`${KEYMAP_FIXTURE} line 6`, `${KEYMAP_FIXTURE} line 15`],
+    "nodes in the keymap itself",
+  );
+  assert.deepEqual(
+    readNodes({
+      [KEYMAP_FIXTURE]: keymapFile('#include "outer.dtsi"'),
+      "/kb/config/outer.dtsi": '#include "inner/nodes.dtsi"\n',
+      "/kb/config/inner/nodes.dtsi": nodesFile(),
+    }).map((node) => node.where),
+    ["/kb/config/inner/nodes.dtsi line 6", "/kb/config/inner/nodes.dtsi line 15"],
+    "an include of an include, beside the file that includes it",
+  );
+
+  // MUTATION: each node that the script cannot read in full stops the run. A
+  // node that nobody read is a comparison that nobody made.
+  const badNodes: readonly (readonly [string, Readonly<Record<string, string>>, RegExp])[] = [
+    ["a missing node", { [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile().replace(/hmr/g, "hmx") }, /no node carries the label hmr/],
+    [
+      "a label on two nodes",
+      { [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile(goodLeft, goodRight, `/ {\n${holdTap("hml", goodLeft)}};\n`) },
+      /the label hml stands on 2 nodes/,
+    ],
+    [
+      "a block that changes a node from outside it",
+      { [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile(goodLeft, goodRight, '&hml {\n    flavor = "tap-preferred";\n};\n') },
+      /changes hml from outside its node/,
+    ],
+    [
+      "a node that is not a hold-tap",
+      {
+        [KEYMAP_FIXTURE]: keymapFile(),
+        // The first compatible of the file is the one of hml.
+        [NODES_FIXTURE]: nodesFile().replace('"zmk,behavior-hold-tap"', '"zmk,behavior-mod-morph"'),
+      },
+      /hml: the node is not a zmk,behavior-hold-tap behavior/,
+    ],
+    [
+      "a position that no #define gives",
+      { [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile().replace("#define THUMBS 6 7\n", "") },
+      /the cell THUMBS is not a number, and no #define of its file gives it one/,
+    ],
+    [
+      "a #define that names itself",
+      { [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile().replace("#define THUMBS 6 7", "#define THUMBS 6 MORE\n#define MORE THUMBS") },
+      /#define THUMBS names itself: THUMBS, MORE, THUMBS/,
+    ],
+    ["a flavor that is not a string", { [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile(goodLeft.replace('"balanced"', "<1>")) }, /hml: flavor is not one string/],
+    ["an include that is missing", { [KEYMAP_FIXTURE]: keymapFile() }, /\/kb\/config\/nodes\.dtsi: ENOENT/],
+  ];
+  for (const [what, files, message] of badNodes) {
+    assert.throws(() => readNodes(files), message, `${what} stops the run`);
+  }
+
+  // The comparison. The fixture is a Corne base layer with the home row mods
+  // where the Corne has them, and nodes that agree with every setting on.
+  const corneBase = (): string[] => {
+    const layer = Array<string>(SHARED_PER_LAYER).fill("kp X");
+    ["hml LCTRL A", "hml LEFT_ALT S", "hml LEFT_GUI D", "hml LEFT_SHIFT F"].forEach((b, i) => (layer[13 + i] = b));
+    ["hmr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr RIGHT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (layer[19 + i] = b));
+    return layer;
+  };
+  const triggersFor = (own: Side): number[] =>
+    CORNE_SIDES.flatMap((side, position) => (side === own ? [] : [position]));
+  const nodeFor = (label: string, own: Side, change: Partial<HomeRowNode> = {}): HomeRowNode => ({
+    label,
+    where: `fixture ${label}`,
+    flavor: "balanced",
+    idle: [],
+    triggers: triggersFor(own),
+    onRelease: true,
+    ...change,
+  });
+  const ON: TapHoldSettings = { permissiveHold: true, chordalHold: true, flowTapMs: 0 };
+  const differencesOf = (
+    left: Partial<HomeRowNode> = {},
+    settings: TapHoldSettings = ON,
+    layer: readonly string[] = corneBase(),
+    right: Partial<HomeRowNode> = {},
+  ): string[] =>
+    homeRowDifferences(
+      CORNE,
+      [nodeFor("hml", LEFT_SIDE, left), nodeFor("hmr", RIGHT_SIDE, right)],
+      { DEF: layer, NAV: blankLayer() },
+      settings,
+      CORNE_SIDES,
+      POSITION_NAMES,
+    ).map((d) => `${d.keyboard} ${d.label}: ${d.text}`);
+
+  assert.deepEqual(differencesOf(), [], "nodes that agree with every setting");
+  const oldKind: Partial<HomeRowNode> = { flavor: "tap-preferred", triggers: undefined, onRelease: false };
+  assert.deepEqual(
+    differencesOf(oldKind, { permissiveHold: false, chordalHold: false, flowTapMs: 0 }, corneBase(), oldKind),
+    [],
+    "nodes of the old kind agree with the settings of the old wired Sofle",
+  );
+  const idleRule: Partial<HomeRowNode> = { idle: ["require-prior-idle-ms"] };
+  assert.deepEqual(
+    differencesOf(idleRule, { ...ON, flowTapMs: 150 }, corneBase(), idleRule),
+    [],
+    "an idle rule agrees with a Flow Tap term",
+  );
+
+  // MUTATION: one fixture for each way to break each rule. Each one must name
+  // the node and what to change.
+  const broken: readonly (readonly [string, Partial<HomeRowNode>, TapHoldSettings, RegExp])[] = [
+    // timmattison/keyboards#10: Flow Tap and the idle rule.
+    ["global-quick-tap with no Flow Tap", { idle: ["global-quick-tap"] }, ON, /^Corne hml: holds global-quick-tap, but Flow Tap \(Vial setting 27\) is 0/],
+    ["require-prior-idle-ms with no Flow Tap", { idle: ["require-prior-idle-ms"] }, ON, /^Corne hml: holds require-prior-idle-ms, but Flow Tap \(Vial setting 27\) is 0/],
+    ["no idle rule with a Flow Tap term", {}, { ...ON, flowTapMs: 150 }, /^Corne hml: has no idle rule, but Flow Tap \(Vial setting 27\) is 150 ms/],
+    // timmattison/keyboards#11: Permissive Hold and the flavor.
+    ["no balanced flavor with Permissive Hold on", { flavor: "tap-preferred" }, ON, /^Corne hml: has the flavor "tap-preferred", but Permissive Hold \(Vial setting 22\) is on/],
+    ["the balanced flavor with Permissive Hold off", {}, { ...ON, permissiveHold: false }, /^Corne hml: has the flavor "balanced", but Permissive Hold \(Vial setting 22\) is off/],
+    // timmattison/keyboards#11: Chordal Hold and the trigger positions.
+    ["no trigger list with Chordal Hold on", { triggers: undefined }, ON, /^Corne hml: has no hold-trigger-key-positions, but Chordal Hold \(Vial setting 26\) is on/],
+    ["no hold-trigger-on-release with Chordal Hold on", { onRelease: false }, ON, /^Corne hml: has no hold-trigger-on-release, but Chordal Hold \(Vial setting 26\) is on/],
+    ["a trigger list with Chordal Hold off", { onRelease: false }, { ...ON, chordalHold: false }, /^Corne hml: has hold-trigger-key-positions, but Chordal Hold \(Vial setting 26\) is off/],
+    ["hold-trigger-on-release with Chordal Hold off", { triggers: undefined }, { ...ON, chordalHold: false }, /^Corne hml: has hold-trigger-on-release, but Chordal Hold \(Vial setting 26\) is off/],
+    ["a trigger of the same hand", { triggers: [...triggersFor(LEFT_SIDE), 14] }, ON, /^Corne hml: hold-trigger-key-positions holds 1 position\(s\) of its own hand: home S$/],
+    ["a missing trigger of the other hand", { triggers: triggersFor(LEFT_SIDE).filter((p) => p !== 30) }, ON, /^Corne hml: hold-trigger-key-positions lacks 1 position\(s\) of the other hand and the thumbs: low N$/],
+    ["a missing thumb", { triggers: triggersFor(LEFT_SIDE).filter((p) => p !== 40) }, ON, /^Corne hml: hold-trigger-key-positions lacks 1 position\(s\) of the other hand and the thumbs: thumb R2$/],
+    ["a position past the last one", { triggers: [...triggersFor(LEFT_SIDE), 42] }, ON, /^Corne hml: hold-trigger-key-positions holds 42, past the last position 41$/],
+  ];
+  for (const [what, change, settings, message] of broken) {
+    // hmr stays the same, so a change of the settings can make it differ too.
+    // Each fixture breaks hml, so only the lines of hml count.
+    const found = differencesOf(change, settings).filter((d) => d.startsWith("Corne hml"));
+    assert.equal(found.length, 1, `${what}: one difference, got ${inspect(found)}`);
+    assert.match(found[0], message, `${what}: the difference names the node and the rule`);
+  }
+
+  // MUTATION: a node that binds keys of both hands has no own hand, so its
+  // trigger list cannot be right. A node that no key binds has no hand either.
+  const bothHands = corneBase();
+  bothHands[19] = "hml RIGHT_SHIFT J";
+  assert.deepEqual(
+    differencesOf({}, ON, bothHands).filter((d) => d.startsWith("Corne hml")),
+    ["Corne hml: binds keys of more than one hand or a thumb: home A, home S, home D, home F, home J — each hand needs its own node"],
+    "a node on both hands",
+  );
+  const unbound = corneBase().map((b) => (b.startsWith("hml ") ? "kp X" : b));
+  assert.deepEqual(
+    differencesOf({}, ON, unbound),
+    ["Corne hml: no key of the keymap binds &hml, so nobody knows its hand"],
+    "a node that no key binds",
   );
 
   console.log("self-test: all assertions passed");
