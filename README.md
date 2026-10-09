@@ -92,6 +92,9 @@ remote points to the vendor. Thus a vendor fix can merge in.
   branch and pins no commit.
 - GitHub Actions builds `sofle_left`, `sofle_right`, and `settings_reset`.
   I do not build it on this machine.
+- `scripts/get-firmware.ts` in that repository gets the newest green firmware
+  of a branch into `firmware/<date>-<short hash>/`, with a manifest that names
+  the commit. With no option, the branch is the branch of the checkout.
 - The keymap is `config/sofle.keymap`. The options are `config/sofle.conf`.
 
 The right half is the central half (timmattison/keyboards#15). It holds the
