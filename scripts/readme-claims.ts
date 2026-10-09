@@ -102,6 +102,13 @@
  * that is absent, cannot be read, or names no shield, a table of another shape,
  * a wireless Corne section with no bullet list, a bullet list with no path:
  * each one stops the run with exit code 2 and names what it could not resolve.
+ * The bullet list of the wireless Corne section stops the run in five more
+ * forms:
+ *   - a bullet after the list ended
+ *   - a line with no indent below a bullet
+ *   - an item with another list mark
+ *   - a list line with an odd count of backticks
+ *   - a fenced code block that never closes
  * The message of a `build.yaml` failure names `--root`, because the wrong root
  * is the usual cause.
  *
