@@ -2284,6 +2284,67 @@ function selfTest(): void {
     /names no file of zmk-config-corne/,
   );
 
+  // MUTATION: a bullet below prose must stop the run. The scan reads the whole
+  // section, so a path after a break in the list never goes unchecked. One
+  // fixture for each form that the break arrives in.
+  assert.throws(
+    () =>
+      parseWirelessCornePaths(
+        wirelessFixture([
+          "- The keymap is `config/corne.keymap`.",
+          "",
+          "Some prose.",
+          "",
+          "- The options are `config/missing.conf`.",
+        ]),
+      ),
+    /a bullet stands after the bullet list/,
+    "a bullet below prose",
+  );
+  assert.throws(
+    () =>
+      parseWirelessCornePaths(
+        wirelessFixture([
+          "- The keymap is `config/corne.keymap`.",
+          "The options come next.",
+          "- The options are `config/corne.conf`.",
+        ]),
+      ),
+    /a line with no indent follows a bullet/,
+    "a lazy continuation line",
+  );
+  assert.throws(
+    () =>
+      parseWirelessCornePaths(
+        wirelessFixture([
+          "- The keymap is `config/corne.keymap`.",
+          "",
+          "Some prose.",
+          "",
+          "* The options are `config/missing.conf`.",
+        ]),
+      ),
+    /reads "- " items alone/,
+    "an item with a star mark",
+  );
+  assert.throws(
+    () =>
+      parseWirelessCornePaths(
+        wirelessFixture(["- The keymap is `config/corne.keymap`.", "", "1. The options are `config/missing.conf`."]),
+      ),
+    /reads "- " items alone/,
+    "an ordered item",
+  );
+  // A nested item with another mark continues the bullet above it. That is no
+  // new list, and the rule for other marks must leave it alone.
+  assert.deepEqual(
+    parseWirelessCornePaths(
+      wirelessFixture(["- The keymap is `config/corne.keymap`.", "  * The options are `config/corne.conf`."]),
+    ).map((claim) => claim.path),
+    ["config/corne.keymap", "config/corne.conf"],
+    "a nested item with another mark is a continuation",
+  );
+
   // A build that renames its firmware per side gives two files. A build that
   // keeps one name gives one, whatever the count of builds is.
   assert.equal(hasSidedName(["geigeigeist_totem_vial_left.uf2"]), true, "a sided name");
