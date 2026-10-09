@@ -438,7 +438,9 @@ out, because a shield and a Bluetooth name hold no slash. The `<` keeps
 carries it. The board name `nice_nano@2.0.0//zmk` holds a slash, and the two
 other marks keep it out. The `@` comes before the revision of a board, and a
 path holds no empty segment. A section with no bullet list, and a bullet list
-with no path, both stop the run. So a new path of that section never goes
+with no path, both stop the run. Three more forms stop it as well: a bullet
+after prose, a line with no indent directly below a bullet, and an item with a
+mark other than `- `. The script reads `- ` items alone. So a new path of that section never goes
 unchecked.
 
 An argument that the script does not read stops the run with exit code 2, as

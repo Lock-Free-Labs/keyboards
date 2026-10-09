@@ -268,6 +268,21 @@ const REVISION_MARK = "@";
 /** What every bullet of a Markdown list starts with. */
 const BULLET_MARK = "- ";
 
+/** What the first word of an item has in any list mark other than `BULLET_MARK`. */
+const OTHER_LIST_MARK = /^(?:[*+]|\d+[.)]) /;
+
+/** The state of the scan before the first bullet of the list. */
+const BEFORE_LIST = "before";
+
+/** The state of the scan inside the bullet list. */
+const IN_LIST = "in";
+
+/** The state of the scan after a blank line and prose ended the bullet list. */
+const AFTER_LIST = "after";
+
+/** The three states of the scan of the wireless Corne section. */
+type ListState = typeof BEFORE_LIST | typeof IN_LIST | typeof AFTER_LIST;
+
 /** What every Markdown heading starts with. */
 const HEADING_MARK = "#";
 
@@ -894,9 +909,15 @@ function namesPath(token: string): boolean {
  * @param readme The whole text of `README.md`.
  * @returns Each path, with the line that carries it. A path stands here once
  *   for each line, because each line is a claim of its own.
+ * The scan reads the section to its end. A blank line and then prose ends the
+ * list, and the prose is no claim. The prose does not end the scan.
+ *
  * @throws If the README holds no wireless Corne section, or more than one, or a
  *   section with no bullet list, or a bullet list with no path. Each one of
- *   those checks nothing at all, and it reports clean for that reason.
+ *   those checks nothing at all, and it reports clean for that reason. It also
+ *   throws when a bullet stands after the list ended, when a line with no indent
+ *   follows a bullet (a lazy continuation), and when an item has a list mark
+ *   other than `- `. Each one of those hides a path from the check.
  */
 export function parseWirelessCornePaths(readme: string): NamedPath[] {
   const lines = readme.split("\n");
@@ -921,27 +942,61 @@ export function parseWirelessCornePaths(readme: string): NamedPath[] {
     }
   }
   const found: NamedPath[] = [];
-  let list = false;
+  let state: ListState = BEFORE_LIST;
+  let started = false;
+  let blankAbove = false;
   for (let index = heading + 1; index < end; index += 1) {
     const line = lines[index];
-    // A blank line ends no list. A loose list holds one between two bullets.
-    if (line.trim().length === 0) continue;
-    const bullet = line.trimStart().startsWith(BULLET_MARK);
-    // An indented line continues the bullet above it, and it carries claims of
-    // its own.
-    const continues = list && /^\s/.test(line);
-    if (!bullet && !continues) {
-      // The prose above the list names the remote of the repository, which
-      // holds a slash and is no file. The prose below it ends the list.
-      if (list) break;
+    // A blank line changes no state. A loose list holds one between two
+    // bullets. The next line needs to know that it stood there.
+    if (line.trim().length === 0) {
+      blankAbove = true;
       continue;
     }
-    list = true;
+    const lineAbove = blankAbove;
+    blankAbove = false;
+    const trimmed = line.trimStart();
+    // An indented line in the list continues the bullet above it, and it
+    // carries claims of its own.
+    const continues = state === IN_LIST && /^\s/.test(line);
+    if (!continues) {
+      if (trimmed.startsWith(BULLET_MARK)) {
+        if (state === AFTER_LIST) {
+          throw new Error(
+            `${README_NAME} line ${index + 1}: a bullet stands after the bullet list of the wireless Corne ` +
+              "section ended — join the two lists, or remove the prose between them",
+          );
+        }
+        state = IN_LIST;
+        started = true;
+      } else if (OTHER_LIST_MARK.test(trimmed)) {
+        // An item with another mark is a list item that this parser does not
+        // read. Its paths would go unchecked with no message.
+        throw new Error(
+          `${README_NAME} line ${index + 1}: an item with a list mark other than "${BULLET_MARK}" stands in ` +
+            `the wireless Corne section — the script reads "${BULLET_MARK}" items alone`,
+        );
+      } else if (state === IN_LIST) {
+        if (!lineAbove) {
+          throw new Error(
+            `${README_NAME} line ${index + 1}: a line with no indent follows a bullet of the wireless Corne ` +
+              "section — indent it to continue the bullet, or put a blank line above it to end the list",
+          );
+        }
+        // A blank line and then prose ends the list.
+        state = AFTER_LIST;
+        continue;
+      } else {
+        // The prose before the list names the remote of the repository, which
+        // holds a slash and is no file. The prose after the list is no claim.
+        continue;
+      }
+    }
     for (const token of backtickedTokens(line)) {
       if (namesPath(token)) found.push({ line: index + 1, path: token });
     }
   }
-  if (!list) {
+  if (!started) {
     throw new Error(`${README_NAME} line ${heading + 1}: the wireless Corne section has no bullet list below it`);
   }
   if (found.length === 0) {
