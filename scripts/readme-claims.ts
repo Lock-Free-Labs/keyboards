@@ -2389,6 +2389,25 @@ function selfTest(): void {
     /reads "- " items alone/,
     "an ordered item",
   );
+  // MUTATION: a code span that wraps to the next line must stop the run. The
+  // scan reads one line at a time, so a wrapped span hides its path and moves
+  // the backtick pairs of the line below it. One fixture for each count.
+  assert.throws(
+    () =>
+      parseWirelessCornePaths(
+        wirelessFixture(["- The keymap is `config/", "  corne.keymap`. The options are `config/corne.conf`."]),
+      ),
+    /odd count of backticks/,
+    "a code span that wraps to the next line",
+  );
+  assert.throws(
+    () =>
+      parseWirelessCornePaths(
+        wirelessFixture(["- The board is `nice_view`, and the keymap is `config/", "  corne.keymap`."]),
+      ),
+    /odd count of backticks/,
+    "a wrapped code span on a bullet that also holds a full span",
+  );
   // A nested item with another mark continues the bullet above it. That is no
   // new list, and the rule for other marks must leave it alone.
   assert.deepEqual(
