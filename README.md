@@ -398,8 +398,9 @@ conditional layer: `NAV` and `SYM` together turn on `ADJ`. `NOTES.md` in
 
 The keyboard table and the firmware names are claims about `vial-qmk`. The
 two-file count is a claim about `vial-qmk`, `zmk-config-corne`, and
-`zmk-config-sofle`. The paths of the wireless Corne section are claims about
-`zmk-config-corne`. This script compares every one of them against the tree.
+`zmk-config-sofle`. The paths of the bullet list of the wireless Corne section
+are claims about `zmk-config-corne`. A path is a backticked word with a slash.
+This script compares every path against the tree.
 
 It reads the `vial` branch of `vial-qmk` through a detached worktree of its own,
 so it changes nothing in `vial-qmk`. It compiles no firmware. It puts a fake
@@ -443,8 +444,10 @@ after prose, a line with no indent directly below a bullet, an item with a mark
 other than `- `, a line with an odd count of backticks, where a code span
 wraps to the next line, and a fenced code block that never closes. The script
 reads `- ` items alone. It skips each fenced code block, because a `#` line or a
-`- ` line inside one is code. So a new path of that section never goes
-unchecked.
+`- ` line inside one is code. So a new backticked word with a slash in that
+bullet list never goes unchecked. A file at the root of `zmk-config-corne`, such
+as `build.yaml`, holds no slash, and the script does not check it. The link to
+`NOTES.md` below the list goes unchecked as well.
 
 An argument that the script does not read stops the run with exit code 2, as
 in `keymap-parity.ts`. A misspelled `--branchh main` thus stops the run and

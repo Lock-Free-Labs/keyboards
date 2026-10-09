@@ -13,7 +13,8 @@
  * `<`, no `@`, and no empty segment. Each path must stand in the working tree
  * of `zmk-config-corne`. A pointer into a child repository goes stale the same
  * way a keyboard claim does, and the list comes from the README, so a new path
- * arrives at this check with no help from anybody.
+ * arrives at this check with no help from anybody. A file at the root of the
+ * repository holds no slash, so the list must not rely on this check for it.
  *
  * The build script builds more keyboards than the keyboard table holds, and two
  * lists in this script say which keyboard takes which part.
@@ -975,7 +976,8 @@ function readSection(
 }
 
 /**
- * Read every file of `zmk-config-corne` that the wireless Corne section names.
+ * Read every path of `zmk-config-corne` that the bullet list of the wireless
+ * Corne section names.
  *
  * The section holds one bullet list, and this function reads that list alone.
  * The prose around it names the remote of the repository, which holds a slash
@@ -986,9 +988,9 @@ function readSection(
  * `firmware/<date>-<short hash>/` and the board name `nice_nano@2.0.0//zmk`
  * stay out. `namesPath` gives the reason for each mark.
  *
- * The list comes from the README, so a new file arrives here with no help from
- * anybody. That is the same promise `assertScopeCoversBuildScript` makes for a
- * new keyboard of the build script.
+ * The list comes from the README, so a new path (a word with a slash) arrives
+ * here with no help from anybody. A file at the root of `zmk-config-corne`,
+ * such as `build.yaml`, holds no slash, and it does not arrive here.
  *
  * The scan reads the section to its end. A blank line and then prose ends the
  * list, and the prose is no claim. The prose does not end the scan. A fenced
@@ -1400,7 +1402,7 @@ export function compareTwoFileSection(
 }
 
 /**
- * Compare every path of the wireless Corne section against the tree.
+ * Compare every path of the wireless Corne bullet list against the tree.
  *
  * @param claims Each path that the README names, with its line.
  * @param holds Says whether one path stands in `zmk-config-corne`. The caller
