@@ -1,0 +1,23 @@
+/*
+ * A thumb key inside a held home row key gives the modifier.
+ *
+ * Hold S, tap Backspace while S is down, then release S. Backspace is a left
+ * thumb key, on the same half as S. The keyboard must send Alt+Backspace,
+ * which deletes a word on macOS.
+ *
+ * This case passes before and after the trigger positions. It proves that the
+ * trigger list of hml includes a left thumb key. hrm-right-thumb-gives-the-mod
+ * proves that the trigger list of hmr includes a right thumb key.
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_S, 40)
+        /* Tap Backspace, a left thumb key, while S is down. */
+        HRM_PRESS(POS_BSPC, 30)
+        HRM_RELEASE(POS_BSPC, 30)
+        HRM_RELEASE(POS_S, 300)
+    >;
+};

@@ -1,0 +1,23 @@
+/*
+ * Tap F, then press F again soon after and hold it.
+ *
+ * The second press comes 130 ms after the first. That is inside the 180 ms of
+ * quick-tap-ms, so the second press must be a tap at once, even when it stays
+ * down for longer than the tapping term. A hold then repeats the letter.
+ *
+ * This case passes with each set of values that this repository used. It
+ * proves that a change of the timing keeps the repeat of a letter.
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        /* Tap F. */
+        HRM_PRESS(POS_F, 30)
+        HRM_RELEASE(POS_F, 100)
+        /* Press F again, 130 ms after the first press, and hold it. */
+        HRM_PRESS(POS_F, 300)
+        HRM_RELEASE(POS_F, 300)
+    >;
+};

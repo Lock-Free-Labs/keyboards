@@ -115,7 +115,7 @@ export function keycodeLabel(code: string): string {
 /**
  * Turn one binding into a short label.
  *
- * @param binding A binding without its leading `&`, such as `hm LCTRL A`.
+ * @param binding A binding without its leading `&`, such as `hml LCTRL A`.
  * @returns The label to print in a cell.
  */
 export function bindingLabel(binding: string): string {
@@ -127,7 +127,8 @@ export function bindingLabel(binding: string): string {
       return "✗";
     case "kp":
       return keycodeLabel(args[0]);
-    case "hm":
+    case "hml":
+    case "hmr":
       return `${MOD_LABELS[args[0]] ?? args[0]}/${keycodeLabel(args[1])}`;
     case "mo":
       return `MO ${LAYER_SHORT_NAMES[Number(args[0])] ?? args[0]}`;
@@ -319,8 +320,9 @@ function selfTest(): void {
   assert.equal(bindingLabel("kp N4"), "4", "number keycode");
   assert.equal(bindingLabel("kp LBKT"), "[", "symbol keycode");
   assert.equal(bindingLabel("trans"), "▽", "transparent");
-  assert.equal(bindingLabel("hm LCTRL A"), "CTL/A", "hold-tap with two arguments");
-  assert.equal(bindingLabel("hm RCTRL SEMI"), "CTL/;", "hold-tap onto a symbol");
+  assert.equal(bindingLabel("hml LCTRL A"), "CTL/A", "left home row mod with two arguments");
+  assert.equal(bindingLabel("hml LEFT_SHIFT F"), "SFT/F", "left home row Shift");
+  assert.equal(bindingLabel("hmr RCTRL SEMI"), "CTL/;", "right home row mod onto a symbol");
   assert.equal(bindingLabel("mo 2"), "MO SYM", "momentary layer by number");
   assert.equal(bindingLabel("bt BT_SEL 0"), "BT 0", "bluetooth select");
   assert.equal(bindingLabel("bt BT_CLR"), "BT CLR", "bluetooth clear");

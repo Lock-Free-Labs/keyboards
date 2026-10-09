@@ -69,7 +69,7 @@ export type FirmwareName = (typeof FIRMWARE_NAMES)[number];
 export const FLASH_TARGET: Record<FirmwareName, string> = {
   corne_left: "The left half",
   corne_right: "The right half",
-  settings_reset: "Either half, to erase the Bluetooth profiles",
+  settings_reset: "Either half, to erase the Bluetooth profiles and every Studio change",
 };
 
 /** The directory that holds every build, under the root of the repository. */
@@ -1081,6 +1081,10 @@ function selfTest(): void {
     assert.ok(text.includes(file.sha256), `the manifest holds the checksum of ${file.name}`);
     assert.ok(text.includes(FLASH_TARGET[file.name]), `the manifest says where ${file.name} goes`);
   }
+
+  // settings_reset erases the whole settings partition, so the Studio changes go too.
+  const resetRow = text.split("\n").find((line) => line.startsWith("| `settings_reset.uf2` |")) ?? "";
+  assert.match(resetRow, /every Studio change/, "the manifest says that settings_reset erases every Studio change");
 
   // A pipe closes a cell of a Markdown table, so every value that this script
   // neither builds nor proves must carry an escape into the manifest.

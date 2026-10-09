@@ -1,13 +1,23 @@
 manifest:
   remotes:
-    - name: zmkfirmware
-      url-base: https://github.com/zmkfirmware
+    - name: timmattison
+      url-base: https://github.com/timmattison
     # Additional modules containing boards/shields/custom code can be listed here as well
     # See https://docs.zephyrproject.org/3.2.0/develop/west/manifest.html#projects
   projects:
+    # Pin ZMK to the head of the branch hold-trigger-on-release-rollover of the
+    # fork timmattison/zmk. The branch is zmkfirmware/zmk main plus the fix of
+    # the hold-tap and its tests. A branch name lets a new commit of the fork
+    # change the firmware with no change in this repository, so the pin is a
+    # full hash. The build job in .github/workflows/build.yml names the same
+    # hash, and zmk-config-sofle pins the same commit.
+    #
+    # Zephyr comes from the import of app/west.yml at this pin. That file names
+    # the branch v4.1.0+zmk-fixes, not a commit, so the pin does not hold
+    # Zephyr. To move the pin, see "The fork of ZMK" in NOTES.md.
     - name: zmk
-      remote: zmkfirmware
-      revision: main
+      remote: timmattison
+      revision: a3df7cd660b7e881c979e1cdfee05ec3e9b9ee45
       import: app/west.yml
   self:
     path: config

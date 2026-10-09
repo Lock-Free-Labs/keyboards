@@ -1,0 +1,29 @@
+/*
+ * Type "why?": the last letter, then F soon after it, with a tap of / while
+ * F is down.
+ *
+ * The F press comes 80 ms after the Y press. That is a normal gap at the end
+ * of a word. The / tap comes while F is down, so F must give Shift, and /
+ * must become ?.
+ *
+ * `global-quick-tap` failed this test. ZMK reads it as require-prior-idle-ms
+ * with the 180 ms of quick-tap-ms. Thus F was a tap at once when it came less
+ * than 180 ms after another key, and the keyboard typed "whyf/". A hold of F
+ * then repeated the f.
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        /* The last letter of the word. */
+        HRM_PRESS(POS_Y, 50)
+        HRM_RELEASE(POS_Y, 30)
+        /* Hold F, 80 ms after the Y press. */
+        HRM_PRESS(POS_F, 40)
+        /* Tap / while F is down. */
+        HRM_PRESS(POS_FSLH, 30)
+        HRM_RELEASE(POS_FSLH, 30)
+        HRM_RELEASE(POS_F, 300)
+    >;
+};

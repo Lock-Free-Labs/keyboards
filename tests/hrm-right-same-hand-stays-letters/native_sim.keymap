@@ -1,0 +1,21 @@
+/*
+ * A tap on the same hand inside a held J stays two letters.
+ *
+ * Hold J, tap / while J is down, then release J. / is on the right hand, as J
+ * is. The keyboard must type "j/" and give no Shift.
+ *
+ * This is hrm-same-hand-stays-letters on the other hand. Each hand has its own
+ * list of trigger positions, so each list needs its own test.
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_J, 40)
+        /* Tap /, on the same hand, while J is down. */
+        HRM_PRESS(POS_FSLH, 30)
+        HRM_RELEASE(POS_FSLH, 30)
+        HRM_RELEASE(POS_J, 300)
+    >;
+};

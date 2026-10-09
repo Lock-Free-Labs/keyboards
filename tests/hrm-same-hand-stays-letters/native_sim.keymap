@@ -1,0 +1,22 @@
+/*
+ * A tap on the same hand inside a held F stays two letters.
+ *
+ * Hold F, tap E while F is down, then release F. E is on the left hand, as F
+ * is. The keyboard must type "fe" and give no Shift.
+ *
+ * The balanced flavor alone failed this test, because it gives Shift for each
+ * tap inside a held key. hold-trigger-key-positions lets only the other hand
+ * and the thumbs make a hold. Thus a fast sequence on one hand stays letters.
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_F, 40)
+        /* Tap E, on the same hand, while F is down. */
+        HRM_PRESS(POS_E, 30)
+        HRM_RELEASE(POS_E, 30)
+        HRM_RELEASE(POS_F, 300)
+    >;
+};
