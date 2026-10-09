@@ -4,8 +4,9 @@ This directory holds every keyboard firmware repository that I use.
 Start here. The full path is `~/code/keyboards`.
 
 This map is a private repository of its own, `git@github.com:timmattison/keyboards.git`.
-It tracks this file, [`TODO.md`](TODO.md), `.review-decisions.md`, `scripts/`,
-and the two root scripts `check-parity.sh` and `check-readme.sh`.
+It tracks this file, [`CLAUDE.md`](CLAUDE.md), [`TODO.md`](TODO.md),
+`.review-decisions.md`, `scripts/`, and the two root scripts `check-parity.sh`
+and `check-readme.sh`.
 
 The child directories are `zmk-config-corne/`, `zmk-config-sofle/`,
 `vial-qmk/`, `vial/`, and `qmk_firmware/`. Each one keeps its own history and
