@@ -14,3 +14,24 @@ Do not ask me which keyboard I mean.
 Change a different keyboard only when I name it. The table in
 [`README.md`](README.md#which-repository-do-i-want) gives the repository of
 each keyboard.
+
+## Keep the keyboards in sync
+
+I always want my keyboards to behave the same, in their keymaps and in their
+settings, as far as each firmware lets them. A setting such as a home row mod
+rule is a change to every keyboard that can carry it, not to one keyboard.
+
+- When I name one keyboard for a change of a keymap or a setting, make the
+  same change on each other keyboard that can carry it, in the same piece of
+  work. Tell me which keyboards the change touches before you start.
+- If a firmware cannot carry a setting, tell me, and write the reason in the
+  `NOTES.md` of that repository.
+- The wireless Sofle and the wireless Corne keep their home row mods in
+  `config/homerow-mods.dtsi`. Keep the two files the same, except the key
+  positions. Keep their `tests/hrm-*` cases the same too.
+- The wired Sofle changes only through the Vial GUI. Give me the steps, and
+  ask me to export a new `.vil` file into `vial/`.
+- Run `./check-parity.sh` after each change. It compares the keymaps of the
+  wired Sofle, the wireless Sofle, and the wireless Corne, and the rules of
+  their home row mods. A difference that it reports is a keyboard to bring in
+  line, not a check to change.

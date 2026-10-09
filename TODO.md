@@ -4,6 +4,56 @@ Tasks for this map and for the keyboards below it. A task that belongs to one
 child repository alone still lives here, because the child repositories are
 gitignored and a reader starts at this file.
 
+## Turn on Permissive Hold and Chordal Hold on the wired Sofle
+
+Opened 2026-10-08. Open. timmattison/keyboards#11.
+
+The wireless Sofle and the wireless Corne now give a modifier when a key of
+the other hand goes down and comes up under a home row key, and they have no
+idle rule. The wired Sofle must get the same rules, or the three keyboards
+behave differently. Until then, `./check-parity.sh` reports each home row node
+of both wireless keyboards as different, and exits 1.
+
+No new firmware is necessary. `vial-qmk/builddefs/build_vial.mk` already
+compiles both settings.
+
+1. Connect the wired Sofle to the computer with USB.
+2. Open the Vial app, and open the QMK Settings tab.
+3. On the tap-hold page, select Permissive Hold and Chordal Hold. Keep Flow
+   Tap at 0, and keep the tapping term at 250 ms.
+4. Save the settings to the keyboard.
+5. Export the layout as `vial/<ISO date>-wired.vil`, for example
+   `vial/2026-10-08-wired.vil`. The parity check reads the newest dated export.
+6. Change the name of the export in the header comment of
+   `zmk-config-sofle/config/sofle.keymap`, and in the "The wired Sofle sets
+   this keymap" section of `zmk-config-corne/NOTES.md`.
+7. Commit the export in `vial/`, and push it.
+8. Run `./check-parity.sh`. It must exit 0.
+9. Do the board test of timmattison/keyboards#11 on the wired Sofle. The
+   checklist is in "The board test after a flash" in
+   `zmk-config-corne/NOTES.md`. Record the counts in the issue.
+
+## Flash the new home row mods, and do the board tests
+
+Opened 2026-10-08. Open. timmattison/keyboards#10 and #11.
+
+The `hrm-balanced` branches of `zmk-config-sofle` and `zmk-config-corne` change
+the home row mods. A keyboard keeps its old rules until its flash.
+
+1. Merge the PRs of `zmk-config-sofle` and `zmk-config-corne` first, and then
+   the PR of this repository. The parity check of this repository expects the
+   `hml` and `hmr` nodes, so it exits 2 on the old keymaps.
+2. Flash the right half of the wireless Sofle. If the switch procedure of
+   timmattison/keyboards#15 is not done yet, do it first, as the caution in
+   `README.md` says.
+3. Flash the left half of the wireless Corne.
+4. Do the board checks of each keyboard: "The tests after the flash" in
+   `zmk-config-sofle/NOTES.md`, and "The board test after a flash" in
+   `zmk-config-corne/NOTES.md`. Record the counts there.
+5. Use the keyboards for one week. Note each wrong modifier, each "whyf/", and
+   each "l;". If a roll across the hands gives a modifier too often,
+   timmattison/keyboards#11 names the next decision.
+
 ## Confirm the controller of the wired Corne
 
 Opened 2026-08-17. Open.

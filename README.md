@@ -337,19 +337,36 @@ this repository. Give `--root ~/code/keyboards` on each run from a worktree.
 `--keymap` changes the Corne keymap alone, and `--sofle-keymap` changes the
 wireless Sofle keymap alone. Neither one removes the need for `--root`.
 
-The script compares the keymap only. It reads no timing value. The wired Sofle
-timing lives in the `settings` and `tap_dance` blocks of the export. The Corne
-timing lives in the `hm` behavior and in `corne.conf`. The two firmwares write
-timing in forms that no comparison can line up, so the script leaves timing
-alone.
+### The rules of the home row mods
+
+I keep the keyboards the same in their settings too, as far as each firmware
+lets me. [`CLAUDE.md`](CLAUDE.md#keep-the-keyboards-in-sync) gives that rule.
+So the script also checks the rules of the home row mods
+(timmattison/keyboards#10 and #11). The wired Sofle keeps its rules in the
+`settings` block of the export. Each wireless keyboard keeps them in the `hml`
+and `hmr` nodes of `config/homerow-mods.dtsi`, which its keymap includes.
+
+| Vial setting | The wireless nodes must have |
+| --- | --- |
+| 22, Permissive Hold, on | `flavor = "balanced"` |
+| 26, Chordal Hold, on | `hold-trigger-key-positions` with each key of the other hand and each thumb, and no key of the own hand, and `hold-trigger-on-release` |
+| 27, Flow Tap, 0 | No `global-quick-tap` and no `require-prior-idle-ms` |
+
+Each rule agrees in both directions. A setting that is off in Vial must be off
+in each node too. The script compares no millisecond value, such as the
+tapping term. QMK and ZMK count those times in different ways, so the values
+do not translate. The on and off state of each rule does.
+
+The home row check is red until the wired Sofle has Permissive Hold and
+Chordal Hold on. [`TODO.md`](TODO.md) gives the steps.
 
 The exit code is the answer, and each code means one thing. The comparisons of
 the wireless Sofle did not change the meaning of a code:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Each comparison matches, and a route reaches the Sofle `ADJ`. |
-| 1 | A comparison differs, or no route reaches the Sofle `ADJ`. The positions stand on stderr. |
+| 0 | Each comparison matches, a route reaches the Sofle `ADJ`, and each home row mod node agrees with each setting. |
+| 1 | A comparison differs, no route reaches the Sofle `ADJ`, or a home row mod node differs from a setting. The positions and the nodes stand on stderr. |
 | 2 | The script could not answer. Bad usage, bad input, or a file it cannot read. |
 
 A caller must be able to tell 1 from 2. Parted keymaps are a keyboard to fix, and
@@ -385,6 +402,15 @@ The script fails closed. Each of these stops the run with exit code 2:
 - An export whose `uid` is not the Sofle's.
 - A Sofle export whose name does not start with its ISO date.
 - A wired keymap that reaches a layer the script does not know.
+- An export with no `settings` block, or with no Vial setting 22, 26, or 27,
+  or with a value that is not a whole number. A missing setting must not read
+  as off.
+- A home row mod node that the script cannot find or read: no node with the
+  label `hml` or `hmr` in the keymap or in a file that it includes in quotes,
+  a label on two nodes, a node that is not a hold-tap, a block such as
+  `&hml { ... };` that changes a node from outside it, or a trigger position
+  that no `#define` gives.
+- An `#include` that names no file in quotes or in angle brackets.
 - An option that carries no value, such as `--root` with nothing after it.
 - An argument that the script does not read: an unknown option, a second mode,
   a word that follows no option, or an option that stands twice. A misspelled
