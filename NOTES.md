@@ -223,8 +223,7 @@ test of each rule.
 
 Do step 7 of [Procedure: flash the firmware](#procedure-flash-the-firmware)
 before these checks. A key that ZMK Studio changed ignores this keymap, and its
-check fails. A Studio change to a home row key names the `hm` behavior. That
-behavior is gone, so that key does nothing.
+check fails.
 
 Do these checks in a text editor, with Karabiner-EventViewer open to see the
 modifiers. Stop the dictation software first.
