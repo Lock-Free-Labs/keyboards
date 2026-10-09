@@ -268,6 +268,9 @@ const REVISION_MARK = "@";
 /** What every bullet of a Markdown list starts with. */
 const BULLET_MARK = "- ";
 
+/** The mark that opens and closes a Markdown code span. */
+const BACKTICK = "`";
+
 /** What the first word of an item has in any list mark other than `BULLET_MARK`. */
 const OTHER_LIST_MARK = /^(?:[*+]|\d+[.)]) /;
 
@@ -918,7 +921,9 @@ function namesPath(token: string): boolean {
  *   those checks nothing at all, and it reports clean for that reason. It also
  *   throws when a bullet stands after the list ended, when a line with no indent
  *   follows a bullet (a lazy continuation), and when an item has a list mark
- *   other than `- `. Each one of those hides a path from the check.
+ *   other than `- `. Each one of those hides a path from the check. It also
+ *   throws when a line of the list holds an odd count of backticks, because a
+ *   code span wraps to the next line there.
  */
 export function parseWirelessCornePaths(readme: string): NamedPath[] {
   const lines = readme.split("\n");
@@ -990,6 +995,15 @@ export function parseWirelessCornePaths(readme: string): NamedPath[] {
         // holds a slash and is no file. The prose after the list is no claim.
         continue;
       }
+    }
+    // The scan reads one line at a time. A code span that wraps to the next
+    // line leaves one backtick without a pair, and it moves the pairs of the
+    // rest of the line. Its path goes unchecked with no message.
+    if (line.split(BACKTICK).length % 2 === 0) {
+      throw new Error(
+        `${README_NAME} line ${index + 1}: the line holds an odd count of backticks, so a code span of the ` +
+          "wireless Corne list wraps to the next line — keep each code span on one line",
+      );
     }
     for (const token of backtickedTokens(line)) {
       if (namesPath(token)) found.push({ line: index + 1, path: token });
