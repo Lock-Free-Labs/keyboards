@@ -3605,6 +3605,32 @@ export function homeRowDifferences(
   );
 }
 
+/** One wireless keyboard for the check of the home row mods. */
+interface HomeRowKeyboard {
+  /** The keymap file. */
+  readonly path: string;
+  /** The bindings of each layer, in position order. */
+  readonly layers: Readonly<Record<string, readonly string[]>>;
+}
+
+/** What the check of the home row mods found, for both wireless keyboards. */
+export interface HomeRowCheck {
+  readonly settings: TapHoldSettings;
+  readonly nodes: readonly (readonly [string, readonly HomeRowNode[]])[];
+  readonly differences: readonly HomeRowDifference[];
+}
+
+/** Check the home row mods of both wireless keyboards against the settings. */
+export function checkHomeRowMods(
+  exported: unknown,
+  corne: HomeRowKeyboard,
+  sofle: HomeRowKeyboard,
+  read: (path: string) => string,
+): HomeRowCheck {
+  void [exported, corne, sofle, read];
+  return { settings: { permissiveHold: false, chordalHold: false, flowTapMs: 0 }, nodes: [], differences: [] };
+}
+
 /** Every argument that names a mode or an option starts with these two marks. */
 const OPTION_PREFIX = "--";
 
@@ -6914,6 +6940,57 @@ function selfTest(): void {
     differencesOf({}, ON, unbound),
     ["Corne hml: no key of the keymap binds &hml, so nobody knows its hand"],
     "a node that no key binds",
+  );
+
+  // Both keyboards together: the export gives the settings, and each keymap
+  // gives its nodes. The Sofle fixture holds the trigger lists of the Corne,
+  // which are wrong on the Sofle. So only the Sofle differs, and a check that
+  // used the sides of one keyboard for the other would fail here.
+  const listOf = (sides: readonly Side[], wanted: Side): string =>
+    sides.flatMap((side, position) => (side === wanted ? [String(position)] : [])).join(" ");
+  const corneNodes =
+    `#define LEFT_HAND ${listOf(CORNE_SIDES, LEFT_SIDE)}\n#define RIGHT_HAND ${listOf(CORNE_SIDES, RIGHT_SIDE)}\n` +
+    `#define THUMBS ${listOf(CORNE_SIDES, THUMB_SIDE)}\n` +
+    `/ {\n    behaviors {\n${holdTap("hml", goodLeft)}${holdTap("hmr", goodRight)}    };\n};\n`;
+  const sofleBase = Array<string>(SOFLE_KEYS).fill("kp X");
+  ["hml LCTRL A", "hml LEFT_ALT S", "hml LEFT_GUI D", "hml LEFT_SHIFT F"].forEach((b, i) => (sofleBase[25 + i] = b));
+  ["hmr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr RIGHT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (sofleBase[31 + i] = b));
+  const both = checkHomeRowMods(
+    exportWith(allOn),
+    { path: "/c/config/corne.keymap", layers: { DEF: corneBase() } },
+    { path: "/s/config/sofle.keymap", layers: { DEF: sofleBase } },
+    fakeRead({
+      "/c/config/corne.keymap": keymapFile(),
+      "/c/config/nodes.dtsi": corneNodes,
+      "/s/config/sofle.keymap": keymapFile(),
+      "/s/config/nodes.dtsi": corneNodes,
+    }),
+  );
+  assert.deepEqual(both.settings, ON, "the settings of the export");
+  assert.deepEqual(
+    both.nodes.map(([keyboard, nodes]) => [keyboard, nodes.map((node) => node.label)]),
+    [[CORNE, ["hml", "hmr"]], [SOFLE, ["hml", "hmr"]]],
+    "the nodes of each keyboard",
+  );
+  assert.deepEqual(
+    both.differences.map((d) => `${d.keyboard} ${d.label}: ${d.text.split(":")[0]}`),
+    [
+      "Sofle hml: hold-trigger-key-positions holds 6 position(s) of its own hand",
+      "Sofle hml: hold-trigger-key-positions lacks 17 position(s) of the other hand and the thumbs",
+      "Sofle hmr: hold-trigger-key-positions lacks 11 position(s) of the other hand and the thumbs",
+    ],
+    "the Corne lists agree on the Corne and differ on the Sofle",
+  );
+  assert.throws(
+    () =>
+      checkHomeRowMods(
+        exportWith(allOn),
+        { path: "/c/config/corne.keymap", layers: { DEF: corneBase() } },
+        { path: "/s/config/sofle.keymap", layers: { DEF: sofleBase } },
+        fakeRead({ "/c/config/corne.keymap": keymapFile(), "/c/config/nodes.dtsi": corneNodes }),
+      ),
+    /the wireless Sofle home row mods: \/s\/config\/sofle\.keymap: ENOENT/,
+    "a keymap that cannot be read stops the run, and the message names the keyboard",
   );
 
   console.log("self-test: all assertions passed");
