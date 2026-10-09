@@ -906,11 +906,12 @@ function namesPath(token: string): boolean {
  * anybody. That is the same promise `assertScopeCoversBuildScript` makes for a
  * new keyboard of the build script.
  *
+ * The scan reads the section to its end. A blank line and then prose ends the
+ * list, and the prose is no claim. The prose does not end the scan.
+ *
  * @param readme The whole text of `README.md`.
  * @returns Each path, with the line that carries it. A path stands here once
  *   for each line, because each line is a claim of its own.
- * The scan reads the section to its end. A blank line and then prose ends the
- * list, and the prose is no claim. The prose does not end the scan.
  *
  * @throws If the README holds no wireless Corne section, or more than one, or a
  *   section with no bullet list, or a bullet list with no path. Each one of
@@ -943,7 +944,6 @@ export function parseWirelessCornePaths(readme: string): NamedPath[] {
   }
   const found: NamedPath[] = [];
   let state: ListState = BEFORE_LIST;
-  let started = false;
   let blankAbove = false;
   for (let index = heading + 1; index < end; index += 1) {
     const line = lines[index];
@@ -953,7 +953,7 @@ export function parseWirelessCornePaths(readme: string): NamedPath[] {
       blankAbove = true;
       continue;
     }
-    const lineAbove = blankAbove;
+    const afterBlank = blankAbove;
     blankAbove = false;
     const trimmed = line.trimStart();
     // An indented line in the list continues the bullet above it, and it
@@ -968,7 +968,6 @@ export function parseWirelessCornePaths(readme: string): NamedPath[] {
           );
         }
         state = IN_LIST;
-        started = true;
       } else if (OTHER_LIST_MARK.test(trimmed)) {
         // An item with another mark is a list item that this parser does not
         // read. Its paths would go unchecked with no message.
@@ -977,7 +976,7 @@ export function parseWirelessCornePaths(readme: string): NamedPath[] {
             `the wireless Corne section — the script reads "${BULLET_MARK}" items alone`,
         );
       } else if (state === IN_LIST) {
-        if (!lineAbove) {
+        if (!afterBlank) {
           throw new Error(
             `${README_NAME} line ${index + 1}: a line with no indent follows a bullet of the wireless Corne ` +
               "section — indent it to continue the bullet, or put a blank line above it to end the list",
@@ -996,7 +995,7 @@ export function parseWirelessCornePaths(readme: string): NamedPath[] {
       if (namesPath(token)) found.push({ line: index + 1, path: token });
     }
   }
-  if (!started) {
+  if (state === BEFORE_LIST) {
     throw new Error(`${README_NAME} line ${heading + 1}: the wireless Corne section has no bullet list below it`);
   }
   if (found.length === 0) {
