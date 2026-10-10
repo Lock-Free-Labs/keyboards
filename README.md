@@ -453,10 +453,14 @@ Corne section and of the wireless Sofle section, whatever its mark, and wherever
 it stands, even in a block quote. It takes each backticked word of a list that
 holds a slash, and holds no `<`, no `@`, and no empty segment. Each of those
 words must name a file that stands in the repository of its section:
-`zmk-config-corne` for the Corne, `zmk-config-sofle` for the Sofle. The slash keeps `nice_view` and `CorneWireless` out, because
-a shield and a Bluetooth name hold no slash. The `<` keeps
-`firmware/<date>-<short hash>/` out, because that word is a template and no file
-carries it. The board name `nice_nano@2.0.0//zmk` holds a slash, and the two
+`zmk-config-corne` for the Corne, `zmk-config-sofle` for the Sofle. The slash
+keeps `nice_view` and `CorneWireless` out, because a shield and a Bluetooth
+name hold no slash. A backticked word that holds whitespace is a command. Its
+first word is the claim, and only when that word passes the same rules. So
+`./scripts/flash.ts --status` claims `./scripts/flash.ts`, and
+`git -C zmk-config-sofle status` claims nothing, because `git` holds no slash.
+The `<` keeps `firmware/<date>-<short hash>/` out, because the first word of
+that span is a template and no file carries it. The board name `nice_nano@2.0.0//zmk` holds a slash, and the two
 other marks keep it out. The `@` comes before the revision of a board, and a
 path holds no empty segment. A section with no list, and lists with no path,
 both stop the run. A code span of a list that wraps to the next line stops the

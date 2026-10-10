@@ -286,6 +286,9 @@ const EMPTY_SEGMENT = PATH_SEPARATOR.repeat(2);
 /** The mark that gives the revision of a Zephyr board name, and no path. */
 const REVISION_MARK = "@";
 
+/** The mark that makes a code span a command: a space, a tab, or a line end. */
+const COMMAND_MARK = /\s/;
+
 /** What every bullet of a Markdown list starts with. */
 const BULLET_MARK = "- ";
 
@@ -931,6 +934,24 @@ function namesPath(token: string): boolean {
   );
 }
 
+/**
+ * Give the path that one code span of a list claims, or nothing.
+ *
+ * A code span that holds whitespace is a command, such as
+ * `./scripts/flash.ts --status`. Its first word is the claim, and only when that
+ * word passes `namesPath`. So the program that a command runs gets a check. The
+ * command `git -C zmk-config-sofle status` gives no claim, because `git` holds
+ * no slash. The template `firmware/<date>-<short hash>/` gives no claim, because
+ * its first word holds a `<`.
+ *
+ * @param value The text of the code span, without the backticks.
+ * @returns The path that the span claims, or undefined when it claims none.
+ */
+function pathClaimOf(value: string): string | undefined {
+  const word = COMMAND_MARK.test(value) ? value.split(COMMAND_MARK)[0] : value;
+  return namesPath(word) ? word : undefined;
+}
+
 /** A Markdown node with the position that the parser gave it. */
 type PlacedNode = Nodes & { position: NonNullable<Nodes["position"]> };
 
@@ -969,7 +990,8 @@ function placed(node: Nodes): PlacedNode {
  * A code span of a list is a path when it holds a slash, and holds no `<`, no
  * `@`, and no empty segment. So the template `firmware/<date>-<short hash>/`
  * and the board name `nice_nano@2.0.0//zmk` stay out. `namesPath` gives the
- * reason for each mark.
+ * reason for each mark. A code span that holds whitespace is a command, and its
+ * first word is the claim when that word is a path. `pathClaimOf` gives the rule.
  *
  * The list comes from the README, so a new path (a word with a slash) arrives
  * here with no help from anybody. A file at the root of the child repository,
@@ -1036,7 +1058,8 @@ export function parseWirelessPaths(readme: string, keyboard: ZmkKeyboard): Named
           "keep each code span on one line",
       );
     }
-    if (span.type === "inlineCode" && namesPath(span.value)) found.push({ line: start.line, path: span.value });
+    const path = span.type === "inlineCode" ? pathClaimOf(span.value) : undefined;
+    if (path !== undefined) found.push({ line: start.line, path });
   }
   if (found.length === 0) {
     throw new Error(
