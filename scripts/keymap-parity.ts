@@ -7549,6 +7549,172 @@ function selfTest(): void {
     "a keyboard.json that the reader cannot use stops the run, and the message names the file",
   );
 
+  // MUTATION: the devicetree compiler merges the blocks of every file that the
+  // keymap includes, also the blocks of the keymap, the conditional layers, the
+  // combos, and the sensor behaviors. A reader that reads the keymap file alone
+  // misses such a block, and the check compares a keymap that the firmware does
+  // not hold. One fixture for each node kind, with the block in an included
+  // file.
+  const INCLUDER_PATH = "/kb/include/board.keymap";
+  const INCLUDED_PATH = "/kb/include/extra.dtsi";
+  const INCLUDE_EXTRA = '#include "extra.dtsi"\n';
+  // The text as a pattern, with each LINE token for any line number.
+  const literal = (text: string): RegExp =>
+    new RegExp(text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replaceAll("LINE", "\\d+"));
+  const NOT_MERGED = "and the reader merges no blocks, so it cannot read the result";
+  const KEEPS_ONLY = "the reader reads it only in the keymap file";
+  const placeOf = (keymap: string, extra: string | null) => ({
+    path: INCLUDER_PATH,
+    read: fakeRead(extra === null ? { [INCLUDER_PATH]: keymap } : { [INCLUDER_PATH]: keymap, [INCLUDED_PATH]: extra }),
+  });
+  const sofleWith = (keymap: string, extra: string | null): SofleKeymap =>
+    parseSofleKeymap(keymap, placeOf(keymap, extra));
+  const corneWith = (keymap: string, extra: string | null): Record<string, string[]> =>
+    parseKeymap(keymap, placeOf(keymap, extra));
+  const expectRefusal = (what: string, run: () => unknown, message: RegExp): void => {
+    assert.throws(run, message, `${what} stops the run`);
+  };
+
+  const includeZFirst = sofleLayer({ 0: "kp Z" });
+  const includeConditional = conditionalBlock(conditionalLayer("1 2", "3"), "adj: adj_layer");
+  const includeCombo = comboBlock(`${KEY_POSITIONS} = <5 6>; ${BINDINGS} = <&kp A>;`);
+  const includeScroll = (n: string): string =>
+    n === "DEF" ? `${sofleLayer()}\n${volumeAndScroll}` : sofleLayer();
+  const includeKnob = (sensor: string) => (n: string): string =>
+    n === "DEF" ? `${sofleLayer()}\n${sensor}` : sofleLayer();
+  const includeVolume = "sensor-bindings = <&inc_dec_cp C_VOL_UP C_VOL_DN &trans>;";
+  const includedRefusals: readonly (readonly [string, () => unknown, RegExp])[] = [
+    [
+      "a second root block in an included file that changes a layer of the wireless Sofle",
+      () => sofleWith(INCLUDE_EXTRA + labeledSofleKeymap(), `/ { keymap { DEF { ${includeZFirst} }; }; };\n`),
+      literal(`${INCLUDED_PATH} line 1: another root block holds the keymap node /keymap, ${NOT_MERGED}`),
+    ],
+    [
+      "a second root block in an included file that changes a layer of the Corne",
+      () =>
+        corneWith(
+          keymapWithLayers(() => transparentBindings(), INCLUDE_EXTRA),
+          `/ { keymap { NAV { ${transparentBindings()} }; }; };\n`,
+        ),
+      literal(`${INCLUDED_PATH} line 1: another root block holds the keymap node /keymap, ${NOT_MERGED}`),
+    ],
+    [
+      "an override in an included file that changes a conditional layer",
+      () => sofleWith(sofleKeymap(undefined, INCLUDE_EXTRA, includeConditional), `&adj { ${THEN_LAYER} = <2>; };\n`),
+      literal(`${INCLUDED_PATH} line 1: an override of &adj changes the conditional layer adj_layer, ${NOT_MERGED}`),
+    ],
+    [
+      "a second root block in an included file that changes the combos",
+      () =>
+        sofleWith(
+          sofleKeymap(undefined, INCLUDE_EXTRA, includeCombo),
+          `/ { combos { combo_a { ${KEY_POSITIONS} = <1>; }; }; };\n`,
+        ),
+      literal(`${INCLUDED_PATH} line 1: another root block holds the combos node /combos, ${NOT_MERGED}`),
+    ],
+    [
+      "an override in an included file that changes a sensor behavior of the keymap",
+      () =>
+        sofleWith(
+          sofleKeymap(includeScroll, INCLUDE_EXTRA + scroll()),
+          "&scroll { bindings = <&msc SCRL_DOWN>, <&msc SCRL_UP>; };\n",
+        ),
+      literal(`${INCLUDED_PATH} line 1: an override of &scroll changes the behavior scroll, ${NOT_MERGED}`),
+    ],
+    [
+      "a second root block in an included file that changes a sensor behavior of the keymap",
+      () =>
+        sofleWith(
+          sofleKeymap(includeScroll, INCLUDE_EXTRA + scroll()),
+          "/ { behaviors { scroll_behavior { bindings = <&msc SCRL_DOWN>, <&msc SCRL_UP>; }; }; };\n",
+        ),
+      literal(
+        `${INCLUDED_PATH} line 1: another root block holds the behavior scroll node /behaviors/scroll_behavior, ${NOT_MERGED}`,
+      ),
+    ],
+    [
+      "an override in an included file that changes a sensor behavior that ZMK builds in",
+      () =>
+        sofleWith(
+          sofleKeymap(includeKnob(includeVolume), INCLUDE_EXTRA),
+          "&inc_dec_cp { bindings = <&kp>, <&mkp>; };\n",
+        ),
+      literal(`${INCLUDED_PATH} line 1: an override of &inc_dec_cp changes the ZMK behavior inc_dec_kp, ${NOT_MERGED}`),
+    ],
+    [
+      "a combos node that stands only in an included file",
+      () => sofleWith(sofleKeymap(undefined, INCLUDE_EXTRA), comboBlock(`${KEY_POSITIONS} = <5>;`)),
+      literal(`${INCLUDED_PATH} line 2: the combos node stands in a file that the keymap includes, and ${KEEPS_ONLY}`),
+    ],
+    [
+      "a conditional layers node that stands only in an included file",
+      () => sofleWith(sofleKeymap(undefined, INCLUDE_EXTRA), conditionalBlock(conditionalLayer("1 2", "3"))),
+      literal(
+        `${INCLUDED_PATH} line 2: the conditional layers node stands in a file that the keymap includes, and ${KEEPS_ONLY}`,
+      ),
+    ],
+    [
+      "a combos node in the keymap and another one in an included file",
+      () =>
+        sofleWith(
+          sofleKeymap(undefined, INCLUDE_EXTRA, comboBlock(`${KEY_POSITIONS} = <5>;`)),
+          comboBlock(`${KEY_POSITIONS} = <6>;`, "combo_b", "more_combos"),
+        ),
+      literal(
+        `2 nodes carry compatible = "zmk,combos", on ${INCLUDER_PATH} line LINE and ${INCLUDED_PATH} line 2 — ` +
+          "a keymap holds one, and the run must not pick one",
+      ),
+    ],
+    [
+      "conditional layers in the keymap and more of them in an included file",
+      () =>
+        sofleWith(
+          sofleKeymap(undefined, INCLUDE_EXTRA, conditionalBlock(conditionalLayer("1 2", "3"))),
+          conditionalBlock(conditionalLayer("1 2", "3"), "adj_layer", "more_layers"),
+        ),
+      literal(`2 nodes carry compatible = "zmk,conditional-layers", on ${INCLUDER_PATH} line LINE and ${INCLUDED_PATH} line 2`),
+    ],
+    [
+      "an included file that cannot be read",
+      () => sofleWith(sofleKeymap(undefined, INCLUDE_EXTRA), null),
+      literal(`${INCLUDED_PATH}: ENOENT`),
+    ],
+    [
+      "an included file that is not devicetree the reader can read",
+      () => corneWith(keymapWithLayers(() => transparentBindings(), INCLUDE_EXTRA), "#ifdef X\n"),
+      literal(`${INCLUDED_PATH}: `),
+    ],
+    // With no quoted include, a message keeps the form that names the line only.
+    [
+      "a second root block in the keymap file, read with a place and no include",
+      () => sofleWith(labeledSofleKeymap(`/ { keymap { DEF { ${includeZFirst} }; }; };\n`), null),
+      /devicetree line \d+: another root block holds the keymap node \/keymap,/,
+    ],
+    [
+      "two combos nodes in the keymap file, read with a place and no include",
+      () =>
+        sofleWith(
+          sofleKeymap(undefined, "", includeCombo + comboBlock(`${KEY_POSITIONS} = <6>;`, "combo_b", "more_combos")),
+          null,
+        ),
+      /2 nodes carry compatible = "zmk,combos", on lines \d+ and \d+ — /,
+    ],
+  ];
+  for (const [what, run, message] of includedRefusals) expectRefusal(what, run, message);
+
+  // An included file with no node that the reader reads changes nothing.
+  const unrelatedFile = behaviorBlock("other", quoted(SENSOR_ROTATE), "<&msc SCRL_UP>, <&msc SCRL_DOWN>");
+  assert.deepEqual(
+    sofleWith(sofleKeymap(undefined, INCLUDE_EXTRA), unrelatedFile),
+    parseSofleKeymap(sofleKeymap()),
+    "an included file of unrelated nodes leaves the wireless Sofle layers as they are",
+  );
+  assert.deepEqual(
+    corneWith(keymapWithLayers(() => transparentBindings(), INCLUDE_EXTRA), unrelatedFile),
+    parseKeymap(keymapWithLayers(() => transparentBindings())),
+    "an included file of unrelated nodes leaves the Corne layers as they are",
+  );
+
   console.log("self-test: all assertions passed");
 }
 
