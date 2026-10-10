@@ -1509,6 +1509,12 @@ function selfTest(): void {
       const plain = freshDir("plain");
       checkouts.push(plain);
       assert.throws(() => uncommittedFiles(plain, [WEST_FILE]), /git could not read the status of/);
+      const nested = freshDir("nested");
+      checkouts.push(nested);
+      fixtureGit(nested, ["init", "-q"]);
+      commitFile(nested, join("sub", WEST_FILE), corneWest(), "fixture");
+      writeFileSync(join(nested, "sub", WEST_FILE), `${corneWest()}# more\n`);
+      assert.throws(() => uncommittedFiles(join(nested, "sub"), [WEST_FILE]), /is not the top of a git checkout/, "a directory below the top of a checkout");
     } finally {
       for (const [name, value] of [["GIT_DIR", saved.dir], ["GIT_INDEX_FILE", saved.index], ["GIT_WORK_TREE", saved.tree]] as const) {
         if (value === undefined) delete process.env[name];
@@ -1610,6 +1616,20 @@ function selfTest(): void {
       const dirtyWas = [filesOf(dirtyRun.corneDir), filesOf(dirtyRun.sofleDir)];
       assert.throws(() => bump(dirtyRun.options), /not committed: .*config\/west\.yml/, "a file with changes that are not committed");
       assert.deepEqual([filesOf(dirtyRun.corneDir), filesOf(dirtyRun.sofleDir)], dirtyWas, "a dirty checkout changes no file");
+
+      // A checkout below the top of its repository reads as clean in `git status`, so the run refuses it.
+      const belowTop = freshDir("below-top");
+      const belowSofle = makeCheckout("sofle", sofleWest(fork.first), workflow(fork.first));
+      checkouts.push(belowTop, belowSofle);
+      fixtureGit(belowTop, ["init", "-q"]);
+      commitFile(belowTop, join("sub", WEST_FILE), corneWest(fork.second), "west");
+      commitFile(belowTop, join("sub", WORKFLOW_FILE), workflow(fork.second), "workflow");
+      const belowCorne = join(belowTop, "sub");
+      writeFileSync(join(belowCorne, WEST_FILE), `${corneWest(fork.second)}# work in progress\n`);
+      const belowWas = [filesOf(belowCorne), filesOf(belowSofle)];
+      const belowOptions: RunOptions = { keyboards: keyboardsOf("/nowhere", belowCorne, belowSofle), branch: "main", forkUrl: fork.url };
+      assert.throws(() => bump(belowOptions), /is not the top of a git checkout/, "a checkout below the top of its repository");
+      assert.deepEqual([filesOf(belowCorne), filesOf(belowSofle)], belowWas, "a checkout below the top changes no file");
 
       const absent = scenario([corneWest(fork.second), workflow(fork.second)], [sofleWest(fork.first), workflow(fork.first)]);
       rmSync(join(absent.sofleDir, WORKFLOW_FILE));
