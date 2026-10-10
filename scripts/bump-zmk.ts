@@ -1195,8 +1195,9 @@ interface ForkFixture {
 
 /**
  * Make a fork: `main` holds three commits, `side` comes from the first, `old`
- * points at the first, and `x/main` points at the second. `x/main` ends in
- * `main`, and `git ls-remote` takes a pattern by its tail.
+ * points at the first, and `a/main` points at the second. `a/main` ends in
+ * `main`, and `git ls-remote` takes a pattern by its tail. `a/main` also sorts
+ * before `main`, so the first match of a tail is the wrong branch.
  */
 function makeFork(): ForkFixture {
   const url = freshDir("fork");
@@ -1206,7 +1207,7 @@ function makeFork(): ForkFixture {
   const second = commitFile(url, "f", "2\n", "second");
   const third = commitFile(url, "f", "3\n", "third");
   fixtureGit(url, ["branch", "old", first]);
-  fixtureGit(url, ["branch", "x/main", second]);
+  fixtureGit(url, ["branch", "a/main", second]);
   fixtureGit(url, ["checkout", "-q", "-b", "side", first]);
   const side = commitFile(url, "g", "s\n", "side");
   fixtureGit(url, ["checkout", "-q", "main"]);
@@ -1387,6 +1388,8 @@ function selfTest(): void {
       assert.equal(resolveBranch(fork.url, "main"), fork.third, "the head of main");
       assert.equal(resolveBranch(fork.url, "side"), fork.side, "the head of side");
       assert.throws(() => resolveBranch(fork.url, "absent"), /has no branch absent/);
+      assert.throws(() => resolveBranch(fork.url, "ain"), /has no branch ain/, "the end of a branch name is no branch");
+      assert.equal(resolveBranch(fork.url, "a/main"), fork.second, "a branch whose name ends in main");
       assert.throws(() => resolveBranch(join(decoy, "absent"), "main"), /git could not read the branches of/);
 
       const moves = compareMoves(fork.url, [fork.second, fork.third, "side", fork.first, "0123456789abcdef0123456789abcdef01234567", fork.third], fork.third);
