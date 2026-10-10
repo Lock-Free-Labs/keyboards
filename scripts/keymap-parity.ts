@@ -3999,6 +3999,28 @@ export interface WiredFirmware {
   readonly json: unknown;
 }
 
+/** The words that start each error about the `keyboard.json` of the wired Sofle. */
+const WIRED_FIRMWARE_WORDS = `the wired ${SOFLE} firmware`;
+
+/** The words that start each error about the Vial export. */
+const VIAL_EXPORT_WORDS = "the Vial export";
+
+/**
+ * Read a JSON file. `JSON.parse` gives `any`. This function keeps the value as
+ * `unknown`, so that each read of it goes through a reader that checks its
+ * shape.
+ *
+ * @param path The file to read.
+ * @param read Gives the text of a file.
+ * @param what The words that start each error, such as `the Vial export`.
+ * @returns The parsed value.
+ * @throws If the file is missing or is not JSON. The message starts with the
+ *   words and the path.
+ */
+function readJson(path: string, read: (path: string) => string, what: string): unknown {
+  return JSON.parse(read(path)) as unknown;
+}
+
 /** One wireless keyboard for the check of the home row mods. */
 interface HomeRowKeyboard {
   /** The keymap file. */
@@ -4055,7 +4077,7 @@ export function checkHomeRowMods(
   });
   const hands = withContext(
     () => wiredHands(wiredFirmware.json),
-    (message) => `the wired ${SOFLE} firmware ${wiredFirmware.path}: ${message}`,
+    (message) => `${WIRED_FIRMWARE_WORDS} ${wiredFirmware.path}: ${message}`,
   );
   return {
     settings,
@@ -8148,9 +8170,7 @@ function reportHomeRow(exportPath: string, firmwarePath: string, check: HomeRowC
 function run(root: string, keymapPath: string, sofleKeymapPath: string, print: boolean): number {
   const read = (path: string): string => readFileSync(path, "utf8");
   const exportPath = sofleExport(join(root, VIAL_DIR), read);
-  // `JSON.parse` gives `any`. Keep it as `unknown`, so that each read of the
-  // export goes through a reader that checks its shape.
-  const exported: unknown = JSON.parse(read(exportPath));
+  const exported = readJson(exportPath, read, VIAL_EXPORT_WORDS);
   const layout = vialBlock(exported, LAYOUT_BLOCK);
   const encoderLayout = vialBlock(exported, ENCODER_LAYOUT_BLOCK);
   const keymap = parseKeymap(read(keymapPath), { path: keymapPath, read });
@@ -8183,7 +8203,10 @@ function run(root: string, keymapPath: string, sofleKeymapPath: string, print: b
   }));
   const adj = compareAdj(keymap[ADJ_LAYER], sofle.layers[ADJ_LAYER]);
   const wiredFirmwarePath = join(root, WIRED_KEYBOARD_JSON_PATH);
-  const wiredFirmware: WiredFirmware = { path: wiredFirmwarePath, json: JSON.parse(read(wiredFirmwarePath)) as unknown };
+  const wiredFirmware: WiredFirmware = {
+    path: wiredFirmwarePath,
+    json: readJson(wiredFirmwarePath, read, WIRED_FIRMWARE_WORDS),
+  };
   const homeRow = checkHomeRowMods(
     exported,
     { path: keymapPath, layers: keymap },
