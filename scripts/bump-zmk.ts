@@ -51,7 +51,8 @@
  * old pin. The `zmk-tests` job of `zmk-config-corne` runs the real ZMK tests of
  * the home row mods on the new pin, and it fails when the fix is absent.
  * An old pin that the fork does not give, such as a deleted branch, also gives
- * a note and no refusal, because the script cannot find its order.
+ * a note and no refusal, because the script cannot find its order. Each other
+ * failure of that fetch, such as a failure of the network, stops the run.
  *
  * To find the order of two commits, the script fetches the commits of the fork
  * with no trees and no files into a temporary bare repository. That fetch is
@@ -633,7 +634,8 @@ const PROBE_REMOTE = "fork";
  * @param hash The new pin.
  * @returns One move for each distinct old pin that is not the hash, in the
  *   order of `olds`. An old pin that the fork does not give is `unknown`.
- * @throws If the fork does not give the new pin.
+ * @throws If the fork does not give the new pin. Also if git cannot fetch an
+ *   old pin for another reason, such as a failure of the network.
  */
 export function compareMoves(url: string, olds: readonly string[], hash: CommitHash): Move[] {
   const distinct = [...new Set(olds)].filter((old) => old !== hash);
@@ -657,17 +659,34 @@ const PROBE_NAMESPACE = "refs/probe";
 const ABBREVIATED_HASH_FORM = /^[0-9a-f]{4,39}$/;
 
 /**
+ * The messages of a failed fetch that mean the fork does not hold the pin: a
+ * name that no branch and no tag has, and a full hash that no ref reaches.
+ */
+const MISSING_REF_MESSAGES = [/couldn't find remote ref /, /not our ref /];
+
+/** Tell if a failed fetch failed because the fork does not hold the ref. */
+function holdsNoRef(ran: Ran): boolean {
+  return MISSING_REF_MESSAGES.some((message) => message.test(ran.stderr));
+}
+
+/**
  * Fetch the commits of some refs of the fork, with no trees and no files.
  *
  * `--end-of-options` comes before the remote name. A pin that starts with a
  * dash is then a ref and never an option such as `--upload-pack`.
+ *
+ * Git translates its messages. `LC_ALL=C` keeps them in English, so that
+ * `MISSING_REF_MESSAGES` match them.
  *
  * @param probe The temporary repository.
  * @param refs The refs or the refspecs to fetch, as the user wrote them.
  * @returns The result of git. The last ref fetched is `FETCH_HEAD`.
  */
 function fetchHistory(probe: string, ...refs: string[]): Ran {
-  return git(["fetch", "-q", "--no-tags", "--filter=tree:0", "--end-of-options", PROBE_REMOTE, ...refs], { cwd: probe });
+  return git(["fetch", "-q", "--no-tags", "--filter=tree:0", "--end-of-options", PROBE_REMOTE, ...refs], {
+    cwd: probe,
+    env: { LC_ALL: "C" },
+  });
 }
 
 /**
@@ -682,6 +701,8 @@ function fetchHistory(probe: string, ...refs: string[]): Ran {
  * @param probe The temporary repository.
  * @param old The old pin.
  * @returns The full hash of the commit, or the reason that the fork does not give one.
+ * @throws If a fetch fails for a reason other than a ref that the fork does not
+ *   hold, such as a failure of the network.
  */
 function commitOf(probe: string, old: string): { commit: string } | { reason: string } {
   const fetched = fetchHistory(probe, old);
@@ -689,13 +710,14 @@ function commitOf(probe: string, old: string): { commit: string } | { reason: st
     if (COMMIT_HASH_FORM.test(old)) return { commit: old };
     return { commit: mustGit(["rev-parse", "--verify", "FETCH_HEAD^{commit}"], probe, `find the commit of ${old}`).trim() };
   }
+  if (!holdsNoRef(fetched)) throw new Error(`git could not fetch the old pin ${old} from the fork: ${gitReason(fetched)}`);
   if (!ABBREVIATED_HASH_FORM.test(old)) return { reason: gitReason(fetched) };
   const all = fetchHistory(
     probe,
     `+refs/heads/*:${PROBE_NAMESPACE}/heads/*`,
     `+refs/tags/*:${PROBE_NAMESPACE}/tags/*`,
   );
-  if (all.status !== 0) return { reason: gitReason(all) };
+  if (all.status !== 0) throw new Error(`git could not fetch the branches and the tags of the fork: ${gitReason(all)}`);
   const found = git(["rev-parse", "--verify", "--quiet", `${old}^{commit}`], { cwd: probe });
   if (found.status !== 0) return { reason: `the fork holds no single commit that starts with ${old}` };
   return { commit: found.stdout.trim() };
