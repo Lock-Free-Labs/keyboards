@@ -7,15 +7,16 @@
  * `vial-qmk/build-my-keyboard.sh` holds the truth. Nothing else holds the two
  * together, so a change to the build script leaves the README wrong in silence.
  *
- * The README also names files of `zmk-config-corne`, in the lists of the
- * wireless Corne section. That repository holds the truth for those. A parser
- * reads the README as CommonMark, as GitHub renders it. A code span of a list is
- * a path when it holds a slash, and holds no `<`, no `@`, and no empty segment.
- * Each path must stand in the working tree of `zmk-config-corne`. A pointer
- * into a child repository goes stale the same way a keyboard claim does, and
- * the lists come from the README, so a new path arrives at this check with no
- * help from anybody. A file at the root of the repository holds no slash, so
- * the lists must not rely on this check for it.
+ * The README also names files of `zmk-config-corne` and `zmk-config-sofle`, in
+ * the lists of the wireless Corne section and the wireless Sofle section. Those
+ * repositories hold the truth for those. A parser reads the README as
+ * CommonMark, as GitHub renders it. A code span of a list is a path when it
+ * holds a slash, and holds no `<`, no `@`, and no empty segment. Each path must
+ * stand in the working tree of the repository of its section. A pointer into a
+ * child repository goes stale the same way a keyboard claim does, and the lists
+ * come from the README, so a new path arrives at this check with no help from
+ * anybody. A file at the root of a repository holds no slash, so the lists must
+ * not rely on this check for it.
  *
  * The parser is the package `mdast-util-from-markdown`. Run `pnpm install` once
  * in the directory that holds `package.json`, before the first run.
@@ -63,9 +64,10 @@
  * `vial-qmk`. The worktree goes away again, whether the run passes, fails, or
  * stops.
  *
- * The `zmk-config-corne` part reads the working tree, and it reads no branch.
- * `build.yaml` came from there before the paths did, and the two stay together.
- * A reader who follows a path of the README opens the working tree as well.
+ * The `zmk-config-corne` and `zmk-config-sofle` parts read the working tree, and
+ * they read no branch. `build.yaml` came from there before the paths did, and
+ * the two stay together. A reader who follows a path of the README opens the
+ * working tree as well.
  *
  * Usage:
  *   scripts/readme-claims.ts --check      Compare, and say only what differs.
@@ -93,7 +95,7 @@
  *       Bad usage, a missing repository, a `build.yaml` that is absent or that
  *       cannot be read, a branch that does not resolve, a keyboard of the build
  *       script in neither list of the scope, a bootloader with no known
- *       firmware format, a table of another shape, a wireless Corne section of
+ *       firmware format, a table of another shape, a wireless section of
  *       another shape, a Markdown parser that is not installed. The reason
  *       stands on stderr as one line.
  *
@@ -106,7 +108,7 @@
  * read. A keyboard in neither list of the scope, a row for a keyboard that
  * nobody builds, a bootloader that maps to no firmware format, a `build.yaml`
  * that is absent, cannot be read, or names no shield, a table of another shape,
- * a wireless Corne section with no list, lists with no path, a code span of a
+ * a wireless section with no list, lists with no path, a code span of a
  * list that wraps to the next line: each one stops the run with exit code 2 and
  * names what it could not resolve. A Markdown parser that is not installed
  * stops the whole run with exit code 2, before any mode starts.
@@ -361,13 +363,6 @@ const WIRELESS_SOFLE: ZmkKeyboard = {
   halves: ["sofle_left", "sofle_right"],
 };
 const ZMK_KEYBOARDS: readonly ZmkKeyboard[] = [WIRELESS_CORNE, WIRELESS_SOFLE];
-
-/**
- * The keyboards whose README lists the path check reads.
- *
- * TEMPORARY: the check reads the wireless Corne alone until the next commit.
- */
-const WIRELESS_LISTS: readonly ZmkKeyboard[] = [WIRELESS_CORNE];
 
 /** The build matrix of one ZMK keyboard, as its `build.yaml` gives it. */
 export interface ZmkMatrix {
@@ -1061,15 +1056,15 @@ export interface WirelessList {
 }
 
 /**
- * Read the paths of the lists of each wireless section that the check covers.
+ * Read the paths of the lists of the wireless section of each ZMK keyboard.
  *
  * @param readme The whole text of `README.md`.
- * @returns One entry for each keyboard of `WIRELESS_LISTS`, in that order.
+ * @returns One entry for each keyboard of `ZMK_KEYBOARDS`, in that order.
  * @throws What `parseWirelessPaths` throws for the first keyboard whose section
  *   has the wrong shape.
  */
 export function readWirelessLists(readme: string): WirelessList[] {
-  return WIRELESS_LISTS.map((keyboard) => ({ keyboard, paths: parseWirelessPaths(readme, keyboard) }));
+  return ZMK_KEYBOARDS.map((keyboard) => ({ keyboard, paths: parseWirelessPaths(readme, keyboard) }));
 }
 
 // ---------------------------------------------------------------------------
@@ -3326,7 +3321,7 @@ function selfTest(): void {
  *   differs.
  * @throws If the check cannot be made: a missing repository, a branch that does
  *   not resolve, a keyboard in neither list of the scope, a bootloader with no
- *   format, a table of another shape, a wireless Corne section of another shape.
+ *   format, a table of another shape, a wireless section of another shape.
  *   The caller turns any of these into `EXIT_BROKEN`, which is never
  *   `EXIT_DIFFER`: a broken script must not read as a wrong README.
  */
@@ -3334,8 +3329,9 @@ function check(root: string, readmePath: string, branch: string, scope: Scope): 
   const tree = readTree(root, branch, scope);
   const readme = readFileSync(readmePath, "utf8");
 
-  // The wireless Corne stands in the working tree of `zmk-config-corne`, on the
-  // branch that stands there. `readTree` reads `build.yaml` of that same tree.
+  // Each wireless keyboard stands in the working tree of its own repository, on
+  // the branch that stands there. `readTree` reads `build.yaml` of that same
+  // tree.
   const lists = readWirelessLists(readme);
   const differences = [
     ...compareTable(parseKeyboardTable(readme), tree.truths, scope),
