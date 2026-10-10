@@ -2687,6 +2687,48 @@ function selfTest(): void {
     /a code span of the wireless Sofle list wraps to the next line/,
   );
 
+  // A code span of a list that holds whitespace is a command. Its first word is
+  // the claim, and only when that word is a path. The program that a command
+  // runs must stand in the repository, so the check does not skip the span.
+  assert.deepEqual(
+    parseWirelessPaths(
+      wirelessFixture(["- Run `./scripts/flash.ts --status` now.", "- The keymap is `config/sofle.keymap`."], WIRELESS_SOFLE),
+      WIRELESS_SOFLE,
+    ).map((claim) => [claim.line, claim.path]),
+    [
+      [7, "./scripts/flash.ts"],
+      [8, "config/sofle.keymap"],
+    ],
+    "the first word of a command is the claim",
+  );
+  assert.deepEqual(
+    parseWirelessPaths(
+      wirelessFixture(["- Run `git -C zmk-config-sofle status` now.", "- The keymap is `config/sofle.keymap`."], WIRELESS_SOFLE),
+      WIRELESS_SOFLE,
+    ).map((claim) => claim.path),
+    ["config/sofle.keymap"],
+    "a command whose first word holds no slash gives no claim",
+  );
+  assert.deepEqual(
+    parseWirelessPaths(
+      wirelessFixture(["- Firmware is in `firmware/<date>-<short hash>/`.", "- The keymap is `config/sofle.keymap`."], WIRELESS_SOFLE),
+      WIRELESS_SOFLE,
+    ).map((claim) => claim.path),
+    ["config/sofle.keymap"],
+    "a template whose first word holds a mark gives no claim",
+  );
+
+  // MUTATION: the program of a command that the repository does not hold is a
+  // claim that differs.
+  const absentProgram = compareWirelessPaths(
+    [{ line: 99, path: "./scripts/flash.ts" }],
+    WIRELESS_SOFLE,
+    (path) => path === "config/sofle.keymap",
+  );
+  assert.equal(absentProgram.length, 1, "caught the program that the repository does not hold");
+  assert.match(absentProgram[0].message, /the README names \.\/scripts\/flash\.ts in zmk-config-sofle/);
+  assert.equal(absentProgram[0].keyboard, ZMK_SOFLE, "the program belongs to the wireless Sofle");
+
   // MUTATION: a Markdown parser that is not installed must give exit code 2 and
   // a message that names `pnpm install`. A static import would exit 1 with a
   // stack, and exit 1 means a claim differs.
