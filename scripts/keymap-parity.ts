@@ -6879,6 +6879,44 @@ function selfTest(): void {
       /changes hml from outside its node/,
     ],
     [
+      "a second root block at the path of a node, in the same file",
+      {
+        [KEYMAP_FIXTURE]: keymapFile(),
+        [NODES_FIXTURE]: nodesFile(goodLeft, goodRight, '/ {\n    behaviors {\n        hml_node {\n            flavor = "tap-preferred";\n        };\n    };\n};\n'),
+      },
+      /\/kb\/config\/nodes\.dtsi line 19: another root block holds the home row mod hml node \/behaviors\/hml_node/,
+    ],
+    [
+      "a second root block at the path of a node, in the keymap",
+      {
+        [KEYMAP_FIXTURE]: keymapFile(
+          '#include "nodes.dtsi"',
+          '};\n/ {\n    behaviors {\n        hml_node {\n            flavor = "tap-preferred";\n        };\n    };\n',
+        ),
+        [NODES_FIXTURE]: nodesFile(),
+      },
+      /\/kb\/config\/board\.keymap line 8: another root block holds the home row mod hml node \/behaviors\/hml_node/,
+    ],
+    [
+      "an override of a label of a node that holds a node",
+      {
+        [KEYMAP_FIXTURE]: keymapFile(),
+        [NODES_FIXTURE]: nodesFile(goodLeft, goodRight, '&beh {\n    hml_node {\n        flavor = "tap-preferred";\n    };\n};\n').replace(
+          "    behaviors {",
+          "    beh: behaviors {",
+        ),
+      },
+      /\/kb\/config\/nodes\.dtsi line 19: an override of &beh changes a node that holds the home row mod hml/,
+    ],
+    [
+      "a node inside an override block",
+      {
+        [KEYMAP_FIXTURE]: keymapFile(),
+        [NODES_FIXTURE]: nodesFile().replace("/ {\n    behaviors {", "&other {\n    behaviors {"),
+      },
+      /\/kb\/config\/nodes\.dtsi line 4: the home row mod hml node is in the override &other/,
+    ],
+    [
       "a node that is not a hold-tap",
       {
         [KEYMAP_FIXTURE]: keymapFile(),
