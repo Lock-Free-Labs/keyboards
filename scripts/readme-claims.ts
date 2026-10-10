@@ -1172,6 +1172,18 @@ export function readWirelessLists(readme: string): WirelessList[] {
   return ZMK_KEYBOARDS.map((keyboard) => ({ keyboard, paths: parseWirelessPaths(readme, keyboard) }));
 }
 
+/**
+ * Give the count of the paths that the wireless lists name, for the summary
+ * line of the run.
+ *
+ * @param lists The paths of the lists of each wireless keyboard.
+ * @returns The counts, such as `5 path(s) of zmk-config-corne, 7 path(s) of
+ *   zmk-config-sofle`.
+ */
+export function describePathCounts(lists: readonly WirelessList[]): string {
+  return lists.map(({ keyboard, paths }) => `${paths.length} path(s) of ${keyboard.repository}`).join(", ");
+}
+
 // ---------------------------------------------------------------------------
 // The comparison
 // ---------------------------------------------------------------------------
@@ -3677,7 +3689,7 @@ function check(root: string, readmePath: string, branch: string, scope: Scope): 
   console.log(
     `checked ${tree.truths.length} keyboard(s) of ${BUILD_SCRIPT}, ${firmwareNames(readme).length} firmware name(s), ` +
       `${tree.twoFileKeyboards.length} keyboard(s) that give two files, ` +
-      `and ${lists.map(({ keyboard, paths }) => `${paths.length} path(s) of ${keyboard.repository}`).join(", ")}`,
+      `and ${describePathCounts(lists)}`,
   );
 
   if (differences.length === 0) {
