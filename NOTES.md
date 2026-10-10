@@ -176,8 +176,15 @@ Before those steps, the export `vial/2026-08-14-wired.vil` of
 timmattison/keyboards has Permissive Hold (Vial setting 22) and Chordal Hold
 (setting 26) off. timmattison/keyboards#19 also changes
 `scripts/keymap-parity.ts`, so that it compares these values with the Vial
-settings of the wired Sofle. Merge this change, the same change of
-`zmk-config-sofle`, and timmattison/keyboards#19 together.
+settings of the wired Sofle.
+
+The wired Sofle also needs the firmware of timmattison/vial-qmk#9. That
+firmware gives each thumb the hand `*`, so each thumb is a trigger of both
+hands. The parity check reads the hands from
+`vial-qmk/keyboards/sofle/rev1/keyboard.json`. When Chordal Hold is on, the
+check exits 1 until that file has the hands of timmattison/vial-qmk#9. Merge
+timmattison/keyboards#19 and timmattison/vial-qmk#9 together. Then flash the
+wired Sofle with that firmware.
 
 #### Why the home row mods have no idle rule
 
@@ -283,7 +290,8 @@ the `.vil` file is the keymap:
 The ZMK timing lives in `config/homerow-mods.dtsi` and in `corne.conf`. After
 timmattison/keyboards#19, `scripts/keymap-parity.ts` in timmattison/keyboards
 compares the rules of the home row mods with the `settings` block of the
-export: Permissive Hold, Chordal Hold, and Flow Tap. It compares no millisecond
+export: Permissive Hold, Hold On Other Key Press, Retro Tapping, Chordal Hold,
+and Flow Tap. It compares no millisecond
 value, because QMK and ZMK count the times in different ways. Until the Vial
 steps of timmattison/keyboards#19, settings 22 and 26 of the export are off.
 Thus that check gives exit 1 with 12 differences: 6 against this keymap and 6
