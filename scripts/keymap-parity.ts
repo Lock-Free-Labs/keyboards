@@ -90,6 +90,13 @@
  *   key of the other hand and each thumb key, and no key of its own hand. The
  *   keys that bind a node give its hand, and `SOFLE_MATRIX_ORDER` gives the
  *   hand of each position, so a wrong number in a list cannot pass.
+ * - Chordal Hold on the wired Sofle also needs the right firmware. QMK reads the
+ *   hand of each key from `vial-qmk/keyboards/sofle/rev1/keyboard.json`. Each
+ *   thumb must have the hand `*`, because a thumb is a trigger of both hands on
+ *   the wireless keyboards. Each other key must have the hand of its half. A key
+ *   with no hand is a difference too, because QMK then guesses the hand from the
+ *   geometry. With Chordal Hold off, QMK does not read the hands, so the script
+ *   compares none.
  *
  * The script compares no millisecond value: not the tapping term, and not the
  * quick tap term. QMK and ZMK count those times in different ways, so the
@@ -125,16 +132,17 @@
  * the Sofle `ADJ` follows on stdout, as the key or the conditional layer that
  * turns `ADJ` on. When no route exists, one line on stderr says so. The check
  * of the home row mods comes last, under its own heading. It gives the five
- * settings and the place of each node on stdout. Each of its lines of
- * differences on stderr names the keyboard and the node, and the setting that
- * the node differs from.
+ * settings, the place of each node, and the `keyboard.json` of the wired Sofle
+ * on stdout. Each of its lines of differences on stderr names the keyboard and
+ * the node, and the setting that the node differs from. A wired hand that
+ * differs names the wired Sofle and the key.
  *
  * Three options change where the script looks. Each one takes the value that
  * follows it:
  *
  *   --root DIR            The directory that holds `vial/`,
- *                         `zmk-config-corne/`, and `zmk-config-sofle/`. It
- *                         defaults to the parent directory of this script.
+ *                         `zmk-config-corne/`, `zmk-config-sofle/`, and
+ *                         `vial-qmk/`. It defaults to the parent directory of this script.
  *   --keymap FILE         One `corne.keymap` file, instead of the one under
  *                         `--root`.
  *   --sofle-keymap FILE   One `sofle.keymap` file of the wireless Sofle,
@@ -146,9 +154,9 @@
  *       two `ADJ` layers match at every shared position, a route reaches the
  *       Sofle `ADJ`, and each home row mod node agrees with each setting.
  *   1   One of the comparisons differs, or more than one does, no route
- *       reaches the Sofle `ADJ`, or a home row mod node differs from a
- *       setting. The positions, the missing route, and the nodes stand on
- *       stderr.
+ *       reaches the Sofle `ADJ`, a home row mod node differs from a
+ *       setting, or a wired key has the wrong hand for Chordal Hold. The
+ *       positions, the missing route, the nodes, and the keys stand on stderr.
  *   2   The script could not answer, so nobody knows whether they match. Bad
  *       usage, a keymap of another shape, a missing or unreadable file, a
  *       block that changes the keymap, the conditional layers, the combos, a
@@ -158,7 +166,9 @@
  *       number past the last layer, a conditional layer or a combo that the
  *       script cannot read, conditional layers that never settle, a route
  *       search that does not finish, an export with no valid tap-hold
- *       settings (Vial settings 22 to 24, 26, and 27), a home row mod node that the script cannot find or read.
+ *       settings (Vial settings 22 to 24, 26, and 27), a home row mod node that
+ *       the script cannot find or read, a `keyboard.json` of the wired Sofle
+ *       firmware that is missing or that the script cannot read.
  *       The reason stands on stderr as one line.
  *       The script reads and compares all three keymaps before it prints a
  *       line, so this code never comes after half a report.
@@ -3126,6 +3136,9 @@ export function compareAdj(corne: readonly string[], sofle: readonly string[]): 
  *
  * Each thumb key is a side of its own. A home row key of either hand takes
  * every thumb key as a trigger, so a thumb belongs to neither hand here.
+ *
+ * The firmware of the wired Sofle must agree. Its `keyboard.json` gives each
+ * thumb the hand `*`, and `wiredHandDifferences` compares it.
  */
 type Side = "left" | "right" | "thumb";
 const LEFT_SIDE: Side = "left";
@@ -3620,7 +3633,9 @@ function triggerDifferences(
  * - Retro Tapping (Vial setting 24) means `retro-tap` on the node.
  * - Chordal Hold means `hold-trigger-key-positions` and
  *   `hold-trigger-on-release`, with each key of the other hand and each thumb
- *   in the list, and no key of the own hand (timmattison/keyboards#11).
+ *   in the list, and no key of the own hand (timmattison/keyboards#11). The
+ *   wired side of that rule is the hand of each key in the firmware. See
+ *   `wiredHandDifferences`.
  *
  * @returns The text of each difference.
  */
@@ -3700,23 +3715,142 @@ export function homeRowDifferences(
 /** The hand that QMK gives a key for Chordal Hold: left, right, or both (`*`). */
 export type Hand = "L" | "R" | "*";
 
-/**
- * Read the hand of each wireless Sofle position from the `keyboard.json` of the
- * wired Sofle firmware. (Stub.)
- */
-export function wiredHands(keyboardJson: unknown): readonly (Hand | undefined)[] {
-  void keyboardJson;
-  return Array<Hand | undefined>(SOFLE_KEYS).fill(undefined);
+const LEFT_HAND: Hand = "L";
+const RIGHT_HAND: Hand = "R";
+const EITHER_HAND: Hand = "*";
+
+/** The `keyboard.json` property that holds the layouts, and the one of a key's hand. */
+const LAYOUTS_PROPERTY = "layouts";
+const LAYOUT_LIST_PROPERTY = "layout";
+const MATRIX_PROPERTY = "matrix";
+const HAND_PROPERTY = "hand";
+
+/** The name of the keyboard in the report lines about the firmware of the wired Sofle. */
+const WIRED_SOFLE = `wired ${SOFLE}`;
+
+/** Say whether a value is a hand that QMK knows. */
+function isHand(value: unknown): value is Hand {
+  return value === LEFT_HAND || value === RIGHT_HAND || value === EITHER_HAND;
 }
 
-/** Compare the hands of the wired firmware with the settings. (Stub.) */
+/** Say whether a value is a matrix cell: two whole numbers of 0 or more. */
+function isCell(value: unknown): value is readonly [number, number] {
+  return (
+    isList(value) &&
+    value.length === 2 &&
+    value.every((part) => typeof part === "number" && Number.isInteger(part) && part >= 0)
+  );
+}
+
+/**
+ * Read the hand of each wireless Sofle position from the `keyboard.json` of the
+ * wired Sofle firmware.
+ *
+ * With Chordal Hold on, QMK reads the hand of each key from the `hand` field of
+ * the key in `keyboard.json`. A key with no `hand` gets a guess from its
+ * geometry. QMK reads only the first layout of `layouts`
+ * (`_gen_chordal_hold_layout`), so this reader does the same. The reader
+ * gives each hand at the position of its matrix cell, through
+ * `SOFLE_MATRIX_ORDER`, not at its index in the file.
+ *
+ * @param keyboardJson The parsed `keyboard.json`.
+ * @returns The hand of each position, in position order. A key with no `hand`
+ *   gives `undefined`.
+ * @throws If the file is not a JSON object, if it holds no layout, if a key is
+ *   not an object or has no matrix of two whole numbers, if the cells of the
+ *   layout are not the 60 cells of `SOFLE_MATRIX_ORDER`, or if a `hand` is
+ *   not `L`, `R`, or `*`.
+ */
+export function wiredHands(keyboardJson: unknown): readonly (Hand | undefined)[] {
+  if (!isJsonObject(keyboardJson)) {
+    throw new Error(`expected keyboard.json of the wired ${SOFLE} to be a JSON object, got ${jsonKind(keyboardJson)}`);
+  }
+  const layouts = keyboardJson[LAYOUTS_PROPERTY];
+  if (layouts === undefined) {
+    throw new Error(`the file holds no ${LAYOUTS_PROPERTY}, so nobody knows the hand of a key`);
+  }
+  if (!isJsonObject(layouts)) {
+    throw new Error(`expected ${LAYOUTS_PROPERTY} to be a JSON object, got ${jsonKind(layouts)}`);
+  }
+  const first = Object.entries(layouts)[0];
+  if (first === undefined) throw new Error(`${LAYOUTS_PROPERTY} holds no layout`);
+  const [name, layout] = first;
+  if (!isJsonObject(layout)) {
+    throw new Error(`expected the layout ${name} to be a JSON object, got ${jsonKind(layout)}`);
+  }
+  const keys = layout[LAYOUT_LIST_PROPERTY];
+  if (!isList(keys)) throw new Error(`the layout ${name} holds no ${LAYOUT_LIST_PROPERTY} list`);
+
+  const byCell = new Map<string, Hand | undefined>();
+  const twice: string[] = [];
+  keys.forEach((key, index) => {
+    const where = `key ${index} of the layout ${name}`;
+    if (!isJsonObject(key)) throw new Error(`${where}: expected a JSON object, got ${jsonKind(key)}`);
+    const cell = key[MATRIX_PROPERTY];
+    if (!isCell(cell)) throw new Error(`${where}: ${MATRIX_PROPERTY} is not two whole numbers`);
+    const hand = key[HAND_PROPERTY];
+    if (hand !== undefined && !isHand(hand)) {
+      throw new Error(
+        `${where}: the ${HAND_PROPERTY} is ${JSON.stringify(hand)}, not ` +
+          `"${LEFT_HAND}", "${RIGHT_HAND}", or "${EITHER_HAND}"`,
+      );
+    }
+    const id = cellKey(cell);
+    if (byCell.has(id)) twice.push(id);
+    byCell.set(id, hand);
+  });
+
+  const wanted = SOFLE_MATRIX_ORDER.map(cellKey);
+  const missing = wanted.filter((id) => !byCell.has(id));
+  const extra = [...byCell.keys()].filter((id) => !wanted.includes(id));
+  if (missing.length > 0 || extra.length > 0 || twice.length > 0) {
+    const parts = [
+      missing.length > 0 ? `missing ${missing.join(", ")}` : "",
+      extra.length > 0 ? `extra ${extra.join(", ")}` : "",
+      twice.length > 0 ? `duplicate ${twice.join(", ")}` : "",
+    ].filter((part) => part !== "");
+    throw new Error(`the layout ${name} does not hold the ${SOFLE_KEYS} cells of the wireless ${SOFLE}: ${parts.join("; ")}`);
+  }
+  return wanted.map((id) => byCell.get(id));
+}
+
+/**
+ * Compare the hand of each wired key with the hand that the home row mods need.
+ *
+ * With Chordal Hold (Vial setting 26) on, QMK reads the hand of each key from
+ * the firmware. Each thumb is a trigger of both hands on the wireless
+ * keyboards, so it needs the hand `*`. Each other key needs the hand of its
+ * half. A key with no hand is a difference too: QMK then guesses the hand from
+ * the geometry, and this script does not copy that rule. With Chordal Hold
+ * off, QMK does not read the hands, so nothing differs.
+ *
+ * @param hands The hand of each position, from `wiredHands`.
+ * @param settings The settings of `tapHoldSettings`.
+ * @returns One difference for each position with a wrong or missing hand.
+ */
 export function wiredHandDifferences(
   hands: readonly (Hand | undefined)[],
   settings: TapHoldSettings,
 ): HomeRowDifference[] {
-  void hands;
-  void settings;
-  return [];
+  if (!settings.chordalHold) return [];
+  const chordal = settingText(CHORDAL_HOLD_SETTING);
+  return hands.flatMap((hand, position) => {
+    const side = SOFLE_SIDES[position];
+    const needs = side === THUMB_SIDE ? EITHER_HAND : side === LEFT_SIDE ? LEFT_HAND : RIGHT_HAND;
+    if (hand === needs) return [];
+    const cell = `(Vial cell ${cellKey(SOFLE_MATRIX_ORDER[position])})`;
+    const text =
+      hand === undefined
+        ? `${cell} has no ${HAND_PROPERTY} in keyboard.json, so QMK guesses it from the geometry, ` +
+          `but ${chordal} is on, which needs "${needs}"`
+        : `${cell} has the ${HAND_PROPERTY} "${hand}" in keyboard.json, but ${chordal} is on, and ` +
+          `${
+            side === THUMB_SIDE
+              ? "each thumb is a trigger of both hands on the wireless keyboards"
+              : `the key is on the ${side} half`
+          }, which needs "${needs}"`;
+    return [{ keyboard: WIRED_SOFLE, label: SOFLE_POSITION_NAMES[position], text }];
+  });
 }
 
 /** The `keyboard.json` of the wired Sofle firmware, and its path for the report. */
@@ -3751,9 +3885,14 @@ export interface HomeRowCheck {
  * @param corne The Corne keymap and its layers.
  * @param sofle The wireless Sofle keymap and its layers.
  * @param read Reads a file. The tests pass their own.
- * @returns The settings, the nodes of each keyboard, and each difference.
- * @throws If the export holds no valid tap-hold settings, or if the nodes of a
- *   keyboard cannot be read. The message names the keyboard.
+ * @param wiredFirmware The parsed `keyboard.json` of the wired Sofle firmware,
+ *   and its path for the messages. With Chordal Hold on, each hand in it must
+ *   agree with the sides of the wireless Sofle.
+ * @returns The settings, the nodes of each keyboard, and each difference. The
+ *   differences of the wired hands come last.
+ * @throws If the export holds no valid tap-hold settings, if the nodes of a
+ *   keyboard cannot be read, or if the `keyboard.json` cannot be used. The
+ *   message names the keyboard or the file.
  */
 export function checkHomeRowMods(
   exported: unknown,
@@ -3762,7 +3901,6 @@ export function checkHomeRowMods(
   read: (path: string) => string,
   wiredFirmware: WiredFirmware,
 ): HomeRowCheck {
-  void wiredFirmware;
   const settings = tapHoldSettings(exported);
   const keyboards = [
     { name: CORNE, keyboard: corne, sides: CORNE_SIDES, names: POSITION_NAMES },
@@ -3775,10 +3913,14 @@ export function checkHomeRowMods(
     );
     return { name, nodes, differences: homeRowDifferences(name, nodes, keyboard.layers, settings, sides, names) };
   });
+  const hands = withContext(
+    () => wiredHands(wiredFirmware.json),
+    (message) => `the wired ${SOFLE} firmware ${wiredFirmware.path}: ${message}`,
+  );
   return {
     settings,
     nodes: checked.map(({ name, nodes }) => [name, nodes] as const),
-    differences: checked.flatMap(({ differences }) => differences),
+    differences: [...checked.flatMap(({ differences }) => differences), ...wiredHandDifferences(hands, settings)],
   };
 }
 
@@ -7355,7 +7497,7 @@ function selfTest(): void {
   assert.equal(wiredLines(withHand(42, "*")).length, 1, "the left encoder push with the hand *");
   assert.match(
     wiredLines(withHand(10, undefined)).join("\n"),
-    /^wired Sofle .*: \(Vial cell 1,4\) has no hand in keyboard\.json, so QMK guesses it from the geometry, but Chordal Hold \(Vial setting 26\) is on, which needs "L"$/,
+    /^wired Sofle .*: \(Vial cell 5,1\) has no hand in keyboard\.json, so QMK guesses it from the geometry, but Chordal Hold \(Vial setting 26\) is on, which needs "R"$/,
     "a key with no hand",
   );
   assert.equal(
@@ -7629,18 +7771,22 @@ function onOff(on: boolean): string {
 /**
  * Print what the check of the home row mods found, under its own heading.
  *
- * The five settings and the place of each node stand on stdout. Each difference
- * stands on stderr, with the keyboard and the label of its node, so a reader
- * can tell it from a difference of the keymaps.
+ * The five settings, the file of the wired hands, and the place of each node
+ * stand on stdout. Each difference stands on stderr, with the keyboard and the
+ * label of its node or key, so a reader can tell it from a difference of the
+ * keymaps.
  *
  * @param exportPath The Vial export.
+ * @param firmwarePath The `keyboard.json` of the wired Sofle firmware.
  * @param check What `checkHomeRowMods` found.
- * @returns True when each node of both keyboards agrees with each setting.
+ * @returns True when each node of both keyboards and each wired hand agree
+ *   with each setting.
  */
-function reportHomeRow(exportPath: string, check: HomeRowCheck): boolean {
+function reportHomeRow(exportPath: string, firmwarePath: string, check: HomeRowCheck): boolean {
   const { settings } = check;
   console.log(`\n${HOME_ROW_HEADING}`);
   console.log(`wired: ${exportPath}`);
+  console.log(`wired hands: ${firmwarePath}`);
   console.log(
     `${settingText(PERMISSIVE_HOLD_SETTING)} ${onOff(settings.permissiveHold)}, ` +
       `${settingText(HOLD_ON_OTHER_KEY_PRESS_SETTING)} ${onOff(settings.holdOnOtherKeyPress)}, ` +
@@ -7652,10 +7798,12 @@ function reportHomeRow(exportPath: string, check: HomeRowCheck): boolean {
     for (const node of nodes) console.log(`${keyboard} ${node.label.padEnd(LABEL_WIDTH)} ${node.where}`);
   }
   if (check.differences.length === 0) {
-    console.log("the home row mods of both wireless keyboards agree with every setting");
+    console.log("the home row mods of both wireless keyboards and the wired hands agree with every setting");
     return true;
   }
-  console.error(`\n${check.differences.length} difference(s) between the home row mods and the Vial settings:`);
+  console.error(
+    `\n${check.differences.length} difference(s) between the home row mods or the wired hands and the Vial settings:`,
+  );
   for (const d of check.differences) console.error(`   ${d.keyboard} ${d.label.padEnd(LABEL_WIDTH)} ${d.text}`);
   return false;
 }
@@ -7664,13 +7812,14 @@ function reportHomeRow(exportPath: string, check: HomeRowCheck): boolean {
  * Read the three keymaps and compare each wireless keymap with the wired one.
  * Then compare the Sofle `ADJ` layer with the Corne `ADJ` layer, and look for
  * a route to the Sofle `ADJ`. Last, check the home row mods of both wireless
- * keyboards against the tap-hold settings of the export.
+ * keyboards against the tap-hold settings of the export, and the hand of each
+ * key in the `keyboard.json` of the wired Sofle firmware under `root`.
  *
  * The run reads and compares everything before it prints a line. So a keymap
  * that it cannot read or understand stops the run with one line and no half
  * report.
  *
- * @param root The directory that holds `vial/`.
+ * @param root The directory that holds `vial/` and `vial-qmk/`.
  * @param keymapPath The `corne.keymap` file to compare against.
  * @param sofleKeymapPath The `sofle.keymap` file of the wireless Sofle.
  * @param print True to name every wireless-only binding that the comparison
@@ -7678,14 +7827,15 @@ function reportHomeRow(exportPath: string, check: HomeRowCheck): boolean {
  * @returns `EXIT_MATCH` when both wireless keymaps agree with the wired keymap
  *   at every compared position, the two `ADJ` layers agree at every shared
  *   position, a route reaches the Sofle `ADJ`, and the home row mods agree
- *   with the tap-hold settings. `EXIT_DIFFER` when any position differs, when
- *   no route reaches the Sofle `ADJ`, or when a home row mod node differs from
- *   a setting.
+ *   with the tap-hold settings, and each wired hand is right for Chordal Hold.
+ *   `EXIT_DIFFER` when any position differs, when no route reaches the Sofle
+ *   `ADJ`, when a home row mod node differs from a setting, or when a wired
+ *   hand is wrong.
  * @throws If the comparison cannot be made: a directory with no export of this
  *   keyboard, a keymap of another shape, a keycode with no translation, an
  *   export with no valid tap-hold settings, a home row mod node that the
- *   reader cannot find or read. The
- *   caller turns any of these into `EXIT_BROKEN`, which is never `EXIT_DIFFER`:
+ *   reader cannot find or read, a `keyboard.json` that is missing or that the
+ *   reader cannot use. The caller turns any of these into `EXIT_BROKEN`, which is never `EXIT_DIFFER`:
  *   a broken script must not read as parted keymaps.
  */
 function run(root: string, keymapPath: string, sofleKeymapPath: string, print: boolean): number {
@@ -7725,7 +7875,8 @@ function run(root: string, keymapPath: string, sofleKeymapPath: string, print: b
     ),
   }));
   const adj = compareAdj(keymap[ADJ_LAYER], sofle.layers[ADJ_LAYER]);
-  const wiredFirmware: WiredFirmware = { path: join(root, WIRED_KEYBOARD_JSON_PATH), json: undefined };
+  const wiredFirmwarePath = join(root, WIRED_KEYBOARD_JSON_PATH);
+  const wiredFirmware: WiredFirmware = { path: wiredFirmwarePath, json: JSON.parse(read(wiredFirmwarePath)) as unknown };
   const homeRow = checkHomeRowMods(
     exported,
     { path: keymapPath, layers: keymap },
@@ -7737,7 +7888,7 @@ function run(root: string, keymapPath: string, sofleKeymapPath: string, print: b
   const corneMatches = reportCorne(exportPath, keymapPath, corneResults, print);
   const sofleMatches = reportSofle(exportPath, sofleKeymapPath, sofleResults, print);
   const adjMatches = reportAdj(keymapPath, sofleKeymapPath, adj, sofle.adjRoute);
-  const homeRowMatches = reportHomeRow(exportPath, homeRow);
+  const homeRowMatches = reportHomeRow(exportPath, wiredFirmwarePath, homeRow);
   return corneMatches && sofleMatches && adjMatches && homeRowMatches ? EXIT_MATCH : EXIT_DIFFER;
 }
 

@@ -330,8 +330,8 @@ Run a command that gives no `--root` from `~/code/keyboards`:
 | `./scripts/keymap-parity.ts --check --root ~/code/keyboards --keymap PATH` | Compare one Corne keymap file, before it merges |
 | `./scripts/keymap-parity.ts --check --root ~/code/keyboards --sofle-keymap PATH` | Compare one wireless Sofle keymap file, before it merges |
 
-`--root` names the directory that holds `vial/`, `zmk-config-corne/`, and
-`zmk-config-sofle/`. It defaults to the parent directory of the script. The
+`--root` names the directory that holds `vial/`, `zmk-config-corne/`,
+`zmk-config-sofle/`, and `vial-qmk/`. It defaults to the parent directory of the script. The
 child repositories are gitignored, so git puts none of them in a worktree of
 this repository. Give `--root ~/code/keyboards` on each run from a worktree.
 `--keymap` changes the Corne keymap alone, and `--sofle-keymap` changes the
@@ -352,11 +352,14 @@ and `hmr` nodes of `config/homerow-mods.dtsi`, which its keymap includes.
 | 22, Permissive Hold, on, with 23 off | `flavor = "balanced"` |
 | 22 and 23, both off | `flavor = "tap-preferred"` |
 | 24, Retro Tapping, on | `retro-tap` |
-| 26, Chordal Hold, on | `hold-trigger-key-positions` with each key of the other hand and each thumb, and no key of the own hand, and `hold-trigger-on-release` |
+| 26, Chordal Hold, on | `hold-trigger-key-positions` with each key of the other hand and each thumb, and no key of the own hand, and `hold-trigger-on-release`. The wired firmware must give each thumb the hand `*`, and each other key the hand of its half, in `vial-qmk/keyboards/sofle/rev1/keyboard.json` |
 | 27, Flow Tap, 0 | No `global-quick-tap` and no `require-prior-idle-ms` |
 
 Each rule agrees in both directions. A setting that is off in Vial must be off
-in each node too. The flavor is one value that the two switches 22 and 23 give,
+in each node too. The hands of the wired firmware are the exception. QMK reads
+them only when Chordal Hold is on, so the script compares them only then. A key
+with no hand is a difference too, because QMK then guesses the hand from the
+geometry. The flavor is one value that the two switches 22 and 23 give,
 and the flavor of the node must equal it. So `tap-unless-interrupted` never
 agrees. QMK decides Hold On Other Key Press on the press of the next key,
 before the release that Permissive Hold waits for. So setting 23 wins when
@@ -365,15 +368,16 @@ tapping term. QMK and ZMK count those times in different ways, so the values
 do not translate. The on and off state of each rule does.
 
 The home row check is red until the wired Sofle has Permissive Hold and
-Chordal Hold on. [`TODO.md`](TODO.md) gives the steps.
+Chordal Hold on, and the firmware with the hand `*` on each thumb. The old
+firmware gives no hand to any key. [`TODO.md`](TODO.md) gives the steps.
 
 The exit code is the answer, and each code means one thing. The comparisons of
 the wireless Sofle did not change the meaning of a code:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Each comparison matches, a route reaches the Sofle `ADJ`, and each home row mod node agrees with each setting. |
-| 1 | A comparison differs, no route reaches the Sofle `ADJ`, or a home row mod node differs from a setting. The positions and the nodes stand on stderr. |
+| 0 | Each comparison matches, a route reaches the Sofle `ADJ`, each home row mod node agrees with each setting, and each wired hand is right for Chordal Hold. |
+| 1 | A comparison differs, no route reaches the Sofle `ADJ`, a home row mod node differs from a setting, or a wired hand is wrong. The positions, the nodes, and the keys stand on stderr. |
 | 2 | The script could not answer. Bad usage, bad input, or a file it cannot read. |
 
 A caller must be able to tell 1 from 2. Parted keymaps are a keyboard to fix, and
@@ -419,6 +423,10 @@ The script fails closed. Each of these stops the run with exit code 2:
   `/ { behaviors { ... }; };` at the path of a node, in the keymap or in an
   included file, an override of a node that holds it, or a trigger position
   that no `#define` gives.
+- A `keyboard.json` of the wired Sofle firmware that the script cannot read:
+  a missing file, a file that is not JSON, no `layouts`, a first layout that
+  does not hold the 60 cells of the Sofle once each, a key with no matrix of
+  two whole numbers, or a `hand` that is not `L`, `R`, or `*`.
 - An `#include` that names no file in quotes or in angle brackets.
 - An option that carries no value, such as `--root` with nothing after it.
 - An argument that the script does not read: an unknown option, a second mode,

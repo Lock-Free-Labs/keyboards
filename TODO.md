@@ -14,25 +14,46 @@ idle rule. The wired Sofle must get the same rules, or the three keyboards
 behave differently. Until then, `./check-parity.sh` reports each home row node
 of both wireless keyboards as different, and exits 1.
 
-No new firmware is necessary. `vial-qmk/builddefs/build_vial.mk` already
-compiles both settings.
+`vial-qmk/builddefs/build_vial.mk` already compiles both settings. But
+Chordal Hold reads the hand of each key from the firmware, and the old
+`vial-qmk/keyboards/sofle/rev1/keyboard.json` gives no hand to any key. Then QMK
+guesses the hands from the geometry, and it makes each thumb a key of one hand
+only. The wireless keyboards make each thumb a trigger of both hands. So the
+wired Sofle needs new firmware. The branch `chordal-hold-thumbs` of
+`timmattison/vial-qmk` gives each thumb the hand `*`, and gives each other key
+the hand of its half. The parity check reads that file, and it reports each
+wrong or missing hand when Chordal Hold is on.
 
-1. Connect the wired Sofle to the computer with USB.
-2. Open the Vial app, and open the QMK Settings tab.
-3. On the tap-hold page, select Permissive Hold and Chordal Hold. Keep Flow
-   Tap at 0, and keep the tapping term at 250 ms. Keep Hold On Other Key Press
-   and Retro Tapping off.
-4. Save the settings to the keyboard.
-5. Export the layout as `vial/<ISO date>-wired.vil`, for example
-   `vial/2026-10-08-wired.vil`. The parity check reads the newest dated export.
-6. Change the name of the export in the header comment of
-   `zmk-config-sofle/config/sofle.keymap`, and in the "The wired Sofle sets
-   this keymap" section of `zmk-config-corne/NOTES.md`.
-7. Commit the export in `vial/`, and push it.
-8. Run `./check-parity.sh`. It must exit 0.
-9. Do the board test of timmattison/keyboards#11 on the wired Sofle. The
-   checklist is in "The board test after a flash" in
-   `zmk-config-corne/NOTES.md`. Record the counts in the issue.
+The Sofle defines no `EE_HANDS`. So `./build-my-keyboard.sh sofle` takes no
+side, and it builds one file for both halves. The file is
+`sofle_rev1_bertotrackpad_rp2040_ce.uf2` in the `vial-qmk` directory. The build
+does not flash it.
+
+1. Open a pull request from the branch `chordal-hold-thumbs` into `vial` in
+   `timmattison/vial-qmk`, and merge it.
+2. In `vial-qmk`, check out `vial`, and pull.
+3. Run `./build-my-keyboard.sh sofle` in `vial-qmk`.
+4. Disconnect the left half from the computer.
+5. Put the left half into the bootloader. Hold the `BOOT` button, then connect
+   the half to the computer.
+6. Copy the `.uf2` file to the `RPI-RP2` drive. Wait until the drive goes away.
+7. Do steps 4 to 6 again for the right half. It takes the same file.
+8. Connect the wired Sofle to the computer with USB.
+9. Open the Vial app, and open the QMK Settings tab.
+10. On the tap-hold page, select Permissive Hold and Chordal Hold. Keep Flow
+    Tap at 0, and keep the tapping term at 250 ms. Keep Hold On Other Key Press
+    and Retro Tapping off.
+11. Save the settings to the keyboard.
+12. Export the layout as `vial/<ISO date>-wired.vil`, for example
+    `vial/2026-10-08-wired.vil`. The parity check reads the newest dated export.
+13. Change the name of the export in the header comment of
+    `zmk-config-sofle/config/sofle.keymap`, and in the "The wired Sofle sets
+    this keymap" section of `zmk-config-corne/NOTES.md`.
+14. Commit the export in `vial/`, and push it.
+15. Run `./check-parity.sh`. It must exit 0.
+16. Do the board test of timmattison/keyboards#11 on the wired Sofle. The
+    checklist is in "The board test after a flash" in
+    `zmk-config-corne/NOTES.md`. Record the counts in the issue.
 
 ## Flash the new home row mods, and do the board tests
 

@@ -29,9 +29,13 @@ rule is a change to every keyboard that can carry it, not to one keyboard.
 - The wireless Sofle and the wireless Corne keep their home row mods in
   `config/homerow-mods.dtsi`. Keep the two files the same, except the key
   positions. Keep their `tests/hrm-*` cases the same too.
-- The wired Sofle changes only through the Vial GUI. Give me the steps, and
-  ask me to export a new `.vil` file into `vial/`.
+- The keymap and the settings of the wired Sofle change only through the Vial
+  GUI. Give me the steps, and ask me to export a new `.vil` file into `vial/`.
+  A rule that Vial cannot hold, such as the hand of each key for Chordal Hold,
+  changes in `vial-qmk/keyboards/sofle/rev1/keyboard.json`. That change needs a
+  build and a flash. Give me those steps too.
 - Run `./check-parity.sh` after each change. It compares the keymaps of the
   wired Sofle, the wireless Sofle, and the wireless Corne, and the rules of
-  their home row mods. A difference that it reports is a keyboard to bring in
+  their home row mods. It also compares the hand of each key in the firmware of
+  the wired Sofle. A difference that it reports is a keyboard to bring in
   line, not a check to change.
