@@ -101,9 +101,10 @@
  * details, and `zmkBindings` turns a property into bindings. The reader merges
  * no blocks, but the devicetree compiler does. So a block that changes a node
  * that the script reads, from outside the block of that node, stops the run
- * too. The script reads the keymap, the conditional layers, the combos, and
- * each sensor behavior of an encoder. `refuseMerges` gives the forms of such a
- * block.
+ * too. The script reads the keymap, the conditional layers, the combos, each
+ * sensor behavior of an encoder, and the home row mod nodes. For the home row
+ * mod nodes, the refusal covers each file that the reader reads, the keymap and
+ * each file that it includes. `refuseMerges` gives the forms of such a block.
  *
  * Usage:
  *   scripts/keymap-parity.ts --check      Compare, and say only what differs.
@@ -145,8 +146,9 @@
  *       stderr.
  *   2   The script could not answer, so nobody knows whether they match. Bad
  *       usage, a keymap of another shape, a missing or unreadable file, a
- *       block that changes the keymap, the conditional layers, the combos, or
- *       a sensor behavior from outside the block that holds it, a keycode with
+ *       block that changes the keymap, the conditional layers, the combos, a
+ *       sensor behavior, or a home row mod node from outside the block that
+ *       holds it, in the keymap or in an included file, a keycode with
  *       no translation, a layer name that no `#define` gives a number, a layer
  *       number past the last layer, a conditional layer or a combo that the
  *       script cannot read, conditional layers that never settle, a route
@@ -1758,21 +1760,32 @@ interface NodeWords {
  * @param tree The whole keymap file.
  * @param placed The node that the reader reads, with its place.
  * @param words The words that the messages use for the node.
+ * @param files Each file that the reader read, when the reader looks through
+ *   more than one file. The check then covers the blocks of all the files
+ *   together, and each message names the file and the line of the block. By
+ *   default only `tree` is checked, and a message names the line only.
  * @throws If the node is in a reference override, or if another block can
  *   change the node or a node under it. The message names the line of the
  *   block.
  */
-function refuseMerges(tree: Devicetree, placed: PlacedNode, words: NodeWords): void {
+function refuseMerges(tree: Devicetree, placed: PlacedNode, words: NodeWords, files?: readonly ReadFile[]): void {
   const { node, block: home, lineage } = placed;
+  const sources: readonly ReadFile[] = files ?? [{ path: "", tree }];
+  const blocks = sources.flatMap((source) => source.tree.blocks);
+  /** Say where a block stands: the file and the line, or the line alone. */
+  const whereIs = (block: DevicetreeNode): string => {
+    const source = sources.find((candidate) => candidate.tree.blocks.includes(block));
+    return files === undefined || source === undefined ? atLine(block.line) : `${source.path} line ${block.line}`;
+  };
   if (home.name !== ROOT_NAME) {
     throw new Error(
-      `${atLine(home.line)}: the ${words.node} node is in the override ${home.name}, ` +
+      `${whereIs(home)}: the ${words.node} node is in the override ${home.name}, ` +
         `and the reader merges no blocks, so it cannot tell which blocks change the ${words.node}`,
     );
   }
 
   const path = lineage.map(pathName);
-  const roots = tree.blocks.filter((block) => block.name === ROOT_NAME);
+  const roots = blocks.filter((block) => block.name === ROOT_NAME);
   /** What each reference names, for each label that the check must refuse. */
   const refused = new Map<string, string>();
   const refuse = (target: DevicetreeNode, what: string): void => {
@@ -1787,17 +1800,17 @@ function refuseMerges(tree: Devicetree, placed: PlacedNode, words: NodeWords): v
     for (const under of eachNode([child])) refuse(under, what);
   }
 
-  for (const block of tree.blocks) {
+  for (const block of blocks) {
     if (block === home) continue;
     if (block.name === ROOT_NAME && nodesAlong(block, path).length === path.length) {
       throw new Error(
-        `${atLine(block.line)}: another root block holds the ${words.node} node ` +
+        `${whereIs(block)}: another root block holds the ${words.node} node ` +
           `${ROOT_NAME}${path.join(PATH_SEPARATOR)}, ${NO_MERGE}`,
       );
     }
     const what = refused.get(block.name);
     if (what !== undefined) {
-      throw new Error(`${atLine(block.line)}: an override of ${block.name} changes ${what}, ${NO_MERGE}`);
+      throw new Error(`${whereIs(block)}: an override of ${block.name} changes ${what}, ${NO_MERGE}`);
     }
   }
 }
@@ -3441,13 +3454,16 @@ function readHomeRowNode(
  * @param read Reads a file. The tests pass their own.
  * @returns One node for each label, in the order of `HOME_ROW_LABELS`.
  * @throws If a file cannot be read, if no node or more than one node carries
- *   a label, if a block changes a node from outside it, or if a node is not a
+ *   a label, if a block of any file that the reader read changes a node from
+ *   outside it (`refuseMerges` gives the forms), or if a node is not a
  *   hold-tap that the reader can read. A node that nobody read is a comparison
  *   that nobody made.
  */
 export function homeRowNodes(keymapPath: string, read: (path: string) => string): HomeRowNode[] {
   const files = readWithIncludes(keymapPath, read);
   return HOME_ROW_LABELS.map((label) => {
+    // The first check gives a short message for the most common form. The
+    // check of `refuseMerges`, below, covers every other form in every file.
     for (const file of files) {
       const override = file.tree.blocks.find((block) => block.name === `${REFERENCE}${label}`);
       if (override !== undefined) {
@@ -3455,7 +3471,7 @@ export function homeRowNodes(keymapPath: string, read: (path: string) => string)
       }
     }
     const found = files.flatMap((file) =>
-      [...eachNode(file.tree.blocks)].filter((node) => node.label === label).map((node) => ({ file, node })),
+      [...eachPlacedNode(file.tree.blocks)].filter((placed) => placed.node.label === label).map((placed) => ({ file, placed })),
     );
     if (found.length === 0) {
       throw new Error(
@@ -3464,10 +3480,12 @@ export function homeRowNodes(keymapPath: string, read: (path: string) => string)
       );
     }
     if (found.length > 1) {
-      const places = found.map(({ file, node }) => `${file.path} line ${node.line}`);
+      const places = found.map(({ file, placed }) => `${file.path} line ${placed.node.line}`);
       throw new Error(`the label ${label} stands on ${found.length} nodes: ${places.join(", ")}`);
     }
-    const [{ file, node }] = found;
+    const [{ file, placed }] = found;
+    const { node } = placed;
+    refuseMerges(file.tree, placed, { node: `home row mod ${label}` }, files);
     const where = `${file.path} line ${node.line}`;
     return withContext(
       () => readHomeRowNode(label, node, file.tree.defines, where),
@@ -6884,7 +6902,7 @@ function selfTest(): void {
         [KEYMAP_FIXTURE]: keymapFile(),
         [NODES_FIXTURE]: nodesFile(goodLeft, goodRight, '/ {\n    behaviors {\n        hml_node {\n            flavor = "tap-preferred";\n        };\n    };\n};\n'),
       },
-      /\/kb\/config\/nodes\.dtsi line 19: another root block holds the home row mod hml node \/behaviors\/hml_node/,
+      /\/kb\/config\/nodes\.dtsi line 26: another root block holds the home row mod hml node \/behaviors\/hml_node/,
     ],
     [
       "a second root block at the path of a node, in the keymap",
@@ -6906,7 +6924,7 @@ function selfTest(): void {
           "    beh: behaviors {",
         ),
       },
-      /\/kb\/config\/nodes\.dtsi line 19: an override of &beh changes a node that holds the home row mod hml/,
+      /\/kb\/config\/nodes\.dtsi line 26: an override of &beh changes a node that holds the home row mod hml/,
     ],
     [
       "a node inside an override block",

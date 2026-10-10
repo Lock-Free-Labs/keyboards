@@ -408,7 +408,9 @@ The script fails closed. Each of these stops the run with exit code 2:
 - A home row mod node that the script cannot find or read: no node with the
   label `hml` or `hmr` in the keymap or in a file that it includes in quotes,
   a label on two nodes, a node that is not a hold-tap, a block such as
-  `&hml { ... };` that changes a node from outside it, or a trigger position
+  `&hml { ... };` that changes a node from outside it, a second root block
+  `/ { behaviors { ... }; };` at the path of a node, in the keymap or in an
+  included file, an override of a node that holds it, or a trigger position
   that no `#define` gives.
 - An `#include` that names no file in quotes or in angle brackets.
 - An option that carries no value, such as `--root` with nothing after it.
