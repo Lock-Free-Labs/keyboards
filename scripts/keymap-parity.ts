@@ -7517,6 +7517,12 @@ function selfTest(): void {
     "a node that no key binds",
   );
 
+  // The paths of the fake files of the home row mod checks.
+  const CORNE_KEYMAP_FIXTURE = "/c/config/corne.keymap";
+  const CORNE_NODES_FIXTURE = "/c/config/nodes.dtsi";
+  const SOFLE_KEYMAP_FIXTURE = "/s/config/sofle.keymap";
+  const SOFLE_NODES_FIXTURE = "/s/config/nodes.dtsi";
+  const WIRED_JSON_FIXTURE = "/w/keyboard.json";
   // Both keyboards together: the export gives the settings, and each keymap
   // gives its nodes. The Sofle fixture holds the trigger lists of the Corne,
   // which are wrong on the Sofle. So only the Sofle differs, and a check that
@@ -7528,6 +7534,15 @@ function selfTest(): void {
     `#define THUMBS ${listOf(CORNE_SIDES, THUMB_SIDE)}\n` +
     `/ {\n    behaviors {\n${holdTap("hml", goodLeft)}${holdTap("hmr", goodRight)}    };\n};\n`;
   const sofleBase = Array<string>(SOFLE_KEYS).fill("kp X");
+  // The keymap argument of each keyboard, and the four fake files of both.
+  const corneKeyboard = () => ({ path: CORNE_KEYMAP_FIXTURE, layers: { DEF: corneBase() } });
+  const sofleKeyboard = () => ({ path: SOFLE_KEYMAP_FIXTURE, layers: { DEF: sofleBase } });
+  const bothKeyboardFiles = (): Record<string, string> => ({
+    [CORNE_KEYMAP_FIXTURE]: keymapFile(),
+    [CORNE_NODES_FIXTURE]: corneNodes,
+    [SOFLE_KEYMAP_FIXTURE]: keymapFile(),
+    [SOFLE_NODES_FIXTURE]: corneNodes,
+  });
   ["hml LCTRL A", "hml LEFT_ALT S", "hml LEFT_GUI D", "hml LEFT_SHIFT F"].forEach((b, i) => (sofleBase[25 + i] = b));
   ["hmr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr RIGHT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (sofleBase[31 + i] = b));
   // The hand of each wired key, as the firmware source gives it. Each key has
@@ -7542,17 +7557,12 @@ function selfTest(): void {
     else keys[position].hand = hand;
     return keyboardJsonOf(keys);
   };
-  const wiredFirmware: WiredFirmware = { path: "/w/keyboard.json", json: keyboardJsonOf(goodKeys()) };
+  const wiredFirmware: WiredFirmware = { path: WIRED_JSON_FIXTURE, json: keyboardJsonOf(goodKeys()) };
   const both = checkHomeRowMods(
     exportWith(allOn),
-    { path: "/c/config/corne.keymap", layers: { DEF: corneBase() } },
-    { path: "/s/config/sofle.keymap", layers: { DEF: sofleBase } },
-    fakeRead({
-      "/c/config/corne.keymap": keymapFile(),
-      "/c/config/nodes.dtsi": corneNodes,
-      "/s/config/sofle.keymap": keymapFile(),
-      "/s/config/nodes.dtsi": corneNodes,
-    }),
+    corneKeyboard(),
+    sofleKeyboard(),
+    fakeRead(bothKeyboardFiles()),
     wiredFirmware,
   );
   assert.deepEqual(both.settings, ON, "the settings of the export");
@@ -7574,9 +7584,9 @@ function selfTest(): void {
     () =>
       checkHomeRowMods(
         exportWith(allOn),
-        { path: "/c/config/corne.keymap", layers: { DEF: corneBase() } },
-        { path: "/s/config/sofle.keymap", layers: { DEF: sofleBase } },
-        fakeRead({ "/c/config/corne.keymap": keymapFile(), "/c/config/nodes.dtsi": corneNodes }),
+        corneKeyboard(),
+        sofleKeyboard(),
+        fakeRead({ [CORNE_KEYMAP_FIXTURE]: keymapFile(), [CORNE_NODES_FIXTURE]: corneNodes }),
         wiredFirmware,
       ),
     /the wireless Sofle home row mods: \/s\/config\/sofle\.keymap: ENOENT/,
@@ -7680,15 +7690,10 @@ function selfTest(): void {
   // Both checks together: the wired differences come after the node differences.
   const withWiredThumb = checkHomeRowMods(
     exportWith(allOn),
-    { path: "/c/config/corne.keymap", layers: { DEF: corneBase() } },
-    { path: "/s/config/sofle.keymap", layers: { DEF: sofleBase } },
-    fakeRead({
-      "/c/config/corne.keymap": keymapFile(),
-      "/c/config/nodes.dtsi": corneNodes,
-      "/s/config/sofle.keymap": keymapFile(),
-      "/s/config/nodes.dtsi": corneNodes,
-    }),
-    { path: "/w/keyboard.json", json: withHand(53, "L") },
+    corneKeyboard(),
+    sofleKeyboard(),
+    fakeRead(bothKeyboardFiles()),
+    { path: WIRED_JSON_FIXTURE, json: withHand(53, "L") },
   );
   assert.equal(withWiredThumb.differences.length, both.differences.length + 1, "one more difference");
   assert.match(
@@ -7701,15 +7706,10 @@ function selfTest(): void {
     () =>
       checkHomeRowMods(
         exportWith(allOn),
-        { path: "/c/config/corne.keymap", layers: { DEF: corneBase() } },
-        { path: "/s/config/sofle.keymap", layers: { DEF: sofleBase } },
-        fakeRead({
-          "/c/config/corne.keymap": keymapFile(),
-          "/c/config/nodes.dtsi": corneNodes,
-          "/s/config/sofle.keymap": keymapFile(),
-          "/s/config/nodes.dtsi": corneNodes,
-        }),
-        { path: "/w/keyboard.json", json: {} },
+        corneKeyboard(),
+        sofleKeyboard(),
+        fakeRead(bothKeyboardFiles()),
+        { path: WIRED_JSON_FIXTURE, json: {} },
       ),
     /the wired Sofle firmware \/w\/keyboard\.json: the file holds no layouts/,
     "a keyboard.json that the reader cannot use stops the run, and the message names the file",
@@ -7717,15 +7717,14 @@ function selfTest(): void {
 
   // The two JSON files of the run: a read error, or text that is not JSON, must
   // name the file, because the run parses two files.
-  const JSON_FIRMWARE_PATH = "/w/keyboard.json";
   const JSON_EXPORT_PATH = "/v/sofle.vil";
   const jsonFiles = fakeRead({
-    [JSON_FIRMWARE_PATH]: "{",
+    [WIRED_JSON_FIXTURE]: "{",
     [JSON_EXPORT_PATH]: "[",
     "/v/good.vil": '{"layout": [1, 2]}',
   });
   assert.throws(
-    () => readJson(JSON_FIRMWARE_PATH, jsonFiles, WIRED_FIRMWARE_WORDS),
+    () => readJson(WIRED_JSON_FIXTURE, jsonFiles, WIRED_FIRMWARE_WORDS),
     (error: unknown) =>
       error instanceof Error &&
       /^the wired Sofle firmware \/w\/keyboard\.json: .+/.test(error.message) &&
