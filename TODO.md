@@ -19,18 +19,17 @@ Chordal Hold reads the hand of each key from the firmware, and the old
 `vial-qmk/keyboards/sofle/rev1/keyboard.json` gives no hand to any key. Then QMK
 guesses the hands from the geometry, and it makes each thumb a key of one hand
 only. The wireless keyboards make each thumb a trigger of both hands. So the
-wired Sofle needs new firmware. The branch `chordal-hold-thumbs` of
-`timmattison/vial-qmk` gives each thumb the hand `*`, and gives each other key
-the hand of its half. The parity check reads that file, and it reports each
-wrong or missing hand when Chordal Hold is on.
+wired Sofle needs new firmware. The pull request timmattison/vial-qmk#9 gives
+each thumb the hand `*`, and gives each other key the hand of its half. The
+parity check reads that file, and it reports each wrong or missing hand when
+Chordal Hold is on.
 
 The Sofle defines no `EE_HANDS`. So `./build-my-keyboard.sh sofle` takes no
 side, and it builds one file for both halves. The file is
 `sofle_rev1_bertotrackpad_rp2040_ce.uf2` in the `vial-qmk` directory. The build
 does not flash it.
 
-1. Open a pull request from the branch `chordal-hold-thumbs` into `vial` in
-   `timmattison/vial-qmk`, and merge it.
+1. Merge timmattison/vial-qmk#9 into `vial`.
 2. In `vial-qmk`, check out `vial`, and pull.
 3. Run `./build-my-keyboard.sh sofle` in `vial-qmk`.
 4. Disconnect the left half from the computer.
