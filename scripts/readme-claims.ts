@@ -17,8 +17,10 @@
  * come from the README, so a new path arrives at this check with no help from
  * anybody. A file at the root of a repository holds no slash, so the lists must
  * not rely on this check for it. A code span inside a relative link is the one
- * exception: GitHub resolves that link against this repository, so the path
- * must stand beside `README.md`.
+ * exception: GitHub resolves that link against this repository. The span claims
+ * the path of the URL, the file that GitHub opens, and that file must stand
+ * beside `README.md`. The text of the span is a second claim when it names
+ * another file.
  *
  * The parser is the package `mdast-util-from-markdown`. Run `pnpm install` once
  * in the directory that holds `package.json`, before the first run.
@@ -126,7 +128,7 @@
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import assert from "node:assert/strict";
@@ -504,6 +506,12 @@ const CHILD_REPOSITORY = "child";
 /** A path of a wireless list that names a file of the repository that holds `README.md`. */
 const README_REPOSITORY = "readme";
 
+/**
+ * A base for the URL parser, which needs an absolute URL. The `.invalid` TLD is
+ * reserved, so the base never names a real host.
+ */
+const README_LINK_BASE = "https://readme.invalid/";
+
 /** The words that name the repository of the README in a difference. */
 const README_REPOSITORY_NAME = "this repository";
 
@@ -523,7 +531,10 @@ export type Holds = (path: string, repository: PathRepository) => boolean;
 export interface NamedPath {
   /** The line of `README.md` that carries the claim, from 1. */
   readonly line: number;
-  /** The path, as the README writes it, below its repository. */
+  /**
+   * The path below its repository. It is the path as the README writes it in a
+   * code span, or the path that a relative link opens.
+   */
   readonly path: string;
   /** The repository whose tree must hold the path. */
   readonly repository: PathRepository;
@@ -1054,9 +1065,11 @@ function placed(node: Nodes): PlacedNode {
  *
  * A path names a file of the child repository of the keyboard. A code span
  * inside a relative link is the exception. GitHub resolves that link against
- * the repository that holds `README.md`, so the path names a file of that
- * repository. `resolvesInReadme` gives the rule for each form of URL. Each form
- * of link counts: an inline link, and a full, a collapsed, or a shortcut
+ * the repository that holds `README.md`. The span claims the path of the URL,
+ * the file that GitHub opens, in that repository. `linkedPath` removes the
+ * fragment and the query. The text of the span is a second claim when it names
+ * another file. `resolvesInReadme` gives the rule for each form of URL. Each
+ * form of link counts: an inline link, and a full, a collapsed, or a shortcut
  * reference. The definition of a reference can stand anywhere in the README.
  *
  * The list comes from the README, so a new path (a word with a slash) arrives
@@ -1074,7 +1087,8 @@ function placed(node: Nodes): PlacedNode {
  *   lists with no path of the child repository. Each one of those checks
  *   nothing in the child repository, and it reports clean for that reason. It
  *   also throws when a code span of a list wraps to the next line, because a
- *   path that the author split by chance goes unchecked.
+ *   path that the author split by chance goes unchecked. It also throws when
+ *   the URL of a relative link holds a percent escape that does not decode.
  */
 export function parseWirelessPaths(readme: string, keyboard: ZmkKeyboard): NamedPath[] {
   if (markdownParser instanceof Error) throw markdownParser;
@@ -1113,27 +1127,27 @@ export function parseWirelessPaths(readme: string, keyboard: ZmkKeyboard): Named
   define(document);
 
   let lists = 0;
-  const spans: { readonly span: PlacedNode; readonly repository: PathRepository }[] = [];
-  // Depth first, so the spans stand in the order of the README. A link gives
-  // its repository to each span below it.
-  const visit = (node: Nodes, inList: boolean, repository: PathRepository): void => {
+  const spans: { readonly span: PlacedNode; readonly link: string | undefined }[] = [];
+  // Depth first, so the spans stand in the order of the README. A relative
+  // link gives its URL to each span below it. Links do not nest.
+  const visit = (node: Nodes, inList: boolean, link: string | undefined): void => {
     const insideList = inList || node.type === "list";
     const url =
       node.type === "link" ? node.url : node.type === "linkReference" ? definitions.get(node.identifier) : undefined;
-    const holder = resolvesInReadme(url) ? README_REPOSITORY : repository;
+    const holder = url !== undefined && resolvesInReadme(url) ? url : link;
     if (node.type === "list") lists += 1;
-    if (node.type === "inlineCode" && insideList) spans.push({ span: placed(node), repository: holder });
+    if (node.type === "inlineCode" && insideList) spans.push({ span: placed(node), link: holder });
     if ("children" in node) {
       for (const child of node.children) visit(child, insideList, holder);
     }
   };
-  for (const node of section) visit(node, false, CHILD_REPOSITORY);
+  for (const node of section) visit(node, false, undefined);
 
   if (lists === 0) {
     throw new Error(`${README_NAME} line ${headingLine}: the ${keyboard.title} section has no list below it`);
   }
   const found: NamedPath[] = [];
-  for (const { span, repository } of spans) {
+  for (const { span, link } of spans) {
     const { start, end } = span.position;
     if (start.line !== end.line) {
       throw new Error(
@@ -1141,8 +1155,17 @@ export function parseWirelessPaths(readme: string, keyboard: ZmkKeyboard): Named
           "keep each code span on one line",
       );
     }
-    const path = span.type === "inlineCode" ? pathClaimOf(span.value) : undefined;
-    if (path !== undefined) found.push({ line: start.line, path, repository });
+    const own = span.type === "inlineCode" ? pathClaimOf(span.value) : undefined;
+    if (link === undefined) {
+      if (own !== undefined) found.push({ line: start.line, path: own, repository: CHILD_REPOSITORY });
+      continue;
+    }
+    const opened = linkedPath(link, start.line);
+    found.push({ line: start.line, path: opened, repository: README_REPOSITORY });
+    // The text of the span is a claim too, when it names another file.
+    if (own !== undefined && posix.normalize(own).replace(/^\/+/, "") !== opened) {
+      found.push({ line: start.line, path: own, repository: README_REPOSITORY });
+    }
   }
   if (!found.some((claim) => claim.repository === CHILD_REPOSITORY)) {
     throw new Error(
@@ -1483,6 +1506,27 @@ export function compareTwoFileSection(
     });
   }
   return differences;
+}
+
+/**
+ * Give the file that GitHub opens for a relative link of the README.
+ *
+ * The URL parser removes the fragment and the query, and it resolves `./` and
+ * `../`. A leading slash means the root of the repository, so it goes away. The
+ * percent escapes decode.
+ *
+ * @param url The URL of a relative link, as the README writes it.
+ * @param line The line of the link, for the message of an error.
+ * @returns The path of the file below the repository that holds `README.md`.
+ * @throws If a percent escape of the URL does not decode.
+ */
+function linkedPath(url: string, line: number): string {
+  const path = new URL(url, README_LINK_BASE).pathname.replace(/^\/+/, "");
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    throw new Error(`${README_NAME} line ${line}: the link ${url} holds a percent escape that does not decode`);
+  }
 }
 
 /**

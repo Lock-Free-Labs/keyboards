@@ -464,8 +464,10 @@ first word is the claim, and only when that word passes the same rules. So
 `./scripts/flash.ts --status` claims `./scripts/flash.ts`, and
 `git -C zmk-config-sofle status` claims nothing, because `git` holds no slash.
 A backticked word inside a relative link is a claim about this repository,
-because GitHub resolves that link against this repository. So the link to
-`scripts/bump-zmk.ts` in the Sofle list must name a file beside this README. The
+because GitHub resolves that link against this repository. The claim is the path
+of the URL, the file that GitHub opens, with no `#fragment` and no `?query`. The
+word is a second claim when it names another file. So the link to
+`scripts/bump-zmk.ts` in the Sofle list must open a file beside this README. The
 script reads an inline link and each form of reference. A link with a scheme, a
 link that starts with `//` or `#`, and an empty link leave the word a claim
 about the repository of the section. The `<` keeps
