@@ -1,27 +1,18 @@
 # Notes on this setup
 
-These are my notes, not the vendor ones. `README.md` came from KeyboardHoarders,
-and it is not mine. Read this file instead. This file records what my wireless
-Sofle actually is, and why.
+These are my notes, not the vendor ones. `README.md` came from KeyboardHoarders.
+Only its flash lines and its lines about the trackpad gestures are mine. The
+flash lines point to this file. Read this file instead. This file records what
+my wireless Sofle actually is, and why.
 
-Six parts of `README.md` are wrong for this keyboard:
+Three parts of `README.md` are wrong for this keyboard:
 
-- The flash procedure flashes `settings_reset` to both halves first. Do that
-  only one time, for the switch of the central half. See
-  [Procedure: switch the central half to the right half](#procedure-switch-the-central-half-to-the-right-half).
-  For a normal flash, see [Procedure: flash the right half](#procedure-flash-the-right-half).
-- Steps 4 and 5 of the flash procedure name a `nice_view` file for displays.
-  This keyboard has no displays, and `build.yaml` builds no `nice_view` file.
-  See [Build targets](#build-targets).
 - The Keymap image shows the vendor layers and the vendor combos. This port
   replaces them. See [The layers](#the-layers). To see the keymap of a
   firmware as an image, see
   [Procedure: see the keymap of a firmware](#procedure-see-the-keymap-of-a-firmware).
 - The trackpad section gives RDY on D0. The vendor confirmed D4 on 2026-09-29.
   See [The trackpad](#the-trackpad).
-- The trackpad section says that swipe and zoom send the Windows and Linux
-  shortcuts by default. This port makes the macOS shortcuts the default. See
-  [The trackpad gestures send macOS shortcuts](#the-trackpad-gestures-send-macos-shortcuts).
 - The Bluetooth image shows the vendor `ADJUST` layer, with 5 profiles on the
   number row and an `EP TOG` key. This port has 3 profiles on the bottom row of
   `ADJ`, and no `EP TOG` key. See
@@ -1354,7 +1345,7 @@ the bootloader of a half that runs it.
 | Right | The `bootloader` key of `ADJ`, or double-tap the reset button of the right half. After a flash of `settings_reset`, only the reset button. |
 | Left | Double-tap the reset button of the left half. The `bootloader` key cannot reach it. |
 
-The reset button of each half is on its inner side, as the vendor README says.
+The reset button of each half is on its inner side.
 A double-tap of the reset button opens the `NICENANO` drive of that half.
 
 ## Procedure: flash the right half
@@ -1411,21 +1402,25 @@ CONNECT ONE HALF AT A TIME, AND FLASH `sofle_right` TO THE RIGHT HALF ONLY.
 4. Hold `NAV`, then hold the right inner thumb key, to reach `ADJ`. Press the
    `/` position key. The right half restarts into its bootloader. If the key
    does not work, double-tap the reset button of the right half.
-5. Wait for the `NICENANO` drive to appear.
-6. Copy the right file to that drive:
+5. Flash the right file, and record the flash:
 
    ```sh
-   cp firmware/latest/sofle_right.uf2 /Volumes/NICENANO/
+   ./scripts/flash.ts right
    ```
 
-7. Wait for the drive to close. macOS can show a message that the disk did not
-   eject correctly. Ignore it.
-8. Wait for the right half to restart and to connect to the left half.
-9. For a move of the ZMK pin or a change of the radio options in `sofle.conf`,
+   The tool waits for the `NICENANO` drive, copies
+   `firmware/latest/sofle_right.uf2` to it, and waits for the drive to close.
+   Then it adds a row to [the flash log](#the-flash-log). macOS can show a
+   message that the disk did not eject correctly. Ignore it.
+6. Wait for the right half to restart and to connect to the left half.
+7. For a move of the ZMK pin or a change of the radio options in `sofle.conf`,
    flash the left half now. Otherwise, do
    [the tests after the flash](#the-tests-after-the-flash).
 
 The computer keeps its pairing.
+
+To flash a build other than `firmware/latest`, add `--firmware` and the name of
+its directory, for example `./scripts/flash.ts right --firmware last-known-good`.
 
 ## Procedure: flash the left half
 
@@ -1447,17 +1442,18 @@ CONNECT ONE HALF AT A TIME, AND FLASH `sofle_left` TO THE LEFT HALF ONLY.
 2. Turn on both halves.
 3. Connect the left half to the computer with a USB cable.
 4. Double-tap the reset button of the left half.
-5. Wait for the `NICENANO` drive to appear.
-6. Copy the left file to that drive:
+5. Flash the left file, and record the flash:
 
    ```sh
-   cp firmware/latest/sofle_left.uf2 /Volumes/NICENANO/
+   ./scripts/flash.ts left
    ```
 
-7. Wait for the drive to close. Ignore a message that the disk did not eject
-   correctly.
-8. Wait for the left half to restart and to connect to the right half.
-9. Do [the tests after the flash](#the-tests-after-the-flash).
+   The tool waits for the `NICENANO` drive, copies
+   `firmware/latest/sofle_left.uf2` to it, and waits for the drive to close.
+   Then it adds a row to [the flash log](#the-flash-log). Ignore a message
+   that the disk did not eject correctly.
+6. Wait for the left half to restart and to connect to the right half.
+7. Do [the tests after the flash](#the-tests-after-the-flash).
 
 ## Procedure: switch the central half to the right half
 
@@ -1477,36 +1473,39 @@ CONNECT ONE HALF AT A TIME. FLASH EACH FILE TO ITS OWN HALF ONLY.
    timmattison/keyboards#15. Its `MANIFEST.md` names the commit.
 2. On each computer, remove `SofleWireless` from the Bluetooth devices.
 3. Connect the right half to the computer with a USB cable.
-4. Double-tap the reset button of the right half. Wait for the `NICENANO` drive.
-5. Copy the reset file to that drive:
+4. Double-tap the reset button of the right half.
+5. Flash the reset file to the right half, and record the flash:
 
    ```sh
-   cp firmware/latest/settings_reset.uf2 /Volumes/NICENANO/
+   ./scripts/flash.ts right --settings-reset
    ```
 
-6. Wait for the drive to close. Disconnect the right half.
+6. When the tool shows the flash, disconnect the right half.
 7. Connect the left half to the computer with a USB cable.
-8. Double-tap the reset button of the left half. Wait for the `NICENANO` drive.
-9. Copy `settings_reset.uf2` to that drive, with the same command as in step 5.
-10. Wait for the drive to close. Disconnect the left half.
-11. Connect the right half. Double-tap its reset button. Wait for the
-    `NICENANO` drive.
-12. Copy the right file to that drive:
+8. Double-tap the reset button of the left half.
+9. Flash the reset file to the left half, and record the flash:
+
+   ```sh
+   ./scripts/flash.ts left --settings-reset
+   ```
+
+10. When the tool shows the flash, disconnect the left half.
+11. Connect the right half. Double-tap its reset button.
+12. Flash the right file, and record the flash:
 
     ```sh
-    cp firmware/latest/sofle_right.uf2 /Volumes/NICENANO/
+    ./scripts/flash.ts right
     ```
 
-13. Wait for the drive to close. Disconnect the right half.
-14. Connect the left half. Double-tap its reset button. Wait for the `NICENANO`
-    drive.
-15. Copy the left file to that drive:
+13. When the tool shows the flash, disconnect the right half.
+14. Connect the left half. Double-tap its reset button.
+15. Flash the left file, and record the flash:
 
     ```sh
-    cp firmware/latest/sofle_left.uf2 /Volumes/NICENANO/
+    ./scripts/flash.ts left
     ```
 
-16. Wait for the drive to close. Disconnect the left half.
+16. When the tool shows the flash, disconnect the left half.
 17. Wait about 10 seconds, so that the halves find each other.
 18. Pair the computer with `SofleWireless`. The keyboard starts on profile 0.
 19. For each other computer, hold `NAV`, then hold the right inner thumb key, to
@@ -1518,15 +1517,133 @@ If the left keys do not type after step 18, the halves did not connect. Do steps
 3 to 16 again.
 
 To go back to a firmware from before timmattison/keyboards#15, do this procedure
-with the files of that build. In those builds, the left half is the central
-half. Never run a half of each era together: the two halves then have the same
-role, and they never connect.
+with the files of that build. Add `--firmware` and the name of its directory to
+each `./scripts/flash.ts` command, for example
+`./scripts/flash.ts right --firmware 6ff5669`. In those builds, the left half is
+the central half. Never run a half of each era together: the two halves then
+have the same role, and they never connect.
 
 | Build | Directory |
 | --- | --- |
 | `main` at `96964e1` (#5), the last build before the switch | `firmware/2026-10-02-96964e1/` in the main checkout. Run 37062518737 built it. Do not use `./scripts/get-firmware.ts --branch main` for this build. After the switch merges, the newest `main` holds the switch. |
 | ZMK `v0.3` at `6ff5669` | `firmware/6ff5669/`. [Get the firmware](#procedure-get-the-firmware) gives the command that writes it. |
 | The vendor keymap | `firmware/2d3502e-vendor/`. Its left file is `sofle_left nice_view_adapter nice_view-nice_nano_v2-zmk.uf2`. |
+
+`firmware/6ff5669/` and `firmware/2d3502e-vendor/` have no `MANIFEST.md`. The
+tool finds the file of each half by the start of the name that ZMK wrote, and
+the row says `no manifest` in place of the commit.
+
+## The flash log
+
+`firmware/flash-log.md` records each flash of each half. Each row gives the UTC
+time, the half, the image, the firmware directory, the commit of the build, the
+SHA-256 of the file, and the source of the row. The last row of a half shows
+the firmware that the half runs now. The two halves often run different builds,
+because most changes need a flash of the right half only.
+
+`./scripts/flash.ts` adds a row after each flash. It adds each row at the end
+of the table, and it never changes a row. It does not commit the log. Commit
+`firmware/flash-log.md` after each flash.
+
+Each checkout of the repository has its own copy of the log. A flash in a
+worktree records its row on the branch of that worktree. The row reaches `main`
+when that branch merges. Until then, the log of a different worktree does not
+show the flash. `--status` reads the logs of the other worktrees and warns about
+this case.
+
+### Read the log
+
+Run `./scripts/flash.ts --status`. It shows the last row of each half:
+
+```text
+left   2026-10-09  sofle_left  2026-10-09-8b50040  8b50040  by hand
+right  2026-10-09  sofle_right  2026-10-09-8b50040  8b50040  by hand
+```
+
+It also gives a warning for each of these conditions:
+
+| Warning | What to do |
+| --- | --- |
+| The log has no row for a half. | Add a row for that half with `--already-flashed`. See [Add a row for a flash that the tool did not do](#add-a-row-for-a-flash-that-the-tool-did-not-do). |
+| A half runs `settings_reset`. That half runs no keymap. | Flash the firmware of that half. |
+| The halves run builds with different ZMK pins. The tool reads the pin from `config/west.yml` at the commit of each build. | Flash both halves from one build. "Never run the two halves on different ZMK commits." See [ZMK and Zephyr versions](#zmk-and-zephyr-versions). |
+| The ZMK pin of a half is not known. A build with no manifest names no commit, and a commit that this checkout does not hold gives no `config/west.yml`. | Run `git fetch`, or make sure by hand that both halves run the same ZMK commit. |
+| `firmware/latest` is newer than the build on a half. | Flash that half if it needs the newer build. The left half often runs an older build, and that is correct when the change acts on the right half only. |
+| A half does not run `firmware/last-known-good`. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, move the link to that build. |
+| The flash log of a different worktree holds a newer row of a half. The warning names the worktree, its branch, and the row. | Merge that branch, or run `./scripts/flash.ts --status` in that worktree. |
+| The flash log of a different worktree does not parse. | Fix that log in its own checkout. See "A flash log line does not parse" in [When the tool stops](#when-the-tool-stops). |
+| `--status` cannot list the worktrees of the repository. | Git failed. The message tells why. |
+
+The tool never moves `firmware/last-known-good`. A flash does not prove that a
+build works. The tests after the flash do. Move the link by hand:
+
+```sh
+ln -sfn 2026-10-09-8b50040 firmware/last-known-good
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | No warning. |
+| 1 | At least one warning. |
+| 2 | The tool cannot read the log, or a build that a link points at. The message tells why. |
+
+### Add a row for a flash that the tool did not do
+
+A flash with `cp`, with the Finder, or on a different computer leaves no row.
+Add the row with `--already-flashed`. The tool copies nothing, and the source of
+the row is `by hand`:
+
+```sh
+./scripts/flash.ts right --already-flashed --firmware 2026-10-09-8b50040
+```
+
+- Name the half, as for a flash. Add `--settings-reset` for a flash of
+  `settings_reset.uf2`.
+- Name the build with `--firmware`. Without it, the tool uses `firmware/latest`.
+- The time of the row is now. For an earlier flash, add `--flashed-at` with the
+  UTC date or time, for example `--flashed-at 2026-10-09` or
+  `--flashed-at 2026-10-09T14:30:00Z`. The tool refuses a time in the future,
+  and a time before any row of the same half. Thus the last row of a half
+  always shows its newest flash.
+
+The tool calculates the SHA-256 of the file in the build directory, and it does
+the same check of the manifest as for a flash. The row records that file, not
+the file on the half. Thus name the directory that holds the file that went to
+the half.
+
+The first two rows of the log come from this command, with
+`--flashed-at 2026-10-09`. On 2026-10-09 the owner
+said that the board runs `firmware/last-known-good`, which is
+`2026-10-09-8b50040`. The time of that flash is not known, thus the rows give
+the date only.
+
+### When the tool stops
+
+The tool writes a row only after the drive closes. When it stops, the log does
+not change, and it exits with code 2.
+
+| Message | Cause | What to do |
+| --- | --- | --- |
+| The file does not agree with its manifest | The SHA-256 of the file differs from the value in `MANIFEST.md`. The file is a firmware of unknown origin. | Do not flash the file. Git tracks `firmware/`, thus `git restore firmware/<directory>` gives back the file of the commit. Else get the firmware again with `./scripts/get-firmware.ts`. |
+| More than one drive starts with `NICENANO` | Two halves are in the bootloader, or macOS kept an old mount point. macOS gives the second drive a name such as `NICENANO 1`. | Disconnect one half. Look in `/Volumes` for an old `NICENANO` directory. |
+| No drive that starts with `NICENANO` appeared | The half did not open its drive in 60 seconds. | Double-tap the reset button of the half, and run the tool again. |
+| The drive has no `INFO_UF2.TXT` | A directory named `NICENANO` is in `/Volumes`, but it is not an open bootloader drive. | Find the half, double-tap its reset button, and run the tool again. |
+| The drive did not close after the copy | The drive stayed open for 30 seconds after the copy. The half did not take the file. | Double-tap the reset button, and run the tool again. |
+| The copy failed | The write to the drive failed. The half can have taken part of the file. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, add a row with `--already-flashed`. Else flash again. |
+| The half took the file, but the script cannot write the row | The write to `firmware/flash-log.md` failed after the drive closed, for example because the disk is full. The half runs the new firmware. | Correct the cause, then run the command that the message gives. It adds the row with `--already-flashed` and the time of the flash. |
+| A flash log line does not parse | A person changed `firmware/flash-log.md` by hand. A merge of two branches can also put the rows of a half out of time order. | Fix the line. Put the rows of each half in time order, or restore the file with git. The tool refuses to flash a half that it cannot record. |
+| The script cannot write the log | `firmware/flash-log.md`, or `firmware/` when the log does not exist, does not let the user write. | Make it writable, for example `chmod u+w firmware/flash-log.md`, and run the tool again. |
+| The clock time is earlier than a row of the half | The clock of the computer is wrong. Or a row came from a computer with a clock that was ahead. | If the clock of the computer is wrong, correct the clock. If the clock is correct, wait until the clock passes the time that the message names, and run the tool again. Do not change the row. A row of a half cannot stand before an earlier row. The last row of a half must show its newest flash. |
+
+The tool waits for `INFO_UF2.TXT` on the drive. The UF2 standard puts this file
+on each bootloader drive, and the file also shows that macOS completed the
+mount. Nobody has seen the tool flash this board yet. If an open drive of this
+board shows no `INFO_UF2.TXT`, flash with `cp`, add a row with
+`--already-flashed`, and open an issue.
+
+Run `./scripts/flash.ts --self-test` to run the tests of the tool. They use a
+temporary directory for the drive and for `firmware/`. They never touch
+`/Volumes` or the `firmware/` of the checkout.
 
 ## The tests after the flash
 
@@ -1730,6 +1847,7 @@ The commit messages and the issues of timmattison/keyboards are the record.
 | The 1M PHY, timmattison/keyboards#20 | Turn off the 2M PHY on both halves with `CONFIG_BT_CTLR_PHY_2M=n`. The change gives about 3 dB more margin on the link between the halves. A leg between the halves delayed the keys of the left half, and they came out after the keys of the right half. Name the PHY, not `CONFIG_ZMK_BLE_EXPERIMENTAL_CONN`. Test each half with a build case that reads `zephyr/.config`. Flash both halves, the right half first, with no `settings_reset`. |
 | The keymap image, timmattison/keyboards#18 | Show the keymap of a firmware with `scripts/keymap-image.ts`. Find the commit through `MANIFEST.md`, because a `.uf2` file holds no readable keymap and no commit. Draw with keymap-drawer `0.23.0` through `uvx`, with the label map `keymap-drawer.yaml`, in light mode. When two commits give the same file, accept the match only if their keymaps are the same. |
 | The home row mods, timmattison/keyboards#10 and #11 | Remove the idle rule from each home row key, so that "why?" and the `L`+`;` chord work directly after a letter. Use the `balanced` flavor, with the keys of the other hand and the thumbs as trigger positions, and `hold-trigger-on-release`. Move the ZMK pin to the fork timmattison/zmk, whose fix counts only the release of a key that went down after the home row key. Replace `hm` with `hml` and `hmr`, and move them into `config/homerow-mods.dtsi`. Test the timing with `tests/hrm-*`, which run the real ZMK hold-tap code. Make the same change on the wireless Corne. Flash both halves, the right half first, because the ZMK pin moves. |
+| The flash log, timmattison/keyboards#24 | Flash each half with `scripts/flash.ts`. The copy and the record are one step, thus no flash leaves no record. Record each flash as one row at the end of `firmware/flash-log.md`. The row gives the SHA-256 of the file, because that value names the file exactly. Compare the file with `MANIFEST.md` before the copy, and write the row only after the drive closes. A person names the half, because both halves open a drive with the same name. Each checkout keeps its own log, and a flash records its row on the branch of its checkout. `--status` gives a warning when a different worktree holds a newer row of a half. The parser refuses rows of a half that stand out of time order. `--status` gives a warning when the halves run different ZMK pins. The tool never moves `firmware/last-known-good`, and it never commits the log. |
 
 Each change merges into `main` as one commit, so this table names the issue of
 each change and no commit of its branch. `git log --oneline 2d3502e..main`

@@ -23,11 +23,12 @@ jobs:
           version: "0.9.13"
           enable-cache: false
 
-      # This job runs the self-tests of get-firmware.ts, firmware-test.ts, and
-      # keymap-image.ts. It runs no download and no Docker. A download needs the
-      # API, a token, and a disk. A broken script is what this job catches. The
-      # self-test of firmware-test.ts holds the mutation tests. They make an
-      # empty tests directory and an empty snapshot fail.
+      # This job runs the self-tests of get-firmware.ts, firmware-test.ts,
+      # keymap-image.ts, and flash.ts. It runs no download, no Docker, and no
+      # flash. A download needs the API, a token, and a disk. A broken script is
+      # what this job catches. The self-test of firmware-test.ts holds the
+      # mutation tests. They make an empty tests directory and an empty
+      # snapshot fail.
       - name: Test get-firmware.ts
         run: npx --yes tsx scripts/get-firmware.ts --self-test
 
@@ -39,6 +40,11 @@ jobs:
       # because this machine has no terminal that shows images.
       - name: Test keymap-image.ts
         run: npx --yes tsx scripts/keymap-image.ts --self-test
+
+      # The self-test of flash.ts makes a temporary directory for the drive and
+      # for firmware/. It never touches /Volumes or the firmware/ of the checkout.
+      - name: Test flash.ts
+        run: npx --yes tsx scripts/flash.ts --self-test
 
   # This job does not wait for the tests of the scripts. A red test of a script
   # must never stop me from getting firmware. scripts/get-firmware.ts obeys the
