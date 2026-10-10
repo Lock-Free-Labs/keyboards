@@ -414,8 +414,8 @@ two-file count is a claim about `vial-qmk`, `zmk-config-corne`, and
 `zmk-config-sofle`. The paths of the lists of the wireless Corne section are
 claims about `zmk-config-corne`. The paths of the lists of the wireless Sofle
 section are claims about `zmk-config-sofle`. A path is a backticked word with a
-slash. This script parses the README as CommonMark, as GitHub renders it, and it compares
-every path against the tree.
+slash. This script parses the README as CommonMark, as GitHub renders it, and it
+compares every path against the tree.
 
 It reads the `vial` branch of `vial-qmk` through a detached worktree of its own,
 so it changes nothing in `vial-qmk`. It compiles no firmware. It puts a fake
@@ -460,16 +460,17 @@ first word is the claim, and only when that word passes the same rules. So
 `./scripts/flash.ts --status` claims `./scripts/flash.ts`, and
 `git -C zmk-config-sofle status` claims nothing, because `git` holds no slash.
 The `<` keeps `firmware/<date>-<short hash>/` out, because the first word of
-that span is a template and no file carries it. The board name `nice_nano@2.0.0//zmk` holds a slash, and the two
-other marks keep it out. The `@` comes before the revision of a board, and a
-path holds no empty segment. A section with no list, and lists with no path,
-both stop the run. A code span of a list that wraps to the next line stops the
-run as well. A fenced code block holds no claim, because a `#` line or a `- `
-line inside one is code. So a new backticked word with a slash in a list of
-those sections never goes unchecked. A file at the root of a repository, such
-as `build.yaml`, holds no slash, and the script does not check it. The link to
-`NOTES.md` below the list goes unchecked as well. A section that is absent also
-stops the run, so a missing Sofle section never reads as clean.
+that span is a template and no file carries it. The board name
+`nice_nano@2.0.0//zmk` holds a slash, and the two other marks keep it out. The
+`@` comes before the revision of a board, and a path holds no empty segment. A
+section with no list, and lists with no path, both stop the run. A code span of
+a list that wraps to the next line stops the run as well. A fenced code block
+holds no claim, because a `#` line or a `- ` line inside one is code. So a new
+backticked word with a slash in a list of those sections never goes unchecked.
+A file at the root of a repository, such as `build.yaml`, holds no slash, and
+the script does not check it. The link to `NOTES.md` below the list goes
+unchecked as well. A section that is absent also stops the run, so a missing
+Sofle section never reads as clean.
 
 An argument that the script does not read stops the run with exit code 2, as
 in `keymap-parity.ts`. A misspelled `--branchh main` thus stops the run and
