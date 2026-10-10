@@ -215,10 +215,10 @@ export function commitHash(text: string): CommitHash {
 }
 
 /**
- * Shorten a ref for a message. A full hash gives its first 7 characters, and a
+ * Shorten a ref for a message. A full hash gives its first 7 characters, and
  * each other ref stays as it is.
  *
- * @param ref A full hash, a branch name, or a tag.
+ * @param ref A full hash, an abbreviated hash, a branch name, or a tag.
  * @returns The text that a message shows.
  */
 export function shortRef(ref: string): string {
