@@ -288,8 +288,8 @@ const EMPTY_SEGMENT = PATH_SEPARATOR.repeat(2);
 /** The mark that gives the revision of a Zephyr board name, and no path. */
 const REVISION_MARK = "@";
 
-/** The mark that makes a code span a command: a space, a tab, or a line end. */
-const COMMAND_MARK = /\s/;
+/** The mark that makes a code span a command: a run of spaces, tabs, or line ends. */
+const COMMAND_MARK = /\s+/;
 
 /** The start of a URL that names its scheme, such as `https:` or `mailto:`. */
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
@@ -976,13 +976,14 @@ function namesPath(token: string): boolean {
  * word passes `namesPath`. So the program that a command runs gets a check. The
  * command `git -C zmk-config-sofle status` gives no claim, because `git` holds
  * no slash. The template `firmware/<date>-<short hash>/` gives no claim, because
- * its first word holds a `<`.
+ * its first word holds a `<`. Whitespace at the start or the end of the span is
+ * no word, because CommonMark keeps it in some spans.
  *
  * @param value The text of the code span, without the backticks.
  * @returns The path that the span claims, or undefined when it claims none.
  */
 function pathClaimOf(value: string): string | undefined {
-  const word = COMMAND_MARK.test(value) ? value.split(COMMAND_MARK)[0] : value;
+  const word = value.trim().split(COMMAND_MARK)[0];
   return namesPath(word) ? word : undefined;
 }
 
