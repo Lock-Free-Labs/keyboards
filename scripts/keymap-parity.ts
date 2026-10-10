@@ -90,13 +90,13 @@
  *   key of the other hand and each thumb key, and no key of its own hand. The
  *   keys that bind a node give its hand, and `SOFLE_MATRIX_ORDER` gives the
  *   hand of each position, so a wrong number in a list cannot pass.
- * - Chordal Hold on the wired Sofle also needs the right firmware. QMK reads the
- *   hand of each key from `vial-qmk/keyboards/sofle/rev1/keyboard.json`. Each
- *   thumb must have the hand `*`, because a thumb is a trigger of both hands on
- *   the wireless keyboards. Each other key must have the hand of its half. A key
- *   with no hand is a difference too, because QMK then guesses the hand from the
- *   geometry. With Chordal Hold off, QMK does not read the hands, so the script
- *   compares none.
+ * - Chordal Hold on the wired Sofle also needs the right firmware. QMK reads
+ *   the hand of each key from `vial-qmk/keyboards/sofle/rev1/keyboard.json`.
+ *   Each thumb must have the hand `*`, because a thumb is a trigger of both
+ *   hands on the wireless keyboards. Each other key must have the hand of its
+ *   half. A key with no hand is a difference too, because QMK then guesses the
+ *   hand from the geometry. With Chordal Hold off, QMK does not read the hands,
+ *   so the script compares none.
  *
  * The script compares no millisecond value: not the tapping term, and not the
  * quick tap term. QMK and ZMK count those times in different ways, so the
@@ -127,8 +127,9 @@
  * heading. Each line of differences on stderr names its keyboard. For the
  * wireless Sofle, an encoder direction counts as a position, with a name such
  * as `enc L cw`. The comparison of the two `ADJ` layers comes after the
- * wireless Sofle, under its own heading. Each of its lines of differences starts with `Sofle ADJ`, and
- * it names the binding of the Corne and the binding of the Sofle. The route to
+ * wireless Sofle, under its own heading. Each of its lines of differences
+ * starts with `Sofle ADJ`, and it names the binding of the Corne and the
+ * binding of the Sofle. The route to
  * the Sofle `ADJ` follows on stdout, as the key or the conditional layer that
  * turns `ADJ` on. When no route exists, one line on stderr says so. The check
  * of the home row mods comes last, under its own heading. It gives the five
@@ -142,7 +143,8 @@
  *
  *   --root DIR            The directory that holds `vial/`,
  *                         `zmk-config-corne/`, `zmk-config-sofle/`, and
- *                         `vial-qmk/`. It defaults to the parent directory of this script.
+ *                         `vial-qmk/`. It defaults to the parent directory
+ *                         of this script.
  *   --keymap FILE         One `corne.keymap` file, instead of the one under
  *                         `--root`.
  *   --sofle-keymap FILE   One `sofle.keymap` file of the wireless Sofle,
@@ -7834,9 +7836,10 @@ function reportHomeRow(exportPath: string, firmwarePath: string, check: HomeRowC
  * @throws If the comparison cannot be made: a directory with no export of this
  *   keyboard, a keymap of another shape, a keycode with no translation, an
  *   export with no valid tap-hold settings, a home row mod node that the
- *   reader cannot find or read, a `keyboard.json` that is missing or that the
- *   reader cannot use. The caller turns any of these into `EXIT_BROKEN`, which is never `EXIT_DIFFER`:
- *   a broken script must not read as parted keymaps.
+ *   reader cannot find or read, or a `keyboard.json` that is missing or that
+ *   the reader cannot use. The caller turns any of these into `EXIT_BROKEN`,
+ *   which is never `EXIT_DIFFER`: a broken script must not read as parted
+ *   keymaps.
  */
 function run(root: string, keymapPath: string, sofleKeymapPath: string, print: boolean): number {
   const read = (path: string): string => readFileSync(path, "utf8");

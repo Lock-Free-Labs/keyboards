@@ -331,9 +331,10 @@ Run a command that gives no `--root` from `~/code/keyboards`:
 | `./scripts/keymap-parity.ts --check --root ~/code/keyboards --sofle-keymap PATH` | Compare one wireless Sofle keymap file, before it merges |
 
 `--root` names the directory that holds `vial/`, `zmk-config-corne/`,
-`zmk-config-sofle/`, and `vial-qmk/`. It defaults to the parent directory of the script. The
-child repositories are gitignored, so git puts none of them in a worktree of
-this repository. Give `--root ~/code/keyboards` on each run from a worktree.
+`zmk-config-sofle/`, and `vial-qmk/`. It defaults to the parent directory of
+the script. The child repositories are gitignored, so git puts none of them in
+a worktree of this repository. Give `--root ~/code/keyboards` on each run from
+a worktree.
 `--keymap` changes the Corne keymap alone, and `--sofle-keymap` changes the
 wireless Sofle keymap alone. Neither one removes the need for `--root`.
 
@@ -413,9 +414,9 @@ The script fails closed. Each of these stops the run with exit code 2:
 - An export whose `uid` is not the Sofle's.
 - A Sofle export whose name does not start with its ISO date.
 - A wired keymap that reaches a layer the script does not know.
-- An export with no `settings` block, or with no Vial setting 22, 23, 24, 26, or 27,
-  or with a value that is not a whole number. A missing setting must not read
-  as off.
+- An export with no `settings` block, or with no Vial setting 22, 23, 24, 26,
+  or 27, or with a value that is not a whole number. A missing setting must not
+  read as off.
 - A home row mod node that the script cannot find or read: no node with the
   label `hml` or `hmr` in the keymap or in a file that it includes in quotes,
   a label on two nodes, a node that is not a hold-tap, a block such as
