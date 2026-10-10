@@ -17,9 +17,10 @@ every flash.
 
 A script lives here only when it is about more than one child at the same time.
 No child repository can hold such a script, because no child can see its
-siblings. [`scripts/keymap-parity.ts`](scripts/keymap-parity.ts) and
-[`scripts/readme-claims.ts`](scripts/readme-claims.ts) are the two scripts of
-that kind today.
+siblings. [`scripts/keymap-parity.ts`](scripts/keymap-parity.ts),
+[`scripts/readme-claims.ts`](scripts/readme-claims.ts), and
+[`scripts/bump-zmk.ts`](scripts/bump-zmk.ts) are the three scripts of that kind
+today.
 
 ## Which repository do I want?
 
@@ -60,6 +61,10 @@ ZMK, not QMK. Remote is `git@github.com:timmattison/zmk-config-corne.git`.
 - The Bluetooth name is `CorneWireless`.
 - ZMK Studio is on, and only the **left** half talks to it over USB.
 - GitHub Actions builds the firmware. I do not build it on this machine.
+- ZMK comes from the fork timmattison/zmk, which holds a fix of the hold-tap.
+  `config/west.yml` and `.github/workflows/build.yml` pin the same full hash.
+  To move the pin, see
+  [The ZMK pin of both wireless keyboards](#the-zmk-pin-of-both-wireless-keyboards--scriptsbump-zmkts).
 - `scripts/get-firmware.ts` in that repository gets the newest green firmware
   into `firmware/<date>-<short hash>/`, with a manifest that names the commit.
 - The keymap is `config/corne.keymap`. The options are `config/corne.conf`.
@@ -85,11 +90,12 @@ remote points to the vendor. Thus a vendor fix can merge in.
 - Each half has one encoder. The right half has an Azoteq TPS43 trackpad.
 - The Bluetooth name is `SofleWireless`.
 - ZMK Studio is on, and only the **right** half talks to it over USB.
-- ZMK is `main`, pinned at `5b51501` (timmattison/keyboards#9), the merge of
-  zmkfirmware/zmk#3110. That commit stops the freeze of the right half.
-  `config/west.yml` and the workflow name the same hash. `build.yaml` names the
-  board `nice_nano@2.0.0//zmk`, as the Corne does. The Corne follows the `main`
-  branch and pins no commit.
+- `config/west.yml` names the repository of ZMK and a full hash, and the
+  workflow names the same hash. Since timmattison/keyboards#9, each pin holds
+  `5b51501`, the merge of zmkfirmware/zmk#3110. That commit stops the freeze of
+  the right half. To move the pin, see
+  [The ZMK pin of both wireless keyboards](#the-zmk-pin-of-both-wireless-keyboards--scriptsbump-zmkts).
+  `build.yaml` names the board `nice_nano@2.0.0//zmk`, as the Corne does.
 - GitHub Actions builds `sofle_left`, `sofle_right`, and `settings_reset`.
   I do not build it on this machine.
 - `scripts/get-firmware.ts` in that repository gets the newest green firmware
@@ -457,6 +463,68 @@ as `build.yaml`, holds no slash, and the script does not check it. The link to
 An argument that the script does not read stops the run with exit code 2, as
 in `keymap-parity.ts`. A misspelled `--branchh main` thus stops the run and
 does not check the `vial` branch in its place.
+
+## The ZMK pin of both wireless keyboards — `scripts/bump-zmk.ts`
+
+Both wireless keyboards build ZMK from the fork
+[timmattison/zmk](https://github.com/timmattison/zmk). The fork holds a fix of
+the hold-tap that zmkfirmware/zmk does not hold. Each repository pins ZMK at a
+full hash, at two places that must agree:
+
+| File | Value |
+| --- | --- |
+| `config/west.yml` | The `revision` of the project `zmk`. West gets the ZMK source from it. |
+| `.github/workflows/build.yml` | The ref after `@` in the `uses:` value of the `build` job. GitHub Actions gets the build workflow from it. |
+
+A full hash holds the firmware still. A new commit of the fork changes no build
+until I move the pin. A branch name changes the next build with no change in
+the repository, and the history of the repository no longer tells which ZMK a
+build used.
+
+This script moves the four pins in one run:
+
+```bash
+./scripts/bump-zmk.ts                  # Move each pin to the head of main of the fork.
+./scripts/bump-zmk.ts --check          # Say whether each pin is at that head. Change nothing.
+./scripts/bump-zmk.ts --branch NAME    # Use the head of a different branch of the fork.
+./scripts/bump-zmk.ts --sofle DIR      # Change the Sofle checkout in DIR, for example a worktree.
+```
+
+`--corne DIR` names the Corne checkout in the same way. `--root DIR` names the
+directory that holds both checkouts.
+
+The script changes the four values and no other byte. It commits nothing,
+pushes nothing, and changes no comment. After a bump:
+
+1. Commit and push each repository that changed.
+2. Get a green build of each one. The `zmk-tests` job of `zmk-config-corne`
+   runs the real ZMK tests of the home row mods on the new pin.
+3. Flash both halves of each keyboard from one build, the right half of the
+   Sofle first.
+
+The script refuses each of these. It then changes no file in either
+repository:
+
+- A pin that does not come from the fork. A move from zmkfirmware/zmk to the
+  fork is a decision, so I make it by hand.
+- A file to change that holds changes that are not committed.
+- A move backward. If the new commit is an ancestor of an old pin, the new pin
+  drops commits that the old pin holds. Thus a bump to `main` stops here until
+  the fix of the hold-tap merges into `main` of the fork.
+
+A new commit that is not a descendant of an old pin gives a note, not a
+refusal, because a squash merge gives that result. To find the order of two
+commits, the script fetches the history of the fork, with no files, into a
+temporary repository. That fetch is about 1 MB.
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Each pin names the hash. For `--check`: each pin is at the head. |
+| 1 | For `--check` only: a pin is not at the head. Each one is on stdout. |
+| 2 | The script could not do it, and it changed no file. The reason is on stderr. |
+
+The script needs the YAML parser that `pnpm install` installs in
+`~/code/keyboards`. `./scripts/bump-zmk.ts --self-test` runs its tests.
 
 ## The upstream mirror — `qmk_firmware/`
 
