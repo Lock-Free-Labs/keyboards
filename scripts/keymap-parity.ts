@@ -56,16 +56,17 @@
  * on, a key that is held cannot be pressed again, and the conditional layers
  * settle after each change. The layer state of ZMK `main` holds a lock for
  * each layer, because zmkfirmware/zmk#2717 added it. This model follows ZMK
- * commit `5b51501`, the commit on ZMK `main` that `zmk-config-sofle` pins in
- * `config/west.yml`. The layer keys are `&mo`, `&lt`, `&tog`, `&to`, and `&sl`.
- * `&tog` and `&to` lock their layer, and `&mo` does not. The wireless Sofle
- * has no `&mo 3` key. A conditional layer turns `ADJ` on when `NAV` and `SYM`
- * are both on, so the gesture is the same as on the Corne. No route is a
- * difference. The search waits after each step, which defeats each combo of two
- * or more positions. It never presses a position that a combo of one position
- * takes. So it never gives a false route. It can give a false "no route", for
- * example when a layer key stands inside a behavior or in the bindings of a
- * combo. `routeTo` gives the details.
+ * commit `5b51501` on ZMK `main`. `zmk-config-sofle` pins `128d801` of the fork
+ * in `config/west.yml`, which adds only a fix of the hold-tap to `5b51501`. The
+ * layer keys are `&mo`, `&lt`, `&tog`, `&to`, and `&sl`. `&tog` and `&to` lock
+ * their layer, and `&mo` does not. The wireless Sofle has no `&mo 3` key. A
+ * conditional layer turns `ADJ` on when `NAV` and `SYM` are both on, so the
+ * gesture is the same as on the Corne. No route is a difference. The search
+ * waits after each step, which defeats each combo of two or more positions. It
+ * never presses a position that a combo of one position takes. So it never
+ * gives a false route. It can give a false "no route", for example when a layer
+ * key stands inside a behavior or in the bindings of a combo. `routeTo` gives
+ * the details.
  *
  * The script compares the keymap only. It reads no timing value from either
  * side. The Sofle timing lives in the `settings` and `tap_dance` blocks of the

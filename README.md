@@ -90,11 +90,13 @@ remote points to the vendor. Thus a vendor fix can merge in.
 - Each half has one encoder. The right half has an Azoteq TPS43 trackpad.
 - The Bluetooth name is `SofleWireless`.
 - ZMK Studio is on, and only the **right** half talks to it over USB.
-- `config/west.yml` names zmkfirmware/zmk and a full hash, and the workflow
-  names the same hash. Since timmattison/keyboards#9, each pin holds `5b51501`,
-  the merge of zmkfirmware/zmk#3110. That commit stops the freeze of the right
-  half. `scripts/bump-zmk.ts` moves only a pin of the fork, so it refuses this
-  pin until timmattison/zmk-config-sofle#11 moves it to the fork. Then see
+- `config/west.yml` names the fork timmattison/zmk and a full hash, and the
+  workflow names the same hash. Each pin holds `128d801`: `5b51501` plus the
+  fix of the hold-tap from timmattison/zmk#1. `5b51501` is the merge of
+  zmkfirmware/zmk#3110, and it stops the freeze of the right half
+  (timmattison/keyboards#9). timmattison/zmk-config-sofle#11 moved the pins to
+  the fork. [`scripts/bump-zmk.ts`](scripts/bump-zmk.ts) moves them, as it
+  moves the pins of the Corne. See
   [The ZMK pin of both wireless keyboards](#the-zmk-pin-of-both-wireless-keyboards--scriptsbump-zmkts).
   `build.yaml` names the board `nice_nano@2.0.0//zmk`, as the Corne does.
 - GitHub Actions builds `sofle_left`, `sofle_right`, and `settings_reset`.
@@ -102,6 +104,9 @@ remote points to the vendor. Thus a vendor fix can merge in.
 - `scripts/get-firmware.ts` in that repository gets the newest green firmware
   of a branch into `firmware/<date>-<short hash>/`, with a manifest that names
   the commit. With no option, the branch is the branch of the checkout.
+- `scripts/flash.ts` in that repository flashes one half and adds a row to
+  `firmware/flash-log.md` (timmattison/keyboards#24).
+  `./scripts/flash.ts --status` shows the firmware that each half runs now.
 - The keymap is `config/sofle.keymap`. The options are `config/sofle.conf`.
 
 The right half is the central half (timmattison/keyboards#15). It holds the
@@ -262,16 +267,16 @@ So the script compares the Sofle `ADJ` layer with the Corne `ADJ` layer, at the
 42 positions that the two share. This comparison is strict: each position where
 the two layers hold different bindings is a difference. Then the script looks
 for a route to the Sofle `ADJ`: a sequence of presses and releases that turns
-`ADJ` on. The search follows the layer state of ZMK `5b51501`, the commit that
-the wireless Sofle pins. A key resolves from the highest layer that is on, a
-held key cannot be pressed again, and the conditional layers settle after each
-change. `&tog` and `&to` lock their layer, and a release of `&mo` cannot turn a
-locked layer off. The search waits after each step, which defeats each combo
-of two or more positions, and it never presses a position that a combo of one
-position takes. So a route that it finds is real. The search can miss a route,
-such as a layer key in the bindings of a combo, and then the check fails
-loudly. No route is a difference, because the Bluetooth keys are then out of
-reach.
+`ADJ` on. The search follows the layer state of ZMK `5b51501`. The wireless
+Sofle pins `128d801`, which adds only a fix of the hold-tap to that commit. A
+key resolves from the highest layer that is on, a held key cannot be pressed
+again, and the conditional layers settle after each change. `&tog` and `&to`
+lock their layer, and a release of `&mo` cannot turn a locked layer off. The
+search waits after each step, which defeats each combo of two or more positions,
+and it never presses a position that a combo of one position takes. So a route
+that it finds is real. The search can miss a route, such as a layer key in the
+bindings of a combo, and then the check fails loudly. No route is a difference,
+because the Bluetooth keys are then out of reach.
 
 Three repositories hold the parts of that rule, and none of them can see the
 others. This script reads all three and reports every position where they part.
@@ -409,7 +414,10 @@ conditional layer: `NAV` and `SYM` together turn on `ADJ`. `NOTES.md` in
 The keyboard table and the firmware names are claims about `vial-qmk`. The
 two-file count is a claim about `vial-qmk`, `zmk-config-corne`, and
 `zmk-config-sofle`. The paths of the lists of the wireless Corne section are
-claims about `zmk-config-corne`. A path is a backticked word with a slash. This
+claims about `zmk-config-corne`. The paths of the lists of the wireless Sofle
+section are claims about `zmk-config-sofle`. A path is a backticked word with a
+slash. A backticked word inside a relative link is the exception. It claims the
+file that the link opens, in this repository, whatever the word holds. This
 script parses the README as CommonMark, as GitHub renders it, and it compares
 every path against the tree.
 
@@ -417,8 +425,10 @@ It reads the `vial` branch of `vial-qmk` through a detached worktree of its own,
 so it changes nothing in `vial-qmk`. It compiles no firmware. It puts a fake
 `make` on `PATH` and reads the target that `build-my-keyboard.sh` chose. It
 reads the `build.yaml` of each wireless keyboard for the shields that GitHub
-Actions builds. It reads `zmk-config-corne` from the working tree, on the
-branch that stands there.
+Actions builds. It reads `zmk-config-corne` and `zmk-config-sofle` from the
+working tree, on the branch that stands there. It reads a path of a relative
+link beside the README that it checks, also when that README stands in a
+worktree.
 
 `./check-readme.sh` runs this script against `~/code/keyboards`. Run
 `pnpm install` once in `~/code/keyboards` before the first run. The script needs
@@ -445,21 +455,37 @@ or "wireless", because I own two of each. A bare "Corne" or "Sofle" stops the
 run.
 
 The script keeps no list of the paths. It reads every list of the wireless
-Corne section, whatever its mark, and wherever it stands, even in a block quote.
-It takes each backticked word of a list that holds a slash, and holds no `<`, no
-`@`, and no empty segment. Each of those words must name a file that stands in
-`zmk-config-corne`. The slash keeps `nice_view` and `CorneWireless` out, because
-a shield and a Bluetooth name hold no slash. The `<` keeps
-`firmware/<date>-<short hash>/` out, because that word is a template and no file
-carries it. The board name `nice_nano@2.0.0//zmk` holds a slash, and the two
-other marks keep it out. The `@` comes before the revision of a board, and a
-path holds no empty segment. A section with no list, and lists with no path,
-both stop the run. A code span of a list that wraps to the next line stops the
-run as well. A fenced code block holds no claim, because a `#` line or a `- `
-line inside one is code. So a new backticked word with a slash in a list of that
-section never goes unchecked. A file at the root of `zmk-config-corne`, such
-as `build.yaml`, holds no slash, and the script does not check it. The link to
-`NOTES.md` below the list goes unchecked as well.
+Corne section and of the wireless Sofle section, whatever its mark, and wherever
+it stands, even in a block quote. It takes each backticked word of a list that
+holds a slash, and holds no `<`, no `@`, and no empty segment. Each of those
+words must name a file that stands in the repository of its section:
+`zmk-config-corne` for the Corne, `zmk-config-sofle` for the Sofle. The slash
+keeps `nice_view` and `CorneWireless` out, because a shield and a Bluetooth
+name hold no slash. A backticked word that holds whitespace is a command. Its
+first word is the claim, and only when that word passes the same rules. So
+`./scripts/flash.ts --status` claims `./scripts/flash.ts`, and
+`git -C zmk-config-sofle status` claims nothing, because `git` holds no slash.
+A backticked word inside a relative link is a claim about this repository,
+because GitHub resolves that link against this repository. The claim is the path
+of the URL, the file that GitHub opens, with no `#fragment` and no `?query`. The
+word is a second claim when it names another file. So the link to
+`scripts/bump-zmk.ts` in the Sofle list must open a file beside this README. The
+script reads an inline link and each form of reference. A link with a scheme, a
+link that starts with `//` or `#`, and an empty link leave the word a claim
+about the repository of the section. The `<` keeps
+`firmware/<date>-<short hash>/` out, because the first word of that span is a
+template and no file carries it. The board name `nice_nano@2.0.0//zmk` holds a
+slash, and the two other marks keep it out. The `@` comes before the revision of
+a board, and a path holds no empty segment. A section with no list, and lists
+with no path of the repository of the section, both stop the run. A code span of
+a list that wraps to the next line stops the run as well. A fenced code block
+holds no claim, because a `#` line or a `- ` line inside one is code. So a new
+backticked word with a slash in a list of those sections never goes unchecked.
+Outside a relative link, a file at the root of a repository, such as
+`build.yaml`, holds no slash, and the script does not check it. The link to
+`NOTES.md` below the list goes unchecked as well, because it stands outside the
+list. A section that is absent also stops the run, so a missing Sofle section
+never reads as clean.
 
 An argument that the script does not read stops the run with exit code 2, as
 in `keymap-parity.ts`. A misspelled `--branchh main` thus stops the run and
@@ -467,12 +493,11 @@ does not check the `vial` branch in its place.
 
 ## The ZMK pin of both wireless keyboards — `scripts/bump-zmk.ts`
 
-The wireless Corne builds ZMK from the fork
+Both wireless keyboards build ZMK from the fork
 [timmattison/zmk](https://github.com/timmattison/zmk). The fork holds a fix of
-the hold-tap that zmkfirmware/zmk does not hold. The wireless Sofle builds ZMK
-from zmkfirmware/zmk on its `main` today. timmattison/zmk-config-sofle#11, on
-the branch `hrm-balanced`, moves it to the fork. Each repository pins ZMK at a
-full hash, at two places that must agree:
+the hold-tap that zmkfirmware/zmk does not hold. The wireless Sofle moved to the
+fork with timmattison/zmk-config-sofle#11. Each repository pins ZMK at a full
+hash, at two places that must agree:
 
 | File | Value |
 | --- | --- |
@@ -495,11 +520,6 @@ This script moves the four pins in one run:
 
 `--corne DIR` names the Corne checkout in the same way. `--root DIR` names the
 directory that holds both checkouts.
-
-Until timmattison/zmk-config-sofle#11 merges, the script refuses the checkout
-of `main` of the Sofle, because its pin does not come from the fork. The
-refusal stops the whole run, so the Corne gets no answer either. Name a
-checkout of `hrm-balanced` with `--sofle DIR` in its place.
 
 The script changes the four values and no other byte. It commits nothing,
 pushes nothing, and changes no comment. After a bump:
