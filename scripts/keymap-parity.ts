@@ -193,6 +193,7 @@ import assert from "node:assert/strict";
 const VIAL_DIR = "vial";
 const KEYMAP_PATH = join("zmk-config-corne", "config", "corne.keymap");
 const SOFLE_KEYMAP_PATH = join("zmk-config-sofle", "config", "sofle.keymap");
+const WIRED_KEYBOARD_JSON_PATH = join("vial-qmk", "keyboards", "sofle", "rev1", "keyboard.json");
 const VIL_SUFFIX = ".vil";
 
 /** The keyboard names that each mismatch line on stderr starts with. */
@@ -3696,6 +3697,34 @@ export function homeRowDifferences(
   );
 }
 
+/** The hand that QMK gives a key for Chordal Hold: left, right, or both (`*`). */
+export type Hand = "L" | "R" | "*";
+
+/**
+ * Read the hand of each wireless Sofle position from the `keyboard.json` of the
+ * wired Sofle firmware. (Stub.)
+ */
+export function wiredHands(keyboardJson: unknown): readonly (Hand | undefined)[] {
+  void keyboardJson;
+  return Array<Hand | undefined>(SOFLE_KEYS).fill(undefined);
+}
+
+/** Compare the hands of the wired firmware with the settings. (Stub.) */
+export function wiredHandDifferences(
+  hands: readonly (Hand | undefined)[],
+  settings: TapHoldSettings,
+): HomeRowDifference[] {
+  void hands;
+  void settings;
+  return [];
+}
+
+/** The `keyboard.json` of the wired Sofle firmware, and its path for the report. */
+export interface WiredFirmware {
+  readonly path: string;
+  readonly json: unknown;
+}
+
 /** One wireless keyboard for the check of the home row mods. */
 interface HomeRowKeyboard {
   /** The keymap file. */
@@ -3731,7 +3760,9 @@ export function checkHomeRowMods(
   corne: HomeRowKeyboard,
   sofle: HomeRowKeyboard,
   read: (path: string) => string,
+  wiredFirmware: WiredFirmware,
 ): HomeRowCheck {
+  void wiredFirmware;
   const settings = tapHoldSettings(exported);
   const keyboards = [
     { name: CORNE, keyboard: corne, sides: CORNE_SIDES, names: POSITION_NAMES },
@@ -7189,6 +7220,19 @@ function selfTest(): void {
   const sofleBase = Array<string>(SOFLE_KEYS).fill("kp X");
   ["hml LCTRL A", "hml LEFT_ALT S", "hml LEFT_GUI D", "hml LEFT_SHIFT F"].forEach((b, i) => (sofleBase[25 + i] = b));
   ["hmr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr RIGHT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (sofleBase[31 + i] = b));
+  // The hand of each wired key, as the firmware source gives it. Each key has
+  // the hand that its side needs: `*` for a thumb, else `L` or `R`.
+  const handFor = (side: Side): string => (side === THUMB_SIDE ? "*" : side === LEFT_SIDE ? "L" : "R");
+  const goodKeys = (): Record<string, unknown>[] =>
+    SOFLE_MATRIX_ORDER.map(([row, column], i) => ({ matrix: [row, column], x: i, y: 0, hand: handFor(SOFLE_SIDES[i]) }));
+  const keyboardJsonOf = (keys: unknown, name = "LAYOUT"): unknown => ({ layouts: { [name]: { layout: keys } } });
+  const withHand = (position: number, hand: unknown): unknown => {
+    const keys = goodKeys();
+    if (hand === undefined) delete keys[position].hand;
+    else keys[position].hand = hand;
+    return keyboardJsonOf(keys);
+  };
+  const wiredFirmware: WiredFirmware = { path: "/w/keyboard.json", json: keyboardJsonOf(goodKeys()) };
   const both = checkHomeRowMods(
     exportWith(allOn),
     { path: "/c/config/corne.keymap", layers: { DEF: corneBase() } },
@@ -7199,6 +7243,7 @@ function selfTest(): void {
       "/s/config/sofle.keymap": keymapFile(),
       "/s/config/nodes.dtsi": corneNodes,
     }),
+    wiredFirmware,
   );
   assert.deepEqual(both.settings, ON, "the settings of the export");
   assert.deepEqual(
@@ -7222,9 +7267,142 @@ function selfTest(): void {
         { path: "/c/config/corne.keymap", layers: { DEF: corneBase() } },
         { path: "/s/config/sofle.keymap", layers: { DEF: sofleBase } },
         fakeRead({ "/c/config/corne.keymap": keymapFile(), "/c/config/nodes.dtsi": corneNodes }),
+        wiredFirmware,
       ),
     /the wireless Sofle home row mods: \/s\/config\/sofle\.keymap: ENOENT/,
     "a keymap that cannot be read stops the run, and the message names the keyboard",
+  );
+
+  // The wired Sofle firmware. With Chordal Hold on, QMK reads the hand of each
+  // key from `keyboard.json`. Each thumb must be `*`, because a thumb is a
+  // trigger of both hands on the wireless keyboards.
+  const WIRED = `wired ${SOFLE}`;
+  const wiredLines = (json: unknown, settings: TapHoldSettings = ON): string[] =>
+    wiredHandDifferences(wiredHands(json), settings).map((d) => `${d.keyboard} ${d.label}: ${d.text}`);
+  const hands = wiredHands(keyboardJsonOf(goodKeys()));
+  assert.equal(hands.length, SOFLE_KEYS, "one hand for each Sofle position");
+  assert.deepEqual(
+    [hands.filter((h) => h === "*").length, hands.filter((h) => h === "L").length, hands.filter((h) => h === "R").length],
+    [10, 25, 25],
+    "10 thumbs, and 25 keys on each hand",
+  );
+  assert.deepEqual(hands.slice(50), Array(10).fill("*"), "positions 50 to 59 are the thumbs");
+  assert.deepEqual([hands[42], hands[43]], ["L", "R"], "each encoder push is on its hand");
+  const reversed = goodKeys().reverse();
+  assert.deepEqual(
+    wiredHands(keyboardJsonOf(reversed)),
+    hands,
+    "the hand follows the matrix cell of the key, not the order of the file",
+  );
+  assert.equal(wiredHands(withHand(10, undefined))[10], undefined, "a key with no hand reads as no hand");
+  assert.deepEqual(
+    wiredHands({ layouts: { LAYOUT: { layout: goodKeys() }, OTHER: { layout: [] } } }),
+    hands,
+    "only the first layout counts",
+  );
+
+  // MUTATION: one fixture for each form of a file that the reader cannot use.
+  const keysWith = (change: (keys: Record<string, unknown>[]) => unknown): unknown => {
+    const keys = goodKeys();
+    return keyboardJsonOf(change(keys) ?? keys);
+  };
+  const badFirmware: readonly (readonly [string, unknown, RegExp])[] = [
+    ["a list", [], /expected keyboard\.json of the wired Sofle to be a JSON object, got array/],
+    ["null", null, /to be a JSON object, got null/],
+    ["no layouts", {}, /holds no layouts, so nobody knows the hand of a key/],
+    ["layouts that are a list", { layouts: [] }, /expected layouts to be a JSON object, got array/],
+    ["layouts with no layout", { layouts: {} }, /layouts holds no layout/],
+    ["a first layout that is a list", { layouts: { LAYOUT: [] } }, /expected the layout LAYOUT to be a JSON object, got array/],
+    ["a first layout with no layout list", { layouts: { LAYOUT: {} } }, /the layout LAYOUT holds no layout list/],
+    ["a layout list that is text", keyboardJsonOf("x"), /the layout LAYOUT holds no layout list/],
+    ["a first layout that is wrong, and a good second one", { layouts: { BAD: { layout: [] }, LAYOUT: { layout: goodKeys() } } }, /the layout BAD does not hold the 60 cells[\s\S]*missing 0,0/],
+    ["a key that is text", keysWith((keys) => keys.map((key, i) => (i === 3 ? "x" : key))), /key 3 of the layout LAYOUT: expected a JSON object, got string/],
+    ["a key with no matrix", keysWith((keys) => void delete keys[3].matrix), /key 3 of the layout LAYOUT: matrix is not two whole numbers/],
+    ["a matrix of one number", keysWith((keys) => void (keys[3].matrix = [1])), /key 3 of the layout LAYOUT: matrix is not two whole numbers/],
+    ["a matrix of a fraction", keysWith((keys) => void (keys[3].matrix = [1.5, 2])), /key 3 of the layout LAYOUT: matrix is not two whole numbers/],
+    ["a matrix of text", keysWith((keys) => void (keys[3].matrix = ["1", 2])), /key 3 of the layout LAYOUT: matrix is not two whole numbers/],
+    ["a missing cell", keysWith((keys) => keys.slice(1)), /does not hold the 60 cells of the wireless Sofle: missing 0,0$/],
+    ["an extra cell", keysWith((keys) => [...keys, { matrix: [10, 0], hand: "L" }]), /does not hold the 60 cells of the wireless Sofle: extra 10,0$/],
+    ["a cell twice", keysWith((keys) => void (keys[1].matrix = [0, 0])), /does not hold the 60 cells of the wireless Sofle: missing 0,1; duplicate 0,0$/],
+    ["a hand of text", withHand(5, "X"), /key 5 of the layout LAYOUT: the hand is "X", not "L", "R", or "\*"/],
+    ["a hand in lower case", withHand(5, "l"), /key 5 of the layout LAYOUT: the hand is "l"/],
+    ["a hand that is a number", withHand(5, 1), /key 5 of the layout LAYOUT: the hand is 1/],
+    ["a hand that is null", withHand(5, null), /key 5 of the layout LAYOUT: the hand is null/],
+  ];
+  for (const [what, json, message] of badFirmware) {
+    assert.throws(() => wiredHands(json), message, `${what} stops the run`);
+  }
+
+  // The comparison. With Chordal Hold on, each position needs the hand of its
+  // side. With Chordal Hold off, QMK does not read the table.
+  assert.deepEqual(wiredLines(keyboardJsonOf(goodKeys())), [], "hands that agree with Chordal Hold on");
+  const thumbName = SOFLE_POSITION_NAMES[53];
+  assert.deepEqual(
+    wiredLines(withHand(53, "L")),
+    [
+      `${WIRED} ${thumbName}: (Vial cell 4,3) has the hand "L" in keyboard.json, but Chordal Hold (Vial setting 26) is on, ` +
+        'and each thumb is a trigger of both hands on the wireless keyboards, which needs "*"',
+    ],
+    "a thumb of the left hand",
+  );
+  assert.equal(wiredLines(withHand(58, "R")).length, 1, "a thumb of the right hand");
+  assert.match(
+    wiredLines(withHand(0, "R")).join("\n"),
+    new RegExp(`^${WIRED} ${SOFLE_POSITION_NAMES[0]}: \\(Vial cell 0,0\\) has the hand "R" in keyboard\\.json, but Chordal Hold \\(Vial setting 26\\) is on, and the key is on the left half, which needs "L"$`),
+    "a left key with the hand R",
+  );
+  assert.equal(wiredLines(withHand(43, "L")).length, 1, "the right encoder push with the hand L");
+  assert.equal(wiredLines(withHand(42, "*")).length, 1, "the left encoder push with the hand *");
+  assert.match(
+    wiredLines(withHand(10, undefined)).join("\n"),
+    /^wired Sofle .*: \(Vial cell 1,4\) has no hand in keyboard\.json, so QMK guesses it from the geometry, but Chordal Hold \(Vial setting 26\) is on, which needs "L"$/,
+    "a key with no hand",
+  );
+  assert.equal(
+    wiredLines(keyboardJsonOf(goodKeys().map((key) => ({ matrix: key.matrix })))).length,
+    SOFLE_KEYS,
+    "no hand on any key, as in vial-qmk today: one difference for each position",
+  );
+  const OFF: TapHoldSettings = { ...ON, chordalHold: false };
+  assert.deepEqual(wiredLines(withHand(53, "L"), OFF), [], "a wrong hand is no difference with Chordal Hold off");
+  assert.deepEqual(wiredLines(withHand(10, undefined), OFF), [], "a missing hand is no difference with Chordal Hold off");
+
+  // Both checks together: the wired differences come after the node differences.
+  const withWiredThumb = checkHomeRowMods(
+    exportWith(allOn),
+    { path: "/c/config/corne.keymap", layers: { DEF: corneBase() } },
+    { path: "/s/config/sofle.keymap", layers: { DEF: sofleBase } },
+    fakeRead({
+      "/c/config/corne.keymap": keymapFile(),
+      "/c/config/nodes.dtsi": corneNodes,
+      "/s/config/sofle.keymap": keymapFile(),
+      "/s/config/nodes.dtsi": corneNodes,
+    }),
+    { path: "/w/keyboard.json", json: withHand(53, "L") },
+  );
+  assert.equal(withWiredThumb.differences.length, both.differences.length + 1, "one more difference");
+  assert.match(
+    withWiredThumb.differences[withWiredThumb.differences.length - 1].text,
+    /^\(Vial cell 4,3\) has the hand "L"/,
+    "the wired difference comes last",
+  );
+  assert.equal(withWiredThumb.differences[withWiredThumb.differences.length - 1].keyboard, WIRED, "it names the wired Sofle");
+  assert.throws(
+    () =>
+      checkHomeRowMods(
+        exportWith(allOn),
+        { path: "/c/config/corne.keymap", layers: { DEF: corneBase() } },
+        { path: "/s/config/sofle.keymap", layers: { DEF: sofleBase } },
+        fakeRead({
+          "/c/config/corne.keymap": keymapFile(),
+          "/c/config/nodes.dtsi": corneNodes,
+          "/s/config/sofle.keymap": keymapFile(),
+          "/s/config/nodes.dtsi": corneNodes,
+        }),
+        { path: "/w/keyboard.json", json: {} },
+      ),
+    /the wired Sofle firmware \/w\/keyboard\.json: the file holds no layouts/,
+    "a keyboard.json that the reader cannot use stops the run, and the message names the file",
   );
 
   console.log("self-test: all assertions passed");
@@ -7547,11 +7725,13 @@ function run(root: string, keymapPath: string, sofleKeymapPath: string, print: b
     ),
   }));
   const adj = compareAdj(keymap[ADJ_LAYER], sofle.layers[ADJ_LAYER]);
+  const wiredFirmware: WiredFirmware = { path: join(root, WIRED_KEYBOARD_JSON_PATH), json: undefined };
   const homeRow = checkHomeRowMods(
     exported,
     { path: keymapPath, layers: keymap },
     { path: sofleKeymapPath, layers: sofle.layers },
     read,
+    wiredFirmware,
   );
 
   const corneMatches = reportCorne(exportPath, keymapPath, corneResults, print);
