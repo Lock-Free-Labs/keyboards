@@ -2862,6 +2862,32 @@ function selfTest(): void {
     "a template whose first word holds a mark gives no claim",
   );
 
+  // MUTATION: a span that starts with whitespace still claims its first word.
+  // CommonMark keeps a leading space when the span has no trailing space, and
+  // it strips one space only from each side of a span with two.
+  assert.deepEqual(
+    parseWirelessPaths(
+      wirelessFixture(["- Run ` ./scripts/missing.ts --status` now.", "- The keymap is `config/sofle.keymap`."], WIRELESS_SOFLE),
+      WIRELESS_SOFLE,
+    ).map((claim) => [claim.line, claim.path]),
+    [
+      [7, "./scripts/missing.ts"],
+      [8, "config/sofle.keymap"],
+    ],
+    "a span with a leading space and no trailing space still claims its first word",
+  );
+  assert.deepEqual(
+    parseWirelessPaths(
+      wirelessFixture(["- Run `  ./scripts/missing.ts  ` now.", "- The keymap is `config/sofle.keymap`."], WIRELESS_SOFLE),
+      WIRELESS_SOFLE,
+    ).map((claim) => [claim.line, claim.path]),
+    [
+      [7, "./scripts/missing.ts"],
+      [8, "config/sofle.keymap"],
+    ],
+    "a span with two spaces on each side still claims its first word",
+  );
+
   // A code span inside a relative link names a file of the repository that
   // holds README.md, because GitHub resolves that link against that
   // repository. One fixture for each form that a link arrives in: an inline
