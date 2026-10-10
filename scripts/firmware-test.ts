@@ -14,8 +14,10 @@
  *   `native_sim` board, which runs as a program on the host. The case feeds
  *   mock input events to the code and compares the log of the run with a saved
  *   snapshot. Each snapshot case of this repository includes
- *   `config/tps43-listener.dtsi`, the same file that the central half uses.
- *   Thus a test runs the real listener chain, not a copy of it.
+ *   `config/tps43-listener.dtsi` or `config/homerow-mods.dtsi` (the home row
+ *   cases through `tests/hrm-keymap.dtsi`), the same files that the firmware
+ *   uses. Thus a test runs the real listener chain or the real home row mods,
+ *   not a copy of them.
  * - A **devicetree case** holds `devicetree.json`. It names a board, a shield,
  *   a compatible, and the value that each property of that node must have. The
  *   script configures the real build of the shield and reads the devicetree
@@ -36,7 +38,9 @@
  * (ZMK, Zephyr, and the modules) lives in a Docker volume. The name of the
  * volume holds a hash of `config/west.yml`. The same manifest gives the same
  * volume, so each run shares the download. A new manifest gives a new volume.
- * Old volumes stay until you remove them. NOTES.md shows how.
+ * A volume runs `west update` only once, so the script stops when a project of
+ * the manifest names a branch or a tag, and not a full commit hash. Old volumes
+ * stay until you remove them. NOTES.md shows how.
  *
  * A run that finds no test case fails. A run that tests nothing must never
  * print a pass.
@@ -63,9 +67,9 @@ import assert from "node:assert/strict";
 /**
  * The Docker image that runs the tests.
  *
- * The file `.github/workflows/test.yml` of ZMK at the pinned commit 5b51501
- * runs its own tests in this image. The image has an arm64 variant, and the
- * Mac that builds this repository is arm64.
+ * The file `.github/workflows/test.yml` of ZMK, at the commit that
+ * `config/west.yml` pins, runs its own tests in this image. The image has an
+ * arm64 variant, and the Mac that builds this repository is arm64.
  */
 const IMAGE = "zmkfirmware/zmk-build-arm:4.1";
 
@@ -236,6 +240,94 @@ export interface MatrixEntry {
 export function volumeName(manifest: Buffer): string {
   const digest = createHash("sha256").update(manifest).digest("hex");
   return `${VOLUME_PREFIX}${digest.slice(0, VOLUME_HASH_LENGTH)}`;
+}
+
+/** The form of a full commit hash. West fetches such a revision as it is. */
+const FULL_COMMIT_HASH = /^[0-9a-f]{40}$/;
+
+/** The revision of a project when the project and `defaults` name none. This is the rule of west 1.5. */
+const WEST_DEFAULT_REVISION = "master";
+
+/** A project of the manifest whose revision is not a full commit hash. */
+interface UnpinnedProject {
+  readonly name: string;
+  readonly revision: string;
+}
+
+/**
+ * Read a string key of a manifest object.
+ *
+ * @param object The object.
+ * @param key The key.
+ * @param what The words that name the value in an error.
+ * @returns The value, or undefined if the key is absent.
+ * @throws If the value is present and is not text.
+ */
+function optionalText(object: Record<string, unknown>, key: string, what: string): string | undefined {
+  const value = object[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new Error(`${what} is not text`);
+  return value;
+}
+
+/**
+ * Find each project of a west manifest whose revision is not a full hash.
+ *
+ * The revision comes from the same keys as in west: `revision`, or the default
+ * revision, or `master`. A project that an `import` brings in is not in the
+ * list. Its revision comes from a file of the importing project, at the commit
+ * of that project.
+ *
+ * @param parsed The parsed `config/west.yml`.
+ * @returns The projects that name a branch, a tag, or a short hash, in the order of the file.
+ * @throws If the manifest has a form that this function cannot read.
+ */
+function unpinnedProjects(parsed: unknown): UnpinnedProject[] {
+  if (!isJsonObject(parsed) || !isJsonObject(parsed.manifest)) throw new Error(`${MANIFEST_PATH} has no manifest key`);
+  const manifest = parsed.manifest;
+  const defaults = manifest.defaults ?? {};
+  if (!isJsonObject(defaults)) throw new Error(`the defaults of ${MANIFEST_PATH} are not an object`);
+  const projectList = manifest.projects ?? [];
+  if (!Array.isArray(projectList)) throw new Error(`the projects of ${MANIFEST_PATH} are not a list`);
+  const unpinned: UnpinnedProject[] = [];
+  for (const project of projectList) {
+    if (!isJsonObject(project)) throw new Error(`a project of ${MANIFEST_PATH} is not an object`);
+    const name = optionalText(project, "name", "the name of a project");
+    if (name === undefined) throw new Error(`a project of ${MANIFEST_PATH} has no name`);
+    const revision =
+      optionalText(project, "revision", `the revision of the project ${name}`) ??
+      optionalText(defaults, "revision", "the default revision") ??
+      WEST_DEFAULT_REVISION;
+    if (FULL_COMMIT_HASH.test(revision)) continue;
+    unpinned.push({ name, revision });
+  }
+  return unpinned;
+}
+
+/**
+ * Find the Docker volume for the manifest of this run.
+ *
+ * A volume runs `west update` once, on its first run, and it keeps the commits
+ * of that run. A project that names a branch or a tag would keep the commit of
+ * the first run, and the tests would pass on old code. Thus the function
+ * refuses such a manifest.
+ *
+ * @param manifestBytes The bytes of `config/west.yml`.
+ * @param manifest The parsed `config/west.yml`.
+ * @returns The volume name.
+ * @throws If a project does not name a full commit hash, or if the manifest has
+ *   a form that this script cannot read.
+ */
+export function workspaceVolume(manifestBytes: Buffer, manifest: unknown): string {
+  const unpinned = unpinnedProjects(manifest);
+  if (unpinned.length === 0) return volumeName(manifestBytes);
+  const names = unpinned.map((project) => `${project.name} names "${project.revision}"`).join(", ");
+  throw new Error(
+    `${MANIFEST_PATH} must pin each project to a full commit hash. ` +
+      `A volume runs west update only once, so a branch or a tag keeps the commit of the first run, ` +
+      `and the tests then pass on old code. These projects do not: ${names}. ` +
+      `NOTES.md gives the rule in "ZMK and Zephyr versions".`,
+  );
 }
 
 /**
@@ -836,19 +928,20 @@ export function buildDockerArgs(root: string, volume: string, caseName: string, 
 }
 
 /**
- * Read `build.yaml` with the YAML parser of the image.
+ * Parse a YAML file of this repository with the YAML parser of the image.
  *
- * @param root The absolute path of the repository root.
- * @returns The parsed matrix.
+ * @param text The bytes of the file.
+ * @param source The path of the file, for the error message.
+ * @returns The parsed value.
  * @throws If Docker or the parser fails, or if the output is not JSON.
  */
-function readMatrix(root: string): unknown {
+function parseYaml(text: Buffer, source: string): unknown {
   const result = spawnSync("docker", ["run", "--rm", "-i", IMAGE, "python3", "-c", YAML_TO_JSON], {
-    input: readFileSync(join(root, BUILD_YAML_PATH)),
+    input: text,
     encoding: "utf8",
   });
   if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error(`the parse of ${BUILD_YAML_PATH} failed: ${result.stderr}`);
+  if (result.status !== 0) throw new Error(`the parse of ${source} failed: ${result.stderr}`);
   return JSON.parse(result.stdout);
 }
 
@@ -992,9 +1085,12 @@ function runCase(root: string, volume: string, testCase: TestCase, accept: boole
 function runAll(options: Options): number {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const cases = selectCases(join(root, TESTS_DIR), options.cases);
-  const volume = volumeName(readFileSync(join(root, MANIFEST_PATH)));
+  const manifestBytes = readFileSync(join(root, MANIFEST_PATH));
+  const volume = workspaceVolume(manifestBytes, parseYaml(manifestBytes, MANIFEST_PATH));
   console.log(`workspace volume: ${volume}`);
-  const matrix = cases.some((testCase) => testCase.kind === "build") ? readMatrix(root) : undefined;
+  const matrix = cases.some((testCase) => testCase.kind === "build")
+    ? parseYaml(readFileSync(join(root, BUILD_YAML_PATH)), BUILD_YAML_PATH)
+    : undefined;
   let failed = 0;
   for (const testCase of cases) {
     if (!runCase(root, volume, testCase, options.accept, matrix)) failed += 1;
@@ -1026,6 +1122,76 @@ function selfTest(): void {
   assert.equal(volumeName(a), volumeName(Buffer.from(a)), "same bytes give the same name");
   assert.notEqual(volumeName(a), volumeName(b), "other bytes give another name");
   assert.match(volumeName(a), /^zmk-config-sofle-west-[0-9a-f]{12}$/, "the name has the fixed format");
+
+  // The workspace volume. The sample manifest names ZMK on a revision that the
+  // test chooses, and a driver module on a full hash.
+  const HEAD = "a3df7cd660b7e881c979e1cdfee05ec3e9b9ee45";
+  const branch = "hold-trigger-on-release-rollover";
+  const sampleManifest = (zmkRevision: string): unknown => ({
+    manifest: {
+      projects: [
+        { name: "zmk", revision: zmkRevision, import: "app/west.yml" },
+        { name: "zmk_driver_azoteq", revision: "c329f309b7481e5723603550b15f48e24d0c8a6a" },
+      ],
+      self: { path: "config" },
+    },
+  });
+  const branchBytes = Buffer.from(`revision: ${branch}\n`);
+  const refusal = /must pin each project to a full commit hash/;
+
+  const onBranch = (): unknown => workspaceVolume(branchBytes, sampleManifest(branch));
+  assert.throws(onBranch, refusal, "a manifest that names a branch is refused");
+  assert.throws(onBranch, new RegExp(`zmk names "${branch}"`), "the refusal names the project and its branch");
+  assert.throws(
+    () => workspaceVolume(branchBytes, sampleManifest("corne-zmk-pin")),
+    /zmk names "corne-zmk-pin"/,
+    "a manifest that names a tag is refused",
+  );
+  assert.throws(
+    () => workspaceVolume(branchBytes, sampleManifest("a3df7cd")),
+    /zmk names "a3df7cd"/,
+    "a short hash is refused, because west fetches it as a name",
+  );
+  assert.throws(
+    () => workspaceVolume(branchBytes, { manifest: { projects: [{ name: "d" }] } }),
+    /d names "master"/,
+    "with no revision anywhere, west uses master, and the refusal says so",
+  );
+  const withDefault = { manifest: { defaults: { revision: "main" }, projects: [{ name: "c" }, { name: "h", revision: HEAD }] } };
+  assert.throws(() => workspaceVolume(branchBytes, withDefault), /c names "main"/, "the default revision applies to a project with no revision");
+  assert.throws(
+    () => workspaceVolume(branchBytes, withDefault),
+    (error: unknown) => error instanceof Error && !/h names/.test(error.message),
+    "the refusal does not name a project that has a full hash",
+  );
+  assert.throws(
+    () =>
+      workspaceVolume(
+        branchBytes,
+        { manifest: { projects: [{ name: "a", revision: "b1" }, { name: "h", revision: HEAD }, { name: "b", revision: "b2" }] } },
+      ),
+    /a names "b1", b names "b2"/,
+    "the refusal names each project that is not pinned, in the order of the file",
+  );
+
+  const pinnedBytes = Buffer.from(`revision: ${HEAD}\n`);
+  assert.equal(
+    workspaceVolume(pinnedBytes, sampleManifest(HEAD)),
+    `zmk-config-sofle-west-${createHash("sha256").update(pinnedBytes).digest("hex").slice(0, 12)}`,
+    "a manifest of full hashes gives the name of its bytes alone, so the volumes of those manifests stay valid",
+  );
+
+  assert.throws(() => workspaceVolume(branchBytes, {}), /has no manifest key/, "a file with no manifest key fails");
+  assert.throws(
+    () => workspaceVolume(branchBytes, { manifest: { projects: [{ name: "g", revision: 7 }] } }),
+    /the revision of the project g is not text/,
+    "a revision that YAML reads as a number fails",
+  );
+  assert.throws(
+    () => workspaceVolume(branchBytes, { manifest: { projects: [{ revision: HEAD }] } }),
+    /has no name/,
+    "a project with no name fails",
+  );
 
   // The argument parser.
   assert.deepEqual(parseArgs([]), { accept: false, selfTest: false, cases: [] }, "no argument runs every case");

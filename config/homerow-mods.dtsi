@@ -1,0 +1,60 @@
+/*
+ * The home row mods of the base layer: a modifier on hold, a letter on tap.
+ *
+ * This behavior has a file of its own for one reason. The tests in `tests/`
+ * include this file, and `sofle.keymap` includes it too. Thus each test runs
+ * the timing that the firmware uses, not a copy.
+ *
+ * Include this file after <behaviors.dtsi>, because the nodes use &kp.
+ *
+ * These nodes are copies of the nodes in zmk-config-corne. Keep the two files
+ * the same, except the key positions. NOTES.md gives the reason for each value.
+ *
+ * Do not add `global-quick-tap` or `require-prior-idle-ms`. Either one makes a
+ * home row key a tap when it comes soon after another key. Then "why?" types
+ * "whyf/", and L+; types "l;". The tests hrm-shift-soon-after-a-letter and
+ * hrm-chord-soon-after-a-letter fail when either one comes back.
+ */
+
+/*
+ * The key positions of the Sofle, for the trigger positions below.
+ *
+ * Each layer of sofle.keymap holds 60 positions in 5 rows of 12, 12, 12, 14,
+ * and 10. The fourth row holds the two encoder pushes in the middle: 42 on
+ * the left half and 43 on the right half. The fifth row is the thumb keys.
+ */
+#define HRM_LEFT_HAND 0 1 2 3 4 5 12 13 14 15 16 17 24 25 26 27 28 29 36 37 38 39 40 41 42
+#define HRM_RIGHT_HAND 6 7 8 9 10 11 18 19 20 21 22 23 30 31 32 33 34 35 43 44 45 46 47 48 49
+#define HRM_THUMBS 50 51 52 53 54 55 56 57 58 59
+
+/ {
+    behaviors {
+        // Control, Alt, GUI, and Shift on A, S, D, and F. Only a key of the
+        // right hand or a thumb key makes a hold.
+        hml: homerow_mods_left {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            tapping-term-ms = <200>;
+            flavor = "balanced";
+            bindings = <&kp>, <&kp>;
+
+            quick-tap-ms = <180>;
+            hold-trigger-key-positions = <HRM_RIGHT_HAND HRM_THUMBS>;
+            hold-trigger-on-release;
+        };
+
+        // Shift, GUI, Alt, and Control on J, K, L, and ;. Only a key of the
+        // left hand or a thumb key makes a hold.
+        hmr: homerow_mods_right {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            tapping-term-ms = <200>;
+            flavor = "balanced";
+            bindings = <&kp>, <&kp>;
+
+            quick-tap-ms = <180>;
+            hold-trigger-key-positions = <HRM_LEFT_HAND HRM_THUMBS>;
+            hold-trigger-on-release;
+        };
+    };
+};

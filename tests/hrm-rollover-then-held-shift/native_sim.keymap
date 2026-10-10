@@ -1,0 +1,28 @@
+/*
+ * A roll into F, a long hold of F, then a tap of / gives Shift.
+ *
+ * Type E, and roll into F: E comes up while F is down. F then stays down
+ * alone for 400 ms, which is more than the 200 ms tapping term. Then tap /
+ * while F is still down. The keyboard must type "e?". A long hold of F must
+ * give Shift, and the roll must not change this.
+ *
+ * ZMK 5b51501 failed this test. With hold-trigger-on-release, it counted the
+ * release of E, which went down before F, as the first other key. Thus the
+ * keyboard typed "ef/".
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_E, 40)
+        /* Roll into F. */
+        HRM_PRESS(POS_F, 30)
+        /* E comes up while F is down: the roll into F. F stays down. */
+        HRM_RELEASE(POS_E, 400)
+        /* Tap / while F is down. */
+        HRM_PRESS(POS_FSLH, 30)
+        HRM_RELEASE(POS_FSLH, 30)
+        HRM_RELEASE(POS_F, 300)
+    >;
+};

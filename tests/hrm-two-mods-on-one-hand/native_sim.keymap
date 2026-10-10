@@ -1,0 +1,26 @@
+/*
+ * Two home row mods on one hand combine: GUI+Shift+P.
+ *
+ * Hold D, then hold F, then tap P on the other hand, then release F and D.
+ * The keyboard must send GUI and Shift together with P.
+ *
+ * The trigger positions failed this test until hold-trigger-on-release. Without
+ * it, ZMK reads the trigger position at the first press after D. That press is
+ * F, on the same hand, so D became the letter d. With it, ZMK reads the
+ * position at the first release after D. That release is P, on the other hand.
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        /* Hold D, then F. */
+        HRM_PRESS(POS_D, 30)
+        HRM_PRESS(POS_F, 30)
+        /* Tap P, on the other hand, while D and F are down. */
+        HRM_PRESS(POS_P, 30)
+        HRM_RELEASE(POS_P, 30)
+        HRM_RELEASE(POS_F, 30)
+        HRM_RELEASE(POS_D, 300)
+    >;
+};

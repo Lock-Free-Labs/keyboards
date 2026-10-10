@@ -1,0 +1,23 @@
+/*
+ * A right thumb key inside a held J gives the modifier.
+ *
+ * Hold J, tap Space while J is down, then release J. Space is a right thumb
+ * key, on the same half as J. The keyboard must send Shift+Space.
+ *
+ * This is hrm-thumb-gives-the-mod on the other hand. Each hand has its own
+ * list of trigger positions, so each list needs its own test. It proves that
+ * the trigger list of hmr includes a right thumb key. A mutation that removed
+ * HRM_THUMBS from the trigger list of hmr made this case fail.
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_J, 40)
+        /* Tap Space, a right thumb key, while J is down. */
+        HRM_PRESS(POS_SPC, 30)
+        HRM_RELEASE(POS_SPC, 30)
+        HRM_RELEASE(POS_J, 300)
+    >;
+};

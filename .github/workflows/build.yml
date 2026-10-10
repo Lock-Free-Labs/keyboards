@@ -45,7 +45,8 @@ jobs:
   # same rule when it picks a run to download: it reads the build jobs, and it
   # reads them alone.
   build:
-    # The same hash as the zmk project in config/west.yml. Then the build tools
+    # The same hash as the zmk project in config/west.yml. The fork
+    # timmattison/zmk holds that hash on its main branch. Then the build tools
     # match the source. With @main, a new ZMK commit can change the build with
     # no change in this repository.
-    uses: zmkfirmware/zmk/.github/workflows/build-user-config.yml@5b51501fead672c41b5cfb396f3dafe0894bf4e9
+    uses: timmattison/zmk/.github/workflows/build-user-config.yml@128d801693cd986eeb4b941b6fcf5177c88e41d7

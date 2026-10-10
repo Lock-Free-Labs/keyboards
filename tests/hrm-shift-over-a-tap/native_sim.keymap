@@ -1,0 +1,24 @@
+/*
+ * After a pause, hold F, tap / while F is down, then release F.
+ *
+ * F stays down for 100 ms only, which is less than the 200 ms tapping term.
+ * The / press and the / release both come while F is down, so F must give
+ * Shift, and / must become ?.
+ *
+ * The tap-preferred flavor failed this test. That flavor gives Shift only
+ * when F stays down for the full tapping term, so the keyboard typed "f/".
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        /* Hold F. */
+        HRM_PRESS(POS_F, 40)
+        /* Tap / while F is down. */
+        HRM_PRESS(POS_FSLH, 30)
+        HRM_RELEASE(POS_FSLH, 30)
+        /* Release F, 100 ms after its press. */
+        HRM_RELEASE(POS_F, 300)
+    >;
+};

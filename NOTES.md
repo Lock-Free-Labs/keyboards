@@ -181,10 +181,9 @@ not print is not set.
 | `CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE` | `64`, the default | `256` |
 | `CONFIG_INPUT_TPS43` | Not set | `y` |
 
-The only build warnings that come from this config are the deprecated `label`
-and `global-quick-tap` properties of the `hm` node. That node is a copy of the
-Corne `hm` node. A change to either property means the same change in
-`zmk-config-corne`.
+Until timmattison/keyboards#10, this config gave two build warnings: the
+deprecated `label` and `global-quick-tap` properties of the old `hm` node. The
+home row mods in `config/homerow-mods.dtsi` hold neither property.
 
 Two warnings come from ZMK and not from this config. The first is
 "Deprecated symbol KSCAN is enabled". The second is on the peripheral half:
@@ -195,20 +194,22 @@ of the central half, it was on `sofle_right`.
 
 ### ZMK and Zephyr versions
 
-This repository builds ZMK `main`, pinned at commit `5b51501`. That commit is
-the merge of zmkfirmware/zmk#3110, "Use our managed queue for input report to
-avoid deadlock". The old `v0.3` build could freeze the right half. The input
-thread waited for a Bluetooth TX context, and the system work queue waited for
-the input thread. The fix sends the input reports of a peripheral from a queue
-of its own. timmattison/keyboards#8 gives the cause of the freeze. The
-decisions of the move are in timmattison/keyboards#9. The table below records
-them.
+This repository builds the fork timmattison/zmk, pinned at commit `128d801` on
+its `main` branch. That commit is `5b51501` with one fix of the hold-tap and its
+tests, from timmattison/zmk#1. See [The fork of ZMK](#the-fork-of-zmk).
+`5b51501` is the merge of
+zmkfirmware/zmk#3110, "Use our managed queue for input report to avoid
+deadlock". The old `v0.3` build could freeze the right half. The input thread
+waited for a Bluetooth TX context, and the system work queue waited for the
+input thread. The fix sends the input reports of a peripheral from a queue of
+its own. timmattison/keyboards#8 gives the cause of the freeze. The decisions
+of the move are in timmattison/keyboards#9. The table below records them.
 
 | Topic | Decision | Reason |
 | --- | --- | --- |
-| ZMK | Pin `5b51501fead672c41b5cfb396f3dafe0894bf4e9`, the head of `main` on 2026-10-01 | It is the merge of zmkfirmware/zmk#3110. A pin keeps a new ZMK commit from changing the firmware with no change in this repository. The modules follow the same rule. The Corne follows the `main` branch instead. |
+| ZMK | Pin `128d801693cd986eeb4b941b6fcf5177c88e41d7`, on `main` of the fork timmattison/zmk | It is `5b51501` (the head of `main` on 2026-10-01, the merge of zmkfirmware/zmk#3110) plus the fix of the hold-tap. A pin keeps a new ZMK commit from changing the firmware with no change in this repository. The modules follow the same rule. The Corne pins `a3df7cd`, which builds the same source. |
 | Zephyr | Keep the branch that ZMK names, `v4.1.0+zmk-fixes`. Record its tip on the day of each build. | An override in `config/west.yml` must copy the import list of `app/west.yml`. Each move of the ZMK pin can make that copy stale. |
-| Workflow | `build-user-config.yml@5b51501…` | The build tools then match the source. `@main` can change the build with no change here. |
+| Workflow | `timmattison/zmk/.github/workflows/build-user-config.yml@128d801…` | The build tools then match the source. The workflow names the same hash as `config/west.yml`. `@main` can change the build with no change here. |
 | Board | `nice_nano@2.0.0//zmk` | It is the Zephyr 4.1 name, and the Corne uses it. `nice_nano_v2` does not resolve on `main`. The revision is written out, so a new default revision cannot build firmware for another controller. |
 | Modules | Keep both pins | They build on Zephyr 4.1 (run 37015940433). |
 | Input stack | Keep `CONFIG_INPUT_THREAD_STACK_SIZE` at 2048 | zmkfirmware/zmk#3212. |
@@ -224,25 +225,80 @@ each build:
 | Date | Zephyr tip | What the tip is |
 | --- | --- | --- |
 | 2026-10-02 | `10ba6d0cb`, committed 2026-08-14 | "Bluetooth: Controller: Fix prepare pipeline overflow". It fixes the lockup of an nRF52840 split central in zmkfirmware/zmk#3480. |
+| 2026-10-09 | `10ba6d0cb`, no change | The same tip. Run 37978044483 built the pin `a3df7cd`. |
+| 2026-10-10 | `10ba6d0cb`, no change | The same tip. Run 38009441335 built `0f9af6c`, the last head of the branch of the fork. Its tree is the tree of the pin `128d801`. The firmware tests on `128d801` got the same tip. |
 
 The workflow `.github/workflows/build.yml` names the same hash. The build tools
 then match the source.
 
+#### The fork of ZMK
+
+ZMK `5b51501` has a defect in the hold-tap. The home row mods use
+`hold-trigger-on-release`. In `app/src/behaviors/behavior_hold_tap.c`, lines
+737 to 743, ZMK counted the release of a key that went down before the home row
+key. That is a roll into the home row key. For example, "use?" typed "usef/".
+`E` went down first, and `F` went down while `E` was still down. `E` came up
+while `F` was down. ZMK counted that release as the first other key, and `F`
+became a hold when `/` came next.
+
+The fix: with `hold-trigger-on-release`, a release counts only when the hold-tap
+captured the press of that key. Thus only a key that went down after the
+hold-tap counts. This is the rule of QMK Chordal Hold. Only hold-taps with
+`hold-trigger-on-release` change.
+
+| Item | Value |
+| --- | --- |
+| Fork | https://github.com/timmattison/zmk, a fork of zmkfirmware/zmk |
+| Pull request | timmattison/zmk#1. On 2026-10-10, it squash-merged into `main` of the fork as `128d801`. GitHub then deleted the branch `hold-trigger-on-release-rollover`. The branch had five commits on `5b51501`: the test commit, the fix, two more test commits, and a record commit. `refs/pull/1/head` of the fork keeps them. |
+| Test commit | `6272b64`, "test(hold-tap): add rollover cases for hold-trigger-on-release" |
+| Fix commit | `a3df7cd`, "fix(hold-tap): count only releases of keys pressed after the hold-tap". The Corne pins it. The tag `corne-zmk-pin` of the fork points at it, so the fork keeps it. |
+| Later test commits | `ad9dee9` and `1f0a6d3`. They add more rollover cases, and they change only `app/tests/hold-tap`. |
+| Pin | `128d801`. Its tree is the tree of `0f9af6c`, the last head of the branch. It differs from `a3df7cd` only in `app/tests/hold-tap`. |
+
+The commits of the fork change only `app/` and `docs/`. Thus the workflow file
+of the fork is the workflow file of `5b51501`.
+
+The ZMK tests of the fork are `on-release-rollover-trigger` and
+`on-release-rollover-no-trigger`. The fix also changed the snapshot of
+`on-release-no-trigger`. That test released a trigger key that never went down.
+At `a3df7cd`, the full `app/tests/hold-tap` suite of the fork passes (84 of 84).
+
+These 5 cases of this repository fail without the fix:
+`hrm-rollover-then-shift`, `hrm-right-rollover-then-shift`,
+`hrm-rollover-then-same-hand-stays-letters`,
+`hrm-right-rollover-then-same-hand-stays-letters`, and
+`hrm-rollover-then-held-shift`.
+
+No pull request to zmkfirmware/zmk exists yet. When ZMK takes the same fix,
+move the pin back to zmkfirmware/zmk, and remove the remote `timmattison` from
+`config/west.yml`.
+
 To move the ZMK pin, do these steps:
 
-1. Change the hash in `config/west.yml`.
-2. Change the hash in `.github/workflows/build.yml` to the same value.
-3. Push, and wait for a green build.
-4. Read the Zephyr tip in the build log. Add a row to the table above.
-5. Flash both halves, the right half first. See [Procedure: flash the right half](#procedure-flash-the-right-half).
+1. Merge the new ZMK commit of zmkfirmware/zmk into `main` of the fork
+   timmattison/zmk.
+2. Run the ZMK hold-tap tests of the fork (`app/tests/hold-tap`). All must
+   pass.
+3. Push `main` of the fork. The new hash is the head of `main`.
+4. Change the hash in `config/west.yml`.
+5. Change the hash in `.github/workflows/build.yml` to the same value.
+6. Push, and wait for a green build.
+7. Run `scripts/firmware-test.ts`. The 5 rollover cases fail when the fix is
+   missing.
+8. Read the Zephyr tip in the build log. Add a row to the table above.
+9. Flash both halves, the right half first. See [Procedure: flash the right half](#procedure-flash-the-right-half).
+10. Move the pin of `zmk-config-corne` to the same hash. "The fork of ZMK" in
+    its `NOTES.md` gives the steps.
 
-`zmk-config-corne` follows the `main` branch, with no pin. Both repositories use
-the same board name:
+`zmk-config-corne` pins the commit `a3df7cd` of `timmattison/zmk`, in
+`config/west.yml` and in its build workflow. `a3df7cd` and `128d801` differ only
+in `app/tests/hold-tap`, so the two pins build the same firmware source. Both
+repositories use the same board name:
 
 | Repository | ZMK | Board |
 | --- | --- | --- |
-| `zmk-config-sofle` | `main`, pinned at `5b51501` | `nice_nano@2.0.0//zmk` |
-| `zmk-config-corne` | The `main` branch | `nice_nano@2.0.0//zmk` |
+| `zmk-config-sofle` | `timmattison/zmk`, pinned at `128d801` (`5b51501`, the fix of the hold-tap, and its tests) | `nice_nano@2.0.0//zmk` |
+| `zmk-config-corne` | `timmattison/zmk`, pinned at `a3df7cd` (`5b51501` and the fix of the hold-tap) | `nice_nano@2.0.0//zmk` |
 
 The Corne `NOTES.md` explains the Zephyr 4.1 board names. The old name
 `nice_nano_v2` does not build on ZMK `main`.
@@ -484,17 +540,119 @@ REACHES `ADJ`.
 
 ### Home row mods
 
-The `hm` hold-tap behavior gives a modifier on hold and a letter on tap.
+Two hold-tap behaviors give a modifier on hold and a letter on tap. They live
+in `config/homerow-mods.dtsi`. `sofle.keymap` includes that file, and each
+`tests/hrm-*` case includes it too.
 
-| Hand | Keys |
-| --- | --- |
-| Left | `A` = Control, `S` = Alt, `D` = GUI, `F` = Shift |
-| Right | `J` = Shift, `K` = GUI, `L` = Alt, `;` = Control |
+| Hand | Node | Keys |
+| --- | --- | --- |
+| Left | `hml` | `A` = Control, `S` = Alt, `D` = GUI, `F` = Shift |
+| Right | `hmr` | `J` = Shift, `K` = GUI, `L` = Alt, `;` = Control |
 
-The timing is 200 ms for the tapping term, the `tap-preferred` flavor, and
-`global-quick-tap` with 180 ms. The `hm` node is a copy of the `hm` node in
-`zmk-config-corne/config/corne.keymap`. I use that timing every day. The `.vil`
-timing is QMK timing, and it does not translate. Keep the two nodes the same.
+The two nodes have the same values. Only their trigger positions differ.
+
+| Property | Value | Reason |
+| --- | --- | --- |
+| `flavor` | `balanced` | A key that goes down and comes up while a home row key is down makes a hold. Thus `F` held over a tap of `/` gives `?`, even when `F` is down for less than the tapping term. A roll, where the home row key comes up first, stays two letters. |
+| `hold-trigger-key-positions` | `hml`: each key of the right hand and each thumb key. `hmr`: each key of the left hand and each thumb key. | Only a key of the other hand or a thumb key makes a hold. A fast sequence on one hand stays letters. A thumb key gives the modifier, so Alt+Backspace deletes a word. ZMK takes one list for each node, so each hand has its own node. |
+| `hold-trigger-on-release` | On | ZMK reads the trigger position at the first release after the home row key, not at the first press. A second home row key of the same hand is still down at that time, so it does not count. Thus `D`+`F`+`P` gives GUI+Shift+P, and `L`+`;` gives Control+Alt. Only the release of a key that went down after the home row key counts. ZMK `5b51501` also counted a key that went down before it (a roll into the home row key). The fork fixes this: see [The fork of ZMK](#the-fork-of-zmk). Thus "use?" types "use?". |
+| `tapping-term-ms` | 200 | A home row key that stays down for 200 ms gives the modifier, with no other key. |
+| `quick-tap-ms` | 180 | A second press of the same key less than 180 ms after the first press is a tap at once. A hold of it repeats the letter. |
+| Idle rule | None | No `global-quick-tap` and no `require-prior-idle-ms`. The next section gives the reason. |
+
+The positions of the trigger lists are the Sofle positions: the left hand is
+0–5, 12–17, 24–29, and 36–42, the right hand is 6–11, 18–23, 30–35, and
+43–49, and the thumbs are 50–59. 42 and 43 are the encoder pushes.
+
+`config/homerow-mods.dtsi` of `zmk-config-corne` holds the same two nodes, with
+the Corne positions. Keep the two files the same, except the positions.
+
+The wired Sofle is the target of these rules, not a copy of them yet. After the
+Vial steps of timmattison/keyboards#19, the wired Sofle gets these rules, except
+one, from Permissive Hold and Chordal Hold, and no Flow Tap
+(timmattison/keyboards#11).
+Before those steps, the export `vial/2026-08-14-wired.vil` of
+timmattison/keyboards has Permissive Hold (Vial setting 22) and Chordal Hold
+(setting 26) off. timmattison/keyboards#19 also changes
+`scripts/keymap-parity.ts`, so that it compares these values with the Vial
+settings of the wired Sofle. The same change of `zmk-config-corne` merged on
+2026-10-09 as `1f1cdb3` (timmattison/zmk-config-corne#6). Merge this change and
+timmattison/keyboards#19 together. See [The parity check](#the-parity-check).
+
+The exception is a thumb key on the same half as the home row key.
+`keyboards/sofle/rev1/keyboard.json` of vial-qmk has no `hand` field, so
+Chordal Hold finds the hand of each key from its position. Thus each thumb key
+is a key of its own half. On the wired Sofle, a tap of Backspace less than
+250 ms after `S`, with `S` still down, types "s" and Backspace. This keyboard
+gives Alt+Backspace, because each thumb key is in both trigger lists.
+timmattison/keyboards#11 does not decide yet which rule both keyboards get, and
+the third cost below gives the result on this keyboard.
+
+A change of `config/homerow-mods.dtsi` is a keymap change, so flash the
+right half only. A move of the ZMK pin needs a flash of both halves.
+
+#### Why the home row mods have no idle rule
+
+Until timmattison/keyboards#10, the `hm` node held `global-quick-tap` with
+`quick-tap-ms = <180>`. ZMK reads that deprecated property as
+`require-prior-idle-ms` with the same value. Thus a home row key was a tap at
+once when it came less than 180 ms after the press of another key.
+
+Two things broke on that rule:
+
+- "why?" typed "whyf/". `F` came soon after the `y`, so `F` was a tap, and a
+  hold of `F` repeated the `f`.
+- `L` and `;` held together for Control+Alt typed "l;". Control+Alt starts my
+  dictation software.
+
+The wired Sofle has no idle rule either. Its Flow Tap term, Vial setting 27,
+is 0.
+
+The cost: when a key of the other hand goes down and comes up while a home
+row key is down, the keyboard gives the modifier, also in a fast word. For
+example, "je" with `J` still down when `E` comes up gives "E". A small
+`require-prior-idle-ms` can decrease this, but it brings back "whyf/" and "l;"
+for a key that comes sooner than its value. timmattison/keyboards#11 gives that
+decision.
+
+The second cost: NAV puts the arrows, Home, End, and the numbers 1 thru 5 on
+left-hand positions. When such a key comes up less than 200 ms after a
+left-hand home row key goes down, the keyboard types the letter and then the
+key. This is also true with a layer key down. For example, `S`, then NAV, then
+a fast tap of the left arrow gives "s" and the left arrow, not Alt and the left
+arrow. If the arrows move to the right hand, the cost of the arrows goes away,
+but the keymap then no longer matches the wired Sofle. The test
+`hrm-same-hand-arrow-types-the-letter` pins this cost.
+
+The same occurs for `hmr` with the right-hand numbers of NAV, and with each key
+of SYM. SYM puts all of its keys on right-hand positions. For example, `K`,
+then SYM, then a fast tap of `=` gives "k=", not Cmd+= (zoom in).
+
+To get the modifier, hold the home row key for 200 ms before the other key
+comes up. Or use the modifier of the other hand, which gives the modifier also
+when it is down for less than 200 ms. Press that home row key before the layer
+key. On NAV, the home row positions type other keys: `J` types 4, and `D` types
+the up arrow. Thus for Shift and an arrow, press `J`, then NAV, then the arrow.
+For Cmd+= on SYM, hold `D`, the Cmd of the left hand, before or after SYM,
+because the left-hand keys of SYM are transparent.
+
+The third cost: each thumb key is in both trigger lists, so a thumb key of the
+same half also makes a hold. When a thumb key goes down and comes up while a
+home row key of its half is down, the keyboard gives the modifier:
+
+- Space with `K` gives Cmd+Space, and Spotlight opens.
+- Space with `L` gives Option+Space, a non-breaking space (U+00A0).
+- Space with `;` gives Control+Space, which changes the input source.
+- Backspace with `D` gives Cmd+Backspace, which deletes the text from the start
+  of the line to the cursor.
+
+A roll, where the home row key comes up first, stays a letter and the thumb
+key. Before timmattison/keyboards#11, `tap-preferred` typed the letter and the
+thumb key in each case. The tests `hrm-thumb-gives-the-mod` and
+`hrm-right-thumb-gives-the-mod` pin this cost.
+
+[Procedure: run the firmware tests](#procedure-run-the-firmware-tests) names
+the test of each rule.
 
 ### The encoders
 
@@ -955,7 +1113,7 @@ kinds of case, with no flash:
 
 | Kind | Marker file | What it tests |
 | --- | --- | --- |
-| Snapshot case | `native_sim.keymap` | The real listener chain of the trackpad. ZMK builds the firmware code for the `native_sim` board, feeds mock trackpad events to `config/tps43-listener.dtsi`, and compares the mouse log with a saved snapshot. |
+| Snapshot case | `native_sim.keymap` | The real listener chain of the trackpad, or the real home row mods. ZMK builds the firmware code for the `native_sim` board, feeds mock events to `config/tps43-listener.dtsi` or `config/homerow-mods.dtsi`, and compares the log with a saved snapshot. |
 | Devicetree case | `devicetree.json` | The trackpad settings that the driver of the right half compiles in. The script configures the real build of one shield, as GitHub Actions does, and stops after CMake. It then compares the properties of one node in the generated devicetree header with the values in the file. |
 | Build case | `build-case.json` | The Kconfig values of one half. The script configures the shield with the real ZMK build (`west build --cmake-only`), with the board and the snippet that `build.yaml` gives it. It then compares `zephyr/.config` with the expected values. |
 
@@ -966,6 +1124,51 @@ reads no source text. The build cases `tests/sofle-right-radio` and
 `tests/sofle-left-radio` test the PHY and the transmit power of each half. A
 configure step compiles nothing, so each devicetree case and each build case
 takes a few seconds.
+
+Each `tests/hrm-*` case is a snapshot case of the home row mods. Each one
+includes `tests/hrm-keymap.dtsi`. That file holds the DEF and NAV layers of
+`config/sofle.keymap`. It sets the mock matrix to 1 row of 60 columns, so the
+column of each mock event is a Sofle key position, and a trigger position
+means the same key as on the keyboard. The snapshots hold the key codes that
+go to the computer, and nothing else.
+
+| Case | What it proves |
+| --- | --- |
+| `hrm-shift-over-a-tap` | `F` held over a tap of `/` gives `?`, also when `F` is down for less than the tapping term |
+| `hrm-shift-soon-after-a-letter` | "why?" types "why?", not "whyf/", when `F` comes 80 ms after the `y` |
+| `hrm-right-shift-soon-after-a-letter` | The same rule on `J` |
+| `hrm-chord-soon-after-a-letter` | `L`+`;` 80 ms after a letter gives Control+Alt, not "l;" |
+| `hrm-same-hand-stays-letters` | `F` held over a tap of `E`, on the same hand, gives "fe" |
+| `hrm-right-same-hand-stays-letters` | `J` held over a tap of `/`, on the same hand, gives "j/" |
+| `hrm-thumb-gives-the-mod` | `S` held over a tap of Backspace gives Alt+Backspace |
+| `hrm-right-thumb-gives-the-mod` | `J` held over a tap of Space gives Shift+Space |
+| `hrm-two-mods-on-one-hand` | `D` and `F` held over a tap of `P` give GUI+Shift+P |
+| `hrm-right-two-mods-on-one-hand` | `K` and `J` held over a tap of `E` give GUI+Shift+E |
+| `hrm-rollover-then-shift` | A roll from `E` into `F`, then a tap of `/` inside `F`, gives "e?". The release of `E` does not count as a key tapped inside `F` |
+| `hrm-right-rollover-then-shift` | The same rule on `J`: a roll from `P` into `J`, then a tap of `E`, gives "pE" |
+| `hrm-rollover-then-same-hand-stays-letters` | A roll from `P` into `F`, then a tap of `E` on the same hand, gives "pfe". The rolled `P` does not make `F` a hold |
+| `hrm-right-rollover-then-same-hand-stays-letters` | The same rule on `J`: a roll from `E` into `J`, then a tap of `/`, gives "ej/" |
+| `hrm-rollover-then-held-shift` | A roll from `E` into `F`, a hold of `F` for 400 ms, then a tap of `/`, gives "e?". The roll does not change a long hold |
+| `hrm-roll-stays-letters` | A roll from `F` to `/` gives "f/" |
+| `hrm-tap-again-to-repeat` | A second `F` press 130 ms after the first is a tap at once |
+| `hrm-same-hand-arrow-types-the-letter` | `S` held with NAV, and a tap of the left arrow that comes up 110 ms after `S` goes down, give "s" and the left arrow. It pins a known cost |
+
+Each case failed on the commit before the change that it tests, or it is a
+guard that the comment of its keymap names. A mutation that removed the thumbs
+from the trigger list of `hml` made `hrm-thumb-gives-the-mod` fail. A mutation
+that removed the thumbs from the trigger list of `hmr` made
+`hrm-right-thumb-gives-the-mod` fail.
+The case `hrm-same-hand-arrow-types-the-letter` pins a cost, not a rule. It
+passed at once. A mutation that removed `hold-trigger-key-positions` from
+`hml` made it fail.
+
+The `tests/hrm-*` cases of `zmk-config-corne` are these cases, file for file.
+Only `tests/hrm-keymap.dtsi` differs, because it holds the positions. Keep the
+cases of the two repositories the same. Name each key of a new case with a
+`POS_` macro of `tests/hrm-keymap.dtsi`, so the case runs on both keyboards.
+Write the snapshot of a home row case by hand, from the rule that the case
+proves, and not with `--accept`. A snapshot from a run records a fault as the
+correct answer.
 
 Run the tests before each flash. Run them again after each move of the ZMK pin
 or of a driver pin in `config/west.yml`. A ZMK change can change what the
@@ -1010,8 +1213,18 @@ listener does with the same overlay, or which value a half gets.
 10. To test the script itself, run `scripts/firmware-test.ts --self-test`.
 
 The name of the Docker volume is `zmk-config-sofle-west-` and 12 hex digits of
-the hash of `config/west.yml`. A new manifest gives a new volume. Old volumes
-stay on the disk.
+the hash of `config/west.yml`. A new manifest gives a new volume. A volume runs
+`west update` only once, and it keeps the commits of that run. Thus the script
+stops before the first case when a project of `config/west.yml` names a branch,
+a tag, or a short hash. Pin each project to a full commit hash.
+
+The script does not look in the files of an import. `app/west.yml` of ZMK names
+the Zephyr branch `v4.1.0+zmk-fixes`, so a push to that branch gives no new
+volume. A new ZMK pin gives a new volume, and that volume gets the Zephyr
+commit of that time.
+
+Old volumes stay on the disk. Each volume holds about 3 GB, and each move of a
+pin adds one.
 
 1. List the volumes with `docker volume ls --filter name=zmk-config-sofle-west-`.
 2. Remove an old volume with `docker volume rm <name>`.
@@ -1371,6 +1584,21 @@ Compare each key with the wired Sofle.
 - [ ] Flick one finger fast across the trackpad, 20 times in each direction.
       Only the cursor moves. Mission Control, the application windows, and the
       Spaces do not change.
+- [ ] After timmattison/keyboards#10 and #11, do these home row checks in a
+      text editor, with Karabiner-EventViewer open to see the modifiers. Stop
+      the dictation software first.
+  - [ ] Type "why?" fast, 20 times. The count of "whyf/" is 0.
+  - [ ] Type "use?" fast, 20 times. The count of "usef/" is 0.
+  - [ ] Type "!mosh" at normal speed, 20 times. The count of "j1" is 0.
+  - [ ] Type `jk`, `kl`, `as`, and `df` fast, 20 times each. Release the
+        first key after the second key. The count of modifiers is 0.
+  - [ ] Type `asdf` fast. Directly after the `f`, hold `L` and `;` together for
+        one second. Do this 20 times. The count of "l;" is 0, and Control+Alt
+        shows each time.
+  - [ ] Tap `L`. Less than 180 ms later, press and hold `L`. The `l` repeats.
+  - [ ] Hold `J` and tap Space. Shift+Space shows.
+  - [ ] Type "back " fast, 20 times. Release `K` before Space comes up. The
+        count of Spotlight windows is 0.
 
 The scroll tests are the five checks of timmattison/keyboards#7, on the items
 above:
@@ -1451,6 +1679,12 @@ also finds the route to `ADJ`, and it fails when no route exists.
 Exit 0 means that the files match. Exit 1 means that they differ, or that no
 route reaches `ADJ`. Exit 2 means that the script cannot answer.
 
+The script on `main` of `timmattison/keyboards` maps each home row key of the
+`.vil` to `hm`. This keymap uses `hml` and `hmr`, so that script gives exit 1
+with 8 differences, one for each home row key. timmattison/keyboards#19 changes
+the script to `hml` and `hmr`. Thus merge this keymap and
+timmattison/keyboards#19 together, or the check of `main` is red.
+
 On 2026-09-29, `--check` exits 0 for the keymap of this port. On 2026-10-02,
 `--check` exits 0 against this keymap with the layer model of ZMK `5b51501`.
 That model has a lock on each layer (zmkfirmware/zmk#2717). `&tog` and `&to`
@@ -1495,6 +1729,7 @@ The commit messages and the issues of timmattison/keyboards are the record.
 | The central half, timmattison/keyboards#15 | Make the right half the central half, so that the trackpad events go to the computer directly and never use the link between the halves. A USB log showed that link stall at random, and the split queue of the right half discarded 7.1% of the trackpad events (timmattison/keyboards#8). Close #8, because the driver read the trackpad on time. Test the role of each half with build cases that read `zephyr/.config`. Erase every pairing one time, with `settings_reset` on both halves. |
 | The 1M PHY, timmattison/keyboards#20 | Turn off the 2M PHY on both halves with `CONFIG_BT_CTLR_PHY_2M=n`. The change gives about 3 dB more margin on the link between the halves. A leg between the halves delayed the keys of the left half, and they came out after the keys of the right half. Name the PHY, not `CONFIG_ZMK_BLE_EXPERIMENTAL_CONN`. Test each half with a build case that reads `zephyr/.config`. Flash both halves, the right half first, with no `settings_reset`. |
 | The keymap image, timmattison/keyboards#18 | Show the keymap of a firmware with `scripts/keymap-image.ts`. Find the commit through `MANIFEST.md`, because a `.uf2` file holds no readable keymap and no commit. Draw with keymap-drawer `0.23.0` through `uvx`, with the label map `keymap-drawer.yaml`, in light mode. When two commits give the same file, accept the match only if their keymaps are the same. |
+| The home row mods, timmattison/keyboards#10 and #11 | Remove the idle rule from each home row key, so that "why?" and the `L`+`;` chord work directly after a letter. Use the `balanced` flavor, with the keys of the other hand and the thumbs as trigger positions, and `hold-trigger-on-release`. Move the ZMK pin to the fork timmattison/zmk, whose fix counts only the release of a key that went down after the home row key. Replace `hm` with `hml` and `hmr`, and move them into `config/homerow-mods.dtsi`. Test the timing with `tests/hrm-*`, which run the real ZMK hold-tap code. Make the same change on the wireless Corne. Flash both halves, the right half first, because the ZMK pin moves. |
 
 Each change merges into `main` as one commit, so this table names the issue of
 each change and no commit of its branch. `git log --oneline 2d3502e..main`
