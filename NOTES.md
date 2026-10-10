@@ -559,9 +559,8 @@ The positions of the trigger lists are the Sofle positions: the left hand is
 the Corne positions. Keep the two files the same, except the positions.
 
 The wired Sofle is the target of these rules, not a copy of them yet. After the
-Vial steps of timmattison/keyboards#19, the wired Sofle gets these rules, except
-one, from Permissive Hold and Chordal Hold, and no Flow Tap
-(timmattison/keyboards#11).
+Vial steps of timmattison/keyboards#19, the wired Sofle gets these rules from
+Permissive Hold and Chordal Hold, and no Flow Tap (timmattison/keyboards#11).
 Before those steps, the export `vial/2026-08-14-wired.vil` of
 timmattison/keyboards has Permissive Hold (Vial setting 22) and Chordal Hold
 (setting 26) off. timmattison/keyboards#19 also changes
@@ -570,14 +569,20 @@ settings of the wired Sofle. The same change of `zmk-config-corne` merged on
 2026-10-09 as `1f1cdb3` (timmattison/zmk-config-corne#6). Merge this change and
 timmattison/keyboards#19 together. See [The parity check](#the-parity-check).
 
-The exception is a thumb key on the same half as the home row key.
-`keyboards/sofle/rev1/keyboard.json` of vial-qmk has no `hand` field, so
-Chordal Hold finds the hand of each key from its position. Thus each thumb key
-is a key of its own half. On the wired Sofle, a tap of Backspace less than
-250 ms after `S`, with `S` still down, types "s" and Backspace. This keyboard
-gives Alt+Backspace, because each thumb key is in both trigger lists.
-timmattison/keyboards#11 does not decide yet which rule both keyboards get, and
-the third cost below gives the result on this keyboard.
+The first Vial steps of timmattison/keyboards#19 build and flash new firmware
+for the wired Sofle. After all the steps, no rule has an exception. On the
+`vial` branch of vial-qmk, `keyboards/sofle/rev1/keyboard.json` has no `hand`
+field, so Chordal Hold finds the hand of each key from its position. Thus each
+thumb key is a key of its own half. The pull request timmattison/vial-qmk#9
+gives each thumb the hand `*`. Then each thumb key is a trigger of both hands
+on all three keyboards.
+
+After the Vial steps, a tap of Backspace less than 250 ms after `S`, with `S`
+still down, gives Alt+Backspace on the wired Sofle too. This result needs the
+new firmware, Permissive Hold, and Chordal Hold. Thus, after the flash and
+until Vial saves the two settings, the wired Sofle still types "s" and
+Backspace. This keyboard gives Alt+Backspace, because each thumb key is in both
+trigger lists. The third cost below gives the result on this keyboard.
 
 A change of `config/homerow-mods.dtsi` is a keymap change, so flash the
 right half only. A move of the ZMK pin needs a flash of both halves.
