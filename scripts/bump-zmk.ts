@@ -98,6 +98,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import assert from "node:assert/strict";
+import type { Document, Scalar, YAMLMap } from "yaml";
 
 // ---------------------------------------------------------------------------
 // The names
@@ -255,6 +256,8 @@ export interface Keyboard {
   readonly name: string;
   /** The directory of the checkout. */
   readonly dir: string;
+  /** The option of the command line that names this checkout, such as `--corne`. */
+  readonly option: string;
 }
 
 /** The change that a bump makes to one file. */
@@ -340,8 +343,109 @@ export const PIN_KINDS: readonly PinKind[] = [WEST_PIN, WORKFLOW_PIN];
  *   fork.
  */
 export function findWestPin(source: string): Pin {
-  void source;
-  throw new Error("findWestPin is not built yet");
+  const { isMap, isSeq } = yaml();
+  const manifest = parseYaml(source, WEST_FILE).get("manifest", true);
+  if (!isMap(manifest)) throw new Error(`${WEST_FILE} holds no manifest map`);
+  const projects = manifest.get("projects", true);
+  if (!isSeq(projects)) throw new Error(`${WEST_FILE} holds no projects list`);
+  const named = projects.items.filter((item): item is YAMLMap => isMap(item) && item.get("name") === ZMK_PROJECT);
+  if (named.length === 0) throw new Error(`${WEST_FILE} holds no project named ${ZMK_PROJECT}`);
+  if (named.length > 1) throw new Error(`${WEST_FILE} holds ${named.length} projects named ${ZMK_PROJECT} — keep one`);
+  const [project] = named;
+  const url = projectUrl(manifest, project);
+  if (normalUrl(url) !== FORK_URL) {
+    throw new Error(
+      `the ${ZMK_PROJECT} project of ${WEST_FILE} comes from ${url}, not from the fork ${FORK_URL}. ` +
+        "A bump moves a pin inside the fork. Move the project to the fork by hand first",
+    );
+  }
+  const revision = project.get("revision", true);
+  if (revision === undefined) throw new Error(`the ${ZMK_PROJECT} project of ${WEST_FILE} names no revision — add one`);
+  return scalarPin(revision, `the revision of the ${ZMK_PROJECT} project of ${WEST_FILE}`, (value) => value);
+}
+
+/**
+ * Find the URL that West clones a project from.
+ *
+ * West takes the `url` of the project when it has one. Otherwise it joins the
+ * `url-base` of the remote of the project and the `repo-path` of the project,
+ * which defaults to its name. A project with no remote takes the remote of
+ * `defaults`.
+ *
+ * @param manifest The `manifest` map of `west.yml`.
+ * @param project The map of the project.
+ * @returns The URL, as the manifest writes it.
+ * @throws If the manifest does not give a URL for the project.
+ */
+function projectUrl(manifest: YAMLMap, project: YAMLMap): string {
+  const { isMap, isSeq } = yaml();
+  const direct = project.get("url");
+  if (typeof direct === "string") return direct;
+  const defaults = manifest.get("defaults", true);
+  const remote = project.get("remote") ?? (isMap(defaults) ? defaults.get("remote") : undefined);
+  if (typeof remote !== "string") {
+    throw new Error(`the ${ZMK_PROJECT} project of ${WEST_FILE} names no url and no remote, and the manifest names no default remote`);
+  }
+  const remotes = manifest.get("remotes", true);
+  const matches = isSeq(remotes) ? remotes.items.filter((item): item is YAMLMap => isMap(item) && item.get("name") === remote) : [];
+  if (matches.length !== 1) {
+    throw new Error(
+      `the ${ZMK_PROJECT} project of ${WEST_FILE} names the remote ${remote}, and the remotes list holds ` +
+        `${matches.length === 0 ? "no remote" : `${matches.length} remotes`} of that name`,
+    );
+  }
+  const base = matches[0].get("url-base");
+  if (typeof base !== "string") throw new Error(`the remote ${remote} of ${WEST_FILE} names no url-base`);
+  const repoPath = project.get("repo-path") ?? ZMK_PROJECT;
+  if (typeof repoPath !== "string") throw new Error(`the repo-path of the ${ZMK_PROJECT} project of ${WEST_FILE} is not a string`);
+  return `${base.replace(/\/+$/, "")}/${repoPath}`;
+}
+
+/** A URL with no slash and no `.git` at its end, so two spellings of one repository compare equal. */
+function normalUrl(url: string): string {
+  return url.replace(/\/+$/, "").replace(/\.git$/, "");
+}
+
+/**
+ * Parse the text of a YAML file, and stop on each error of the parser.
+ *
+ * The parser recovers from an error and gives a document anyway. A pin found
+ * in such a document can be a pin of the wrong node, so an error stops the run.
+ *
+ * @param source The text of the file.
+ * @param file The path of the file, for the message.
+ * @returns The document.
+ * @throws If the parser reports an error.
+ */
+function parseYaml(source: string, file: string): Document.Parsed {
+  const document = yaml().parseDocument(source);
+  const [first] = document.errors;
+  if (first !== undefined) {
+    throw new Error(`${file} does not parse as YAML: ${first.message.split("\n")[0]} — fix the file first`);
+  }
+  return document;
+}
+
+/** Say whether a scalar style is one that the script can write back. */
+function isScalarStyle(style: string | undefined): style is ScalarStyle {
+  return style !== undefined && SCALAR_STYLES.includes(style);
+}
+
+/**
+ * Make a pin from the node of its scalar.
+ *
+ * @param node The node of the value.
+ * @param what The name of the value, for the message.
+ * @param refOf Takes the ref out of the text of the value.
+ * @returns The pin.
+ * @throws If the node is not a scalar of one line, or its value is not a string.
+ */
+function scalarPin(node: unknown, what: string, refOf: (value: string) => string): Pin {
+  const { isScalar } = yaml();
+  if (!isScalar(node) || !node.range) throw new Error(`${what} is not a scalar`);
+  if (typeof node.value !== "string") throw new Error(`${what} is not a string — write it in quotes`);
+  if (!isScalarStyle(node.type)) throw new Error(`${what} is a ${node.type ?? "strange"} scalar — write it on one line`);
+  return { ref: refOf(node.value), start: node.range[0], end: node.range[1], style: node.type };
 }
 
 /**
@@ -357,8 +461,36 @@ export function findWestPin(source: string): Pin {
  *   calls the workflow of a ZMK that is not the fork.
  */
 export function findWorkflowPin(source: string): Pin {
-  void source;
-  throw new Error("findWorkflowPin is not built yet");
+  const { isMap, isScalar } = yaml();
+  const jobs = parseYaml(source, WORKFLOW_FILE).get("jobs", true);
+  if (!isMap(jobs)) throw new Error(`${WORKFLOW_FILE} holds no jobs map`);
+  const calls: { readonly job: string; readonly node: Scalar; readonly owner: string; readonly ref: string }[] = [];
+  for (const pair of jobs.items) {
+    if (!isMap(pair.value)) continue;
+    const uses = pair.value.get("uses", true);
+    if (!isScalar(uses) || typeof uses.value !== "string") continue;
+    const call = BUILD_CALL.exec(uses.value);
+    if (call === null) continue;
+    calls.push({ job: String(isScalar(pair.key) ? pair.key.value : pair.key), node: uses, owner: call[1], ref: call[2] });
+  }
+  if (calls.length === 0) {
+    throw new Error(
+      `${WORKFLOW_FILE} holds no job that calls the build workflow of ZMK, <owner>/${ZMK_PROJECT}/${BUILD_WORKFLOW}@<ref>`,
+    );
+  }
+  if (calls.length > 1) {
+    throw new Error(
+      `${WORKFLOW_FILE} holds ${calls.length} jobs that call the build workflow (${calls.map((call) => call.job).join(", ")}) — keep one`,
+    );
+  }
+  const [call] = calls;
+  if (call.owner !== FORK_OWNER) {
+    throw new Error(
+      `the job ${call.job} of ${WORKFLOW_FILE} calls the build workflow of ${call.owner}/${ZMK_PROJECT}, not of the fork ${FORK_URL}. ` +
+        "A bump moves a pin inside the fork. Move the job to the fork by hand first",
+    );
+  }
+  return scalarPin(call.node, `the uses value of the job ${call.job} of ${WORKFLOW_FILE}`, () => call.ref);
 }
 
 /**
@@ -375,8 +507,36 @@ export function findWorkflowPin(source: string): Pin {
  * @throws If `kind.find` throws, or if no new text reads back as the hash.
  */
 export function repin(source: string, kind: PinKind, hash: CommitHash): string {
-  void [source, kind, hash];
-  throw new Error("repin is not built yet");
+  const pin = kind.find(source);
+  if (pin.ref === hash) return source;
+  const value = kind.value(hash);
+  const styles: readonly ScalarStyle[] = pin.style === PLAIN ? [PLAIN, QUOTE_DOUBLE] : [pin.style];
+  for (const style of styles) {
+    const result = source.slice(0, pin.start) + written(value, style) + source.slice(pin.end);
+    let back: Pin;
+    try {
+      back = kind.find(result);
+    } catch {
+      continue;
+    }
+    if (back.ref === hash && back.start === pin.start) return result;
+  }
+  throw new Error(`the new pin of ${kind.file} does not read back as ${hash} — the script changed no file`);
+}
+
+/**
+ * Write a value as a scalar of a style. Each value of a pin holds only hex
+ * characters, letters, `/`, `.`, `-`, and `@`, so no quote needs an escape.
+ */
+function written(value: string, style: ScalarStyle): string {
+  switch (style) {
+    case PLAIN:
+      return value;
+    case QUOTE_DOUBLE:
+      return `"${value}"`;
+    case QUOTE_SINGLE:
+      return `'${value}'`;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -400,12 +560,40 @@ interface Ran {
  * @throws If git does not start, or runs longer than `GIT_TIMEOUT_MS`.
  */
 function git(args: readonly string[], options: { readonly cwd?: string; readonly env?: Readonly<Record<string, string>> } = {}): Ran {
-  void [args, options, spawnSync, GIT_PREFIX, GIT_TIMEOUT_MS];
-  throw new Error("git is not built yet");
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith(GIT_PREFIX)));
+  const result = spawnSync("git", [...args], {
+    cwd: options.cwd,
+    // No prompt for a password: a run with no terminal must fail, not wait.
+    env: { ...inherited, GIT_TERMINAL_PROMPT: "0", ...options.env },
+    encoding: "utf8",
+    timeout: GIT_TIMEOUT_MS,
+  });
+  if (result.error) throw new Error(`the run of git ${args.join(" ")} failed: ${result.error.message}`);
+  return { status: result.status ?? 1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+}
+
+/**
+ * Give the line of git that says why it failed: its last `fatal:` or `error:`
+ * line, or else its last line.
+ */
+function gitReason(ran: Ran): string {
+  const lines = ran.stderr.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+  const fatal = lines.filter((line) => line.startsWith("fatal:") || line.startsWith("error:"));
+  return fatal.at(-1) ?? lines.at(-1) ?? `git stopped with exit status ${ran.status}`;
+}
+
+/** Run git in a directory, and stop the whole run when it fails. */
+function mustGit(args: readonly string[], cwd: string, what: string): string {
+  const ran = git(args, { cwd });
+  if (ran.status !== 0) throw new Error(`git could not ${what}: ${gitReason(ran)}`);
+  return ran.stdout;
 }
 
 /**
  * Find the head of a branch of the fork.
+ *
+ * The full ref goes to `git ls-remote`, because git matches a pattern by its
+ * tail: `main` alone also matches a branch `x/main`.
  *
  * @param url Where git reads the fork.
  * @param branch The name of the branch, such as `main`.
@@ -413,22 +601,70 @@ function git(args: readonly string[], options: { readonly cwd?: string; readonly
  * @throws If git cannot read the fork, or if the fork has no such branch.
  */
 export function resolveBranch(url: string, branch: string): CommitHash {
-  void [url, branch, BRANCH_REF_PREFIX];
-  throw new Error("resolveBranch is not built yet");
+  const ref = `${BRANCH_REF_PREFIX}${branch}`;
+  const ran = git(["ls-remote", "--refs", url, ref]);
+  if (ran.status !== 0) throw new Error(`git could not read the branches of ${url}: ${gitReason(ran)}`);
+  const heads = ran.stdout
+    .split("\n")
+    .map((line) => line.split("\t"))
+    .filter(([, name]) => name === ref);
+  if (heads.length === 0) throw new Error(`the fork ${url} has no branch ${branch}`);
+  return commitHash(heads[0][0]);
 }
+
+/** The name of the fork in the temporary repository of `compareMoves`. */
+const PROBE_REMOTE = "fork";
 
 /**
  * Find how a new pin stands to each old pin, in the history of the fork.
  *
+ * The commits come into a temporary bare repository with no trees and no
+ * files, which is the history and nothing more. The repository goes away
+ * again, whether the run passes or fails.
+ *
  * @param url Where git reads the fork.
  * @param olds The old pins, each one a full hash or a branch name.
  * @param hash The new pin.
- * @returns One move for each distinct old pin that is not the hash.
+ * @returns One move for each distinct old pin that is not the hash, in the
+ *   order of `olds`. An old pin that the fork does not give is `unknown`.
  * @throws If the fork does not give the new pin.
  */
 export function compareMoves(url: string, olds: readonly string[], hash: CommitHash): Move[] {
-  void [url, olds, hash, mkdtempSync, tmpdir];
-  throw new Error("compareMoves is not built yet");
+  const distinct = [...new Set(olds)].filter((old) => old !== hash);
+  if (distinct.length === 0) return [];
+  const probe = mkdtempSync(join(tmpdir(), `bump-zmk-probe-${process.pid}-`));
+  try {
+    mustGit(["init", "-q", "--bare"], probe, "make a temporary repository");
+    mustGit(["remote", "add", PROBE_REMOTE, url], probe, "name the fork in the temporary repository");
+    const fetched = fetchHistory(probe, hash);
+    if (fetched.status !== 0) throw new Error(`the fork ${url} does not give the new pin ${hash}: ${gitReason(fetched)}`);
+    return distinct.map((old) => moveOf(probe, old, hash));
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+}
+
+/** Fetch the commits of one ref of the fork, with no trees and no files. */
+function fetchHistory(probe: string, ref: string): Ran {
+  return git(["fetch", "-q", "--no-tags", "--filter=tree:0", PROBE_REMOTE, ref], { cwd: probe });
+}
+
+/** Count the commits of a range, such as `a..b`, in the temporary repository. */
+function commitCount(probe: string, range: string): number {
+  return Number(mustGit(["rev-list", "--count", range], probe, `count the commits of ${range}`).trim());
+}
+
+/** Find how a new pin stands to one old pin. The history of the new pin is in `probe`. */
+function moveOf(probe: string, old: string, hash: CommitHash): Move {
+  const isHash = COMMIT_HASH_FORM.test(old);
+  const fetched = fetchHistory(probe, isHash ? old : `${BRANCH_REF_PREFIX}${old}`);
+  if (fetched.status !== 0) return { from: old, kind: "unknown", count: 0, reason: gitReason(fetched) };
+  const oldHash = isHash ? old : mustGit(["rev-parse", "FETCH_HEAD"], probe, `find the head of ${old}`).trim();
+  const dropped = commitCount(probe, `${hash}..${oldHash}`);
+  const added = commitCount(probe, `${oldHash}..${hash}`);
+  if (dropped === 0) return { from: old, kind: "forward", count: added, reason: "" };
+  if (added === 0) return { from: old, kind: "backward", count: dropped, reason: "" };
+  return { from: old, kind: "diverged", count: dropped, reason: "" };
 }
 
 /**
@@ -436,12 +672,27 @@ export function compareMoves(url: string, olds: readonly string[], hash: CommitH
  *
  * @param dir The directory of the checkout.
  * @param files The paths to read, relative to `dir`.
- * @returns Each path of `files` with a change or with no commit at all.
+ * @returns Each path of `files` with a change, with no commit at all, or with
+ *   no file, in the order of `files`.
  * @throws If `dir` is not a git checkout.
  */
 export function uncommittedFiles(dir: string, files: readonly string[]): string[] {
-  void [dir, files];
-  throw new Error("uncommittedFiles is not built yet");
+  const ran = git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...files], { cwd: dir });
+  if (ran.status !== 0) throw new Error(`git could not read the status of ${dir}: ${gitReason(ran)}`);
+  const changed = new Set<string>();
+  const entries = ran.stdout.split("\0");
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    // Each entry is two status letters, a space, and a path.
+    if (entry.length < 4) continue;
+    changed.add(entry.slice(3));
+    // A rename or a copy gives the old path as the next entry.
+    if (entry[0] === "R" || entry[0] === "C") {
+      changed.add(entries[i + 1] ?? "");
+      i += 1;
+    }
+  }
+  return files.filter((file) => changed.has(file));
 }
 
 // ---------------------------------------------------------------------------
@@ -457,8 +708,50 @@ export function uncommittedFiles(dir: string, files: readonly string[]): string[
  * @throws If a file is absent, or a `find` throws. The message names the file.
  */
 export function planKeyboard(keyboard: Keyboard, hash: CommitHash): KeyboardPlan {
-  void [keyboard, hash, readFileSync];
-  throw new Error("planKeyboard is not built yet");
+  const files = PIN_KINDS.map((kind): FilePlan => {
+    const path = join(keyboard.dir, kind.file);
+    let source: string;
+    try {
+      source = readFileSync(path, "utf8");
+    } catch (cause) {
+      if (isAbsent(cause)) {
+        throw new Error(
+          `${keyboard.name}: ${path} is absent — name the checkout of ${keyboard.name} with ${keyboard.option} DIR, or name ${ROOT_OPTION} DIR`,
+          { cause },
+        );
+      }
+      throw new Error(`${keyboard.name}: ${path} cannot be read: ${messageOf(cause)}`, { cause });
+    }
+    try {
+      return { file: kind.file, path, from: kind.find(source).ref, source, result: repin(source, kind, hash) };
+    } catch (cause) {
+      throw new Error(`${keyboard.name}: ${messageOf(cause)}`, { cause });
+    }
+  });
+  return { keyboard, files };
+}
+
+/** The error codes of a file that is not there. */
+const ABSENT_CODES: readonly unknown[] = ["ENOENT", "ENOTDIR"];
+
+/** Say whether a failure of a read means that the file is not there. */
+function isAbsent(error: unknown): boolean {
+  return error instanceof Error && "code" in error && ABSENT_CODES.includes(error.code);
+}
+
+/** The words of a failure, whatever was thrown. */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : inspect(error);
+}
+
+/** Say whether a bump changes a file. */
+function changes(file: FilePlan): boolean {
+  return file.result !== file.source;
+}
+
+/** A count and a noun, with the plural form when the count is not 1. */
+function counted(count: number, noun: string): string {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
 /**
@@ -470,8 +763,75 @@ export function planKeyboard(keyboard: Keyboard, hash: CommitHash): KeyboardPlan
  * @throws If the script cannot answer.
  */
 export function check(options: RunOptions): Report {
-  void options;
-  throw new Error("check is not built yet");
+  const hash = resolveBranch(options.forkUrl, options.branch);
+  const plans = options.keyboards.map((keyboard) => planKeyboard(keyboard, hash));
+  const stale = plans.flatMap((plan) =>
+    plan.files
+      .filter(changes)
+      .map((file) => `${file.path} pins ${shortRef(file.from)}, not ${shortRef(hash)}, the head of ${options.branch}`),
+  );
+  if (stale.length === 0) {
+    return { code: EXIT_DONE, lines: [`Each pin is at ${hash}, the head of ${options.branch} of ${options.forkUrl}.`] };
+  }
+  return {
+    code: EXIT_STALE,
+    lines: [...stale, `To move each pin to ${shortRef(hash)}, run scripts/bump-zmk.ts with the same options and no ${CHECK_MODE}.`],
+  };
+}
+
+/** The note for a move that does not simply come after its old pin. */
+function noteOf(move: Move, hash: CommitHash): string[] {
+  const from = shortRef(move.from);
+  const to = shortRef(hash);
+  switch (move.kind) {
+    case "diverged":
+      return [
+        `note: ${from} is not an ancestor of ${to}, and the new pin does not hold ${counted(move.count, "commit")} of it. ` +
+          `A squash merge of the branch of the old pin gives this result. Make sure that ${to} holds the changes of ${from}.`,
+      ];
+    case "unknown":
+      return [
+        `note: the fork does not give the old pin ${from} (${move.reason}), ` +
+          "so the script cannot tell whether the move goes backward.",
+      ];
+    case "forward":
+    case "backward":
+      return [];
+  }
+}
+
+/**
+ * Write the new text of each file. Each file gets a temporary file beside it
+ * first, and a rename puts the temporary file in its place. Thus no file is
+ * ever half written.
+ *
+ * @throws If a write fails. The message names each file that the run wrote
+ *   before the failure.
+ */
+function writeAll(files: readonly FilePlan[]): void {
+  const done: string[] = [];
+  for (const file of files) {
+    try {
+      writeAtomically(file.path, file.result);
+    } catch (cause) {
+      const before = done.length === 0 ? "The script wrote no file" : `The script wrote ${done.join(", ")}`;
+      throw new Error(`the write of ${file.path} failed: ${messageOf(cause)}. ${before}`, { cause });
+    }
+    done.push(file.path);
+  }
+}
+
+/** Replace a file with a rename, and keep its mode. */
+function writeAtomically(path: string, text: string): void {
+  const mode = statSync(path).mode & 0o777;
+  const temporary = join(dirname(path), `.${basename(path)}.bump-zmk-${process.pid}-${process.hrtime.bigint()}`);
+  writeFileSync(temporary, text, { mode });
+  try {
+    renameSync(temporary, path);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
 }
 
 /**
@@ -486,8 +846,50 @@ export function check(options: RunOptions): Report {
  * @throws If the script refuses the bump or cannot do it.
  */
 export function bump(options: RunOptions): Report {
-  void [options, renameSync, rmSync, statSync, writeFileSync, basename];
-  throw new Error("bump is not built yet");
+  const hash = resolveBranch(options.forkUrl, options.branch);
+  const head = `${hash}, the head of ${options.branch} of ${options.forkUrl}`;
+  const plans = options.keyboards.map((keyboard) => planKeyboard(keyboard, hash));
+  const changed = plans.flatMap((plan) => plan.files.filter(changes));
+  if (changed.length === 0) return { code: EXIT_DONE, lines: [`Each pin is at ${head}. Nothing changed.`] };
+
+  const dirty = plans.flatMap((plan) => {
+    const files = plan.files.filter(changes).map((file) => file.file);
+    if (files.length === 0) return [];
+    return uncommittedFiles(plan.keyboard.dir, files).map((file) => join(plan.keyboard.dir, file));
+  });
+  if (dirty.length > 0) {
+    throw new Error(
+      `these files hold changes that are not committed: ${dirty.join(", ")}. ` +
+        "Commit the changes or remove them first, so that the bump is the only change of each file. The script changed no file",
+    );
+  }
+
+  const moves = compareMoves(options.forkUrl, changed.map((file) => file.from), hash);
+  const backward = moves.filter((move) => move.kind === "backward");
+  if (backward.length > 0) {
+    const reasons = backward.map(
+      (move) =>
+        `the move from ${shortRef(move.from)} to ${shortRef(hash)} goes backward: ${shortRef(hash)} is an ancestor of ` +
+        `${shortRef(move.from)}, so the new pin drops ${counted(move.count, "commit")} that the old pin holds`,
+    );
+    throw new Error(
+      `${reasons.join(". ")}. Merge those commits into ${options.branch} of the fork first, ` +
+        `or name the branch that holds them with ${BRANCH_OPTION}. The script changed no file`,
+    );
+  }
+
+  writeAll(changed);
+  return {
+    code: EXIT_DONE,
+    lines: [
+      ...changed.map((file) => `${file.path}: ${shortRef(file.from)} → ${shortRef(hash)}`),
+      ...moves.flatMap((move) => noteOf(move, hash)),
+      `Each pin is at ${head} now.`,
+      "Next: commit and push each repository that changed, and get a green build of each one.",
+      "Then flash both halves of each keyboard from one build, the right half of the Sofle first. " +
+        "The two halves must run the same ZMK.",
+    ],
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -562,8 +964,40 @@ export interface Arguments {
  *   option that stands twice.
  */
 export function parseArguments(args: readonly string[]): Arguments {
-  void [args, OPTION_PREFIX, VALUE_OPTIONS, MODES];
-  throw new Error("parseArguments is not built yet");
+  let mode: string | undefined;
+  const values = new Map<string, string>();
+  for (let i = 0; i < args.length; i += 1) {
+    const argument = args[i];
+    if (VALUE_OPTIONS.includes(argument)) {
+      const value = args[i + 1];
+      if (value === undefined || value.length === 0 || value.startsWith(OPTION_PREFIX)) {
+        throw new Error(`${argument} takes a value, and none follows it — write ${argument} <value>`);
+      }
+      if (values.has(argument)) throw new Error(`${argument} stands twice — give each option once`);
+      values.set(argument, value);
+      i += 1;
+    } else if (!argument.startsWith(OPTION_PREFIX)) {
+      throw new Error(`${argument} follows no option that takes a value — remove it, or put an option before it`);
+    } else if (mode === undefined) {
+      mode = argument;
+    } else if (!MODES.includes(mode)) {
+      throw new Error(`${mode} is no mode and no option of this script — use ${MODES.join(", ")}`);
+    } else if (MODES.includes(argument)) {
+      throw new Error(`${argument} is a second mode, and ${mode} is the mode already — give one mode`);
+    } else {
+      throw new Error(
+        `${argument} is no option of this script, and ${mode} is the mode already — ` +
+          `give one mode and the options ${VALUE_OPTIONS.join(", ")}`,
+      );
+    }
+  }
+  return {
+    mode: mode ?? BUMP_MODE,
+    branch: values.get(BRANCH_OPTION),
+    root: values.get(ROOT_OPTION),
+    corne: values.get(CORNE_OPTION),
+    sofle: values.get(SOFLE_OPTION),
+  };
 }
 
 /**
@@ -613,8 +1047,8 @@ export function runsAsEntryPoint(
  */
 export function keyboardsOf(root: string, corne: string | undefined, sofle: string | undefined): Keyboard[] {
   return [
-    { name: ZMK_CORNE_DIR, dir: corne !== undefined ? resolve(corne) : join(root, ZMK_CORNE_DIR) },
-    { name: ZMK_SOFLE_DIR, dir: sofle !== undefined ? resolve(sofle) : join(root, ZMK_SOFLE_DIR) },
+    { name: ZMK_CORNE_DIR, dir: corne !== undefined ? resolve(corne) : join(root, ZMK_CORNE_DIR), option: CORNE_OPTION },
+    { name: ZMK_SOFLE_DIR, dir: sofle !== undefined ? resolve(sofle) : join(root, ZMK_SOFLE_DIR), option: SOFLE_OPTION },
   ];
 }
 
