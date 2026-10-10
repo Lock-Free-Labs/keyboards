@@ -1176,12 +1176,20 @@ export function readWirelessLists(readme: string): WirelessList[] {
  * Give the count of the paths that the wireless lists name, for the summary
  * line of the run.
  *
+ * Each path counts under the repository that must hold it. A path of a
+ * relative link counts under this repository, whatever list holds it.
+ *
  * @param lists The paths of the lists of each wireless keyboard.
  * @returns The counts, such as `5 path(s) of zmk-config-corne, 7 path(s) of
- *   zmk-config-sofle`.
+ *   zmk-config-sofle, 1 path(s) of this repository`.
  */
 export function describePathCounts(lists: readonly WirelessList[]): string {
-  return lists.map(({ keyboard, paths }) => `${paths.length} path(s) of ${keyboard.repository}`).join(", ");
+  const inChild = lists.map(
+    ({ keyboard, paths }) =>
+      `${paths.filter((claim) => claim.repository === CHILD_REPOSITORY).length} path(s) of ${keyboard.repository}`,
+  );
+  const inReadme = lists.flatMap(({ paths }) => paths).filter((claim) => claim.repository === README_REPOSITORY);
+  return [...inChild, `${inReadme.length} path(s) of ${README_REPOSITORY_NAME}`].join(", ");
 }
 
 // ---------------------------------------------------------------------------
