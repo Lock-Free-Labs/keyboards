@@ -393,11 +393,18 @@ The script fails closed. Each of these stops the run with exit code 2:
 - A block that changes the keymap, the conditional layers, the combos, or a
   sensor behavior of an encoder from outside the block that holds it, such as
   `&label { ... };` on a layer or a second `/ { keymap { ... }; };`. The
-  devicetree compiler merges the blocks, but the reader does not, so it cannot
-  read the result. Such a node inside a `&label { ... };` block stops the run
-  too. A sensor behavior that ZMK builds in, such as `inc_dec_kp`, has its node
-  in ZMK. An override of any of its labels, such as `&inc_dec_cp { ... };`, or
-  a root block at the path of its node stops the run too.
+  block can stand in the keymap file or in a file that it includes in quotes.
+  The devicetree compiler merges the blocks, but the reader does not, so it
+  cannot read the result. Such a node inside a `&label { ... };` block stops
+  the run too. A sensor behavior that ZMK builds in, such as `inc_dec_kp`, has
+  its node in ZMK. An override of any of its labels, such as
+  `&inc_dec_cp { ... };`, or a root block at the path of its node stops the
+  run too.
+- A keymap, conditional layers, or combos node that stands in a file that the
+  keymap includes in quotes. The reader reads these nodes only in the keymap
+  file, so a node in an included file is a node that nobody reads.
+- A file that the keymap includes in quotes, at any depth, that the script
+  cannot read.
 - A keymap whose layer names are not the ones that the script expects. The
   vendor keymap of the wireless Sofle is one.
 - A Corne layer without 42 bindings, or a wireless Sofle layer without 60.

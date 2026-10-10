@@ -114,9 +114,11 @@
  * no blocks, but the devicetree compiler does. So a block that changes a node
  * that the script reads, from outside the block of that node, stops the run
  * too. The script reads the keymap, the conditional layers, the combos, each
- * sensor behavior of an encoder, and the home row mod nodes. For the home row
- * mod nodes, the refusal covers each file that the reader reads, the keymap and
- * each file that it includes. `refuseMerges` gives the forms of such a block.
+ * sensor behavior of an encoder, and the home row mod nodes. For each of them,
+ * the refusal covers each file that the reader reads, the keymap and each file
+ * that it includes in quotes. The keymap, the conditional layers, and the
+ * combos must stand in the keymap file itself, so one in an included file stops
+ * the run. `refuseMerges` gives the forms of such a block.
  *
  * Usage:
  *   scripts/keymap-parity.ts --check      Compare, and say only what differs.
@@ -163,7 +165,8 @@
  *       usage, a keymap of another shape, a missing or unreadable file, a
  *       block that changes the keymap, the conditional layers, the combos, a
  *       sensor behavior, or a home row mod node from outside the block that
- *       holds it, in the keymap or in an included file, a keycode with
+ *       holds it, in the keymap or in an included file, a keymap, conditional
+ *       layers, or combos node that stands in an included file, a keycode with
  *       no translation, a layer name that no `#define` gives a number, a layer
  *       number past the last layer, a conditional layer or a combo that the
  *       script cannot read, conditional layers that never settle, a route
@@ -1773,9 +1776,11 @@ interface NodeWords {
  * Each reader of a node calls this check, through `soleNode` or directly. The
  * keymap, the conditional layers, the combos, and each sensor behavior go
  * through it. A sensor behavior that ZMK builds in goes through it with the
- * place that `builtInPlaces` gives, in the root block of ZMK.
+ * place that `builtInPlaces` gives, in the root block of ZMK. Each reader gives
+ * the files of the keymap, so a block in a file that the keymap includes in
+ * quotes stops the run too.
  *
- * @param tree The whole keymap file.
+ * @param tree The whole keymap file, where the node stands.
  * @param placed The node that the reader reads, with its place.
  * @param words The words that the messages use for the node.
  * @param files Each file that the reader read, when the reader looks through
@@ -1834,40 +1839,100 @@ function refuseMerges(tree: Devicetree, placed: PlacedNode, words: NodeWords, fi
 }
 
 /**
- * Find the one node that carries a `compatible` string, in any block, and stop
- * the run when another block can change it.
+ * The keymap file, and the files that it includes, as a reader of a node sees
+ * them.
+ */
+interface KeymapSource {
+  /**
+   * The keymap file, where the label of a sensor binding and a `#define`
+   * find their node.
+   */
+  readonly tree: Devicetree;
+  /**
+   * The keymap file first, and then each file that it includes in quotes, at
+   * any depth. `undefined` when the keymap includes no file, so that each
+   * message names the line only, in the form `devicetree line N`.
+   */
+  readonly files: readonly ReadFile[] | undefined;
+}
+
+/** Where a keymap file stands, so that the reader finds its includes. */
+export interface KeymapPlace {
+  /** The path of the keymap file. A quoted include stands beside it. */
+  readonly path: string;
+  /** Reads a file. The tests pass their own. */
+  readonly read: (path: string) => string;
+}
+
+/**
+ * Read the files that a keymap file includes in quotes, at any depth.
+ *
+ * @param tree The keymap file, already read.
+ * @param place Where the keymap file stands. Without it, the reader sees the
+ *   keymap file alone.
+ * @returns The keymap file, and each file that it includes, as a source.
+ *   `files` is `undefined` when the keymap includes no file.
+ * @throws If an included file cannot be read, or is not devicetree that the
+ *   reader can read. The message names the file.
+ */
+function keymapSourceOf(tree: Devicetree, place: KeymapPlace | undefined): KeymapSource {
+  if (place === undefined) return { tree, files: undefined };
+  const files = readIncludes({ path: place.path, tree }, place.read);
+  return { tree, files: files.length > 1 ? files : undefined };
+}
+
+/**
+ * Find the one node that carries a `compatible` string, in any block of the
+ * keymap file or of a file that it includes, and stop the run when another
+ * block can change it.
  *
  * This is the entrance for each reader of such a node. It finds the node in
  * each block, also in a reference override, so `refuseMerges` can refuse it
  * there.
  *
- * @param tree The whole keymap file.
+ * The reader reads the node only in the keymap file. A node in an included file
+ * is a node that nobody reads, which can give a false route. So it stops the
+ * run.
+ *
+ * @param source The keymap file and the files that it includes.
  * @param compatible The `compatible` string, such as "zmk,keymap".
  * @param words The words that the messages of `refuseMerges` use for the node.
  * @param reason The end of the message when two or more nodes carry the
  *   string. It says why the run must not pick one.
  * @returns The node, with its place. `undefined` when no node carries the
  *   string.
- * @throws If two or more nodes carry the string. The message names the line of
- *   each one. If `refuseMerges` throws.
+ * @throws If two or more nodes carry the string. The message names the place
+ *   of each one: the line, or the file and the line when the keymap includes a
+ *   file. If the node stands in an included file. If `refuseMerges` throws.
  */
-function soleNode(tree: Devicetree, compatible: string, words: NodeWords, reason: string): PlacedNode | undefined {
-  const found = [...eachPlacedNode(tree.blocks)].filter((placed) => carriesCompatible(placed.node, compatible));
+function soleNode(source: KeymapSource, compatible: string, words: NodeWords, reason: string): PlacedNode | undefined {
+  const files: readonly ReadFile[] = source.files ?? [{ path: "", tree: source.tree }];
+  const found = files.flatMap((file) =>
+    [...eachPlacedNode(file.tree.blocks)]
+      .filter((placed) => carriesCompatible(placed.node, compatible))
+      .map((placed) => ({ file, placed })),
+  );
   if (found.length > 1) {
-    throw new Error(
-      `${found.length} nodes carry ${COMPATIBLE} = "${compatible}", ` +
-        `on lines ${found.map((placed) => placed.node.line).join(" and ")} — ${reason}`,
-    );
+    const places =
+      source.files === undefined
+        ? `lines ${found.map(({ placed }) => placed.node.line).join(" and ")}`
+        : found.map(({ file, placed }) => `${file.path} line ${placed.node.line}`).join(" and ");
+    throw new Error(`${found.length} nodes carry ${COMPATIBLE} = "${compatible}", on ${places} — ${reason}`);
   }
   const [sole] = found;
-  if (sole !== undefined) refuseMerges(tree, sole, words);
-  return sole;
+  if (sole === undefined) return undefined;
+  if (sole.file.tree !== source.tree) {
+    throw new Error(
+      `${sole.file.path} line ${sole.placed.node.line}: the ${words.node} node stands in a file that the keymap includes, ` +
+        "and the reader reads it only in the keymap file",
+    );
+  }
+  refuseMerges(source.tree, sole.placed, words, source.files);
+  return sole.placed;
 }
 
 /** What `readKeymapTree` found in one keymap file. */
-interface KeymapTree {
-  /** The whole file, where a label finds its node. */
-  readonly tree: Devicetree;
+interface KeymapTree extends KeymapSource {
   /** The layer nodes, in file order. */
   readonly layers: readonly DevicetreeNode[];
   /** The bindings of each layer, by layer name, without a leading `&`. */
@@ -1890,8 +1955,9 @@ interface KeymapTree {
  *
  * The reader merges no blocks, so it reads the keymap from the one block that
  * holds it. Another block that can change the keymap or a layer stops the run,
- * because the devicetree compiler merges it. `refuseMerges` gives the forms of
- * such a block.
+ * because the devicetree compiler merges it. The block can stand in the keymap
+ * file or in a file that it includes in quotes. `refuseMerges` gives the forms
+ * of such a block.
  *
  * The reader expands no macro, so a layer keeps the name that the file writes.
  * The Corne keymap defines `DEF` and names a layer `DEF`, and the layer stays
@@ -1904,20 +1970,30 @@ interface KeymapTree {
  * @param source The whole text of the keymap file, comments and all.
  * @param layerNames Every layer name that the keymap must hold, in file order.
  * @param perLayer The count of bindings that each layer must hold.
- * @returns The whole tree, the layer nodes, and the bindings of each layer.
+ * @param place Where the keymap file stands. With it, the reader reads each
+ *   file that the keymap includes in quotes too. Without it, the reader sees
+ *   the keymap file alone.
+ * @returns The whole tree, the files of the keymap, the layer nodes, and the
+ *   bindings of each layer.
  * @throws If the file is not devicetree that the reader can read, or holds no
  *   keymap node or more than one, or if the keymap node is in a reference
- *   override, or if another block can change the keymap or a layer, or if a
- *   layer holds no `bindings` property, or if the layers or the counts are not
- *   the ones given.
+ *   override or in an included file, or if another block can change the keymap
+ *   or a layer, or if a layer holds no `bindings` property, or if the layers or
+ *   the counts are not the ones given. If an included file cannot be read.
  */
-function readKeymapTree(source: string, layerNames: readonly string[], perLayer: number): KeymapTree {
+function readKeymapTree(
+  source: string,
+  layerNames: readonly string[],
+  perLayer: number,
+  place?: KeymapPlace,
+): KeymapTree {
   const tree = withContext(
     () => readDevicetree(source),
     (message) => `${message} — ${FORMAT_CHANGED}`,
   );
+  const keymapSource = keymapSourceOf(tree, place);
   const keymap = soleNode(
-    tree,
+    keymapSource,
     KEYMAP_COMPATIBLE,
     { node: "keymap", child: "layer" },
     "a keyboard has one keymap, and the run must not pick one",
@@ -1944,7 +2020,7 @@ function readKeymapTree(source: string, layerNames: readonly string[], perLayer:
   if (names.join(",") !== layerNames.join(",")) {
     throw new Error(`expected the layers ${layerNames.join(", ")}, found ${names.join(", ") || "none"}`);
   }
-  return { tree, layers: keymap.children, bindings: layers, words };
+  return { ...keymapSource, layers: keymap.children, bindings: layers, words };
 }
 
 /**
@@ -1954,10 +2030,17 @@ function readKeymapTree(source: string, layerNames: readonly string[], perLayer:
  * @param source The whole text of the keymap file, comments and all.
  * @param layerNames Every layer name that the keymap must hold, in file order.
  * @param perLayer The count of bindings that each layer must hold.
+ * @param place Where the keymap file stands. A reader of a real keymap file
+ *   must give it. `readKeymapTree` gives the details.
  * @returns The bindings of each layer, by layer name, without a leading `&`.
  */
-function readKeymap(source: string, layerNames: readonly string[], perLayer: number): Record<string, string[]> {
-  return readKeymapTree(source, layerNames, perLayer).bindings;
+function readKeymap(
+  source: string,
+  layerNames: readonly string[],
+  perLayer: number,
+  place?: KeymapPlace,
+): Record<string, string[]> {
+  return readKeymapTree(source, layerNames, perLayer, place).bindings;
 }
 
 /**
@@ -1970,13 +2053,18 @@ function readKeymap(source: string, layerNames: readonly string[], perLayer: num
  * count as one.
  *
  * @param source The whole text of `corne.keymap`, comments and all.
+ * @param place Where the keymap file stands. A reader of a real keymap file
+ *   must give it, so that a block in a file that the keymap includes in quotes
+ *   stops the run too. Without it, the reader sees the source alone, and only
+ *   a test of one file does that.
  * @returns The bindings of each layer, by layer name, without a leading `&`.
  * @throws If the layers are not the 5 layers this keyboard has, with 42
  *   bindings each, if the file is not devicetree that the reader can read, or
- *   if another block can change the keymap or a layer.
+ *   if another block can change the keymap or a layer, in the keymap file or in
+ *   an included file. If an included file cannot be read.
  */
-export function parseKeymap(source: string): Record<string, string[]> {
-  return readKeymap(source, CORNE_LAYERS, SHARED_PER_LAYER);
+export function parseKeymap(source: string, place?: KeymapPlace): Record<string, string[]> {
+  return readKeymap(source, CORNE_LAYERS, SHARED_PER_LAYER, place);
 }
 
 /** One sensor behavior, as a node of the keymap or ZMK itself defines it. */
@@ -2091,13 +2179,18 @@ function compatibleText(node: DevicetreeNode): string {
  * string that names a sensor behavior, and a `bindings` property.
  *
  * The reader merges no blocks, so another block that can change the node stops
- * the run. `refuseMerges` gives the forms of such a block. A behavior that ZMK
- * builds in has its node in ZMK, so `builtInPlaces` gives that node to the same
- * check. Then an override of each of its labels, and a root block at its path,
- * stop the run.
+ * the run. The block can stand in the keymap file or in a file that it includes
+ * in quotes. `refuseMerges` gives the forms of such a block. A behavior that
+ * ZMK builds in has its node in ZMK, so `builtInPlaces` gives that node to the
+ * same check. Then an override of each of its labels, and a root block at its
+ * path, stop the run.
+ *
+ * The node of a behavior must stand in the keymap file. A behavior in an
+ * included file is a label that names no behavior, so it stops the run.
  *
  * @param label The label of the sensor binding, without its `&`.
- * @param tree The whole keymap file.
+ * @param source The keymap file, where the label finds its node, and the files
+ *   that it includes, which the check of blocks covers.
  * @returns The behavior.
  * @throws If the label names no behavior, or more than one. A node of the file
  *   with any label of a behavior that ZMK builds in is one more. If the node is
@@ -2106,10 +2199,10 @@ function compatibleText(node: DevicetreeNode): string {
  *   result. This includes the node of a behavior that ZMK builds in. If the
  *   node is not a sensor behavior, or holds no `bindings` property.
  */
-function sensorBehaviorOf(label: string, tree: Devicetree): SensorBehavior {
+function sensorBehaviorOf(label: string, source: KeymapSource): SensorBehavior {
   const builtIn = BUILT_IN_SENSOR_BEHAVIORS.find((behavior) => behavior.labels.includes(label));
   const labels = builtIn?.labels ?? [label];
-  const nodes = [...eachPlacedNode(tree.blocks)].filter((placed) => labels.some((l) => l === placed.node.label));
+  const nodes = [...eachPlacedNode(source.tree.blocks)].filter((placed) => labels.some((l) => l === placed.node.label));
   const places = [
     ...(builtIn === undefined ? [] : ["in ZMK itself"]),
     ...nodes.map(({ node }) => `on line ${node.line}${node.label === label ? "" : ` as ${node.label}`}`),
@@ -2122,7 +2215,7 @@ function sensorBehaviorOf(label: string, tree: Devicetree): SensorBehavior {
   }
   if (builtIn !== undefined) {
     const name = `ZMK behavior ${builtIn.labels[0]}`;
-    for (const place of builtInPlaces(builtIn)) refuseMerges(tree, place, { node: name });
+    for (const place of builtInPlaces(builtIn)) refuseMerges(source.tree, place, { node: name }, source.files);
     const { compatible, parameters, bindings } = builtIn;
     return { compatible, parameters, bindings, where: `the ${name}` };
   }
@@ -2133,7 +2226,7 @@ function sensorBehaviorOf(label: string, tree: Devicetree): SensorBehavior {
       `the sensor binding ${REFERENCE}${label} names no behavior of the keymap and no sensor behavior that ZMK builds in`,
     );
   }
-  refuseMerges(tree, placed, { node: `behavior ${label}` });
+  refuseMerges(source.tree, placed, { node: `behavior ${label}` }, source.files);
   const { node } = placed;
   const where = `${atLine(node.line)}: the behavior ${label}`;
   const compatible = node.properties.find((p) => p.name === COMPATIBLE);
@@ -2163,13 +2256,14 @@ function sensorBehaviorOf(label: string, tree: Devicetree): SensorBehavior {
  *   after the second behavior, counterclockwise.
  *
  * @param words The label and the parameters of the sensor binding.
- * @param tree The whole keymap file, where a label finds its node.
+ * @param source The keymap file, where a label finds its node, and the files
+ *   that it includes.
  * @returns The clockwise binding and the counterclockwise binding.
  * @throws If the label names no sensor behavior, if the sensor binding holds
  *   the wrong count of parameters, or if the behavior does not hold one binding
  *   for each direction.
  */
-function rotation(words: readonly string[], tree: Devicetree): string[] {
+function rotation(words: readonly string[], source: KeymapSource): string[] {
   const [label, ...parameters] = words;
   const expectParameters = (count: number, what: string): void => {
     if (parameters.length !== count) {
@@ -2183,7 +2277,7 @@ function rotation(words: readonly string[], tree: Devicetree): string[] {
     return ENCODER_DIRECTIONS.map(() => TRANSPARENT);
   }
 
-  const behavior = sensorBehaviorOf(label, tree);
+  const behavior = sensorBehaviorOf(label, source);
   expectParameters(behavior.parameters, `a ${behavior.compatible}`);
   if (behavior.bindings.length !== ENCODER_DIRECTIONS.length) {
     throw new Error(
@@ -2212,12 +2306,14 @@ function rotation(words: readonly string[], tree: Devicetree): string[] {
  * skips a layer whose sensor binding has no behavior.
  *
  * @param layer The layer node.
- * @param tree The whole keymap file, where a label finds its node.
+ * @param source The keymap file, where a label finds its node, and the files
+ *   that it includes.
  * @returns 4 bindings, in the order of `ENCODER_NAMES`.
  * @throws If the property does not hold one binding for each encoder, or if a
- *   sensor binding does not resolve.
+ *   sensor binding does not resolve. If another block, in the keymap file or in
+ *   an included file, can change a sensor behavior.
  */
-function layerEncoders(layer: DevicetreeNode, tree: Devicetree): string[] {
+function layerEncoders(layer: DevicetreeNode, source: KeymapSource): string[] {
   const property = layer.properties.find((p) => p.name === SENSOR_BINDINGS);
   if (property === undefined) return ENCODER_NAMES.map(() => TRANSPARENT);
   const sensors = zmkBindingWords(property);
@@ -2227,7 +2323,7 @@ function layerEncoders(layer: DevicetreeNode, tree: Devicetree): string[] {
         `and the Sofle has ${SOFLE_ENCODERS} encoders, left first`,
     );
   }
-  return sensors.flatMap((binding) => rotation(binding, tree));
+  return sensors.flatMap((binding) => rotation(binding, source));
 }
 
 /** One step that turns a layer of a keymap on. */
@@ -2387,24 +2483,27 @@ interface ConditionalLayer {
  * one layer that it turns on. `resolveCells` reads each property.
  *
  * The reader merges no blocks, so another block that can change the node or a
- * conditional layer stops the run. A missed conditional layer can give a false
- * route, because a conditional layer can turn its then-layer off. `refuseMerges`
- * gives the forms of such a block.
+ * conditional layer stops the run. The block can stand in the keymap file or in
+ * a file that it includes in quotes. A missed conditional layer can give a
+ * false route, because a conditional layer can turn its then-layer off.
+ * `refuseMerges` gives the forms of such a block. The node itself must stand in
+ * the keymap file, because the reader does not read it in another file.
  *
- * @param tree The whole keymap file.
+ * @param source The keymap file and the files that it includes.
  * @param layerOf Gives the index of the layer that a cell names.
  * @returns Each conditional layer, in file order. None when no node carries
  *   the conditional layers.
  * @throws If two nodes carry the conditional layers, because the run must not
- *   pick one. If the node is in a reference override, or if another block can
- *   change the node or a node under it, because the reader merges no blocks.
+ *   pick one. If the node stands in an included file. If the node is in a
+ *   reference override, or if another block can change the node or a node
+ *   under it, because the reader merges no blocks.
  *   If a conditional layer holds no `if-layers` or no `then-layer`, a value
  *   that is not a cell array, no if-layer, or a count of then-layers other than
  *   1. If `layerOf` throws.
  */
-function readConditionalLayers(tree: Devicetree, layerOf: IndexResolver): ConditionalLayer[] {
+function readConditionalLayers(source: KeymapSource, layerOf: IndexResolver): ConditionalLayer[] {
   const holder = soleNode(
-    tree,
+    source,
     CONDITIONAL_LAYERS,
     { node: "conditional layers", child: "conditional layer" },
     "a keymap holds one, and the run must not pick one",
@@ -2444,22 +2543,25 @@ function readConditionalLayers(tree: Devicetree, layerOf: IndexResolver): Condit
  * can only hide a route, never make one.
  *
  * The reader merges no blocks, so another block that can change the node or a
- * combo stops the run. A missed combo can give a false route. `refuseMerges`
- * gives the forms of such a block.
+ * combo stops the run. The block can stand in the keymap file or in a file that
+ * it includes in quotes. A missed combo can give a false route. `refuseMerges`
+ * gives the forms of such a block. The node itself must stand in the keymap
+ * file, because the reader does not read it in another file.
  *
- * @param tree The whole keymap file.
+ * @param source The keymap file and the files that it includes.
  * @param positionOf Gives the index of the key position that a cell names.
  * @returns The position of each combo of one position. None when no node
  *   carries the combos.
  * @throws If two nodes carry the combos, because the run must not pick one. If
- *   the node is in a reference override, or if another block can change the
- *   node or a node under it, because the reader merges no blocks. If a combo
+ *   the node stands in an included file. If the node is in a reference
+ *   override, or if another block can change the node or a node under it,
+ *   because the reader merges no blocks. If a combo
  *   holds no `key-positions`, a value that is not a cell array, or no
  *   position. If `positionOf` throws, also for a combo of two positions.
  */
-function readComboPositions(tree: Devicetree, positionOf: IndexResolver): Set<number> {
+function readComboPositions(source: KeymapSource, positionOf: IndexResolver): Set<number> {
   const holder = soleNode(
-    tree,
+    source,
     COMBOS,
     { node: "combos", child: "combo" },
     "a keymap holds one, and the run must not pick one",
@@ -2841,7 +2943,7 @@ function searchStateKey(state: SearchState): string {
  * that no key reaches. So an argument that it cannot resolve stops the run
  * wherever it stands.
  *
- * @param keymap The keymap that `readKeymapTree` read.
+ * @param keymap The keymap that `readKeymapTree` read, with its files.
  * @param target The name of the layer to reach.
  * @param names The name of each binding position, for the route.
  * @returns The last step of the route. It is the layer key of the last press
@@ -2879,8 +2981,8 @@ function routeTo(keymap: KeymapTree, target: string, names: readonly string[]): 
       };
     }),
   );
-  const conditionals = readConditionalLayers(keymap.tree, layerOf);
-  const comboPositions = readComboPositions(keymap.tree, indexResolver(keymap.tree.defines, "position", names));
+  const conditionals = readConditionalLayers(keymap, layerOf);
+  const comboPositions = readComboPositions(keymap, indexResolver(keymap.tree.defines, "position", names));
   const rules: LayerRules = {
     names: layerNames,
     conditionals,
@@ -2980,23 +3082,29 @@ export interface SofleKeymap {
  * `routeTo` gives the rules.
  *
  * @param source The whole text of `sofle.keymap`, comments and all.
+ * @param place Where the keymap file stands. A reader of a real keymap file
+ *   must give it, so that a block in a file that the keymap includes in quotes
+ *   stops the run too. Without it, the reader sees the source alone, and only
+ *   a test of one file does that.
  * @returns The bindings and the encoder directions of each layer, and the last
  *   step of the route that turns `ADJ` on.
  * @throws If the layers are not the 4 layers this keyboard has, with 60
  *   bindings each, if the file is not devicetree that the reader can read, if
- *   another block can change the keymap, a layer, a sensor behavior, the
- *   conditional layers, or the combos, or if an encoder of a layer does not
+ *   another block, in the keymap file or in an included file, can change the
+ *   keymap, a layer, a sensor behavior, the conditional layers, or the combos,
+ *   if the conditional layers or the combos stand in an included file, if an
+ *   included file cannot be read, or if an encoder of a layer does not
  *   resolve. Each error about one layer names it. If the route search cannot
  *   resolve a layer argument or read a conditional layer or a combo, if the
  *   conditional layers never settle, or if the search does not finish. No
  *   route is no error: it gives an undefined `adjRoute`.
  */
-export function parseSofleKeymap(source: string): SofleKeymap {
-  const keymap = readKeymapTree(source, SOFLE_LAYERS, SOFLE_KEYS);
+export function parseSofleKeymap(source: string, place?: KeymapPlace): SofleKeymap {
+  const keymap = readKeymapTree(source, SOFLE_LAYERS, SOFLE_KEYS, place);
   const encoders: Record<string, string[]> = {};
   for (const layer of keymap.layers) {
     encoders[layer.name] = withContext(
-      () => layerEncoders(layer, keymap.tree),
+      () => layerEncoders(layer, keymap),
       (message) => `layer ${layer.name}: ${message}`,
     );
   }
@@ -3368,10 +3476,54 @@ interface ReadFile {
 }
 
 /**
- * Read a keymap, and each file that it includes in quotes, at any depth.
+ * Read each file that a file includes in quotes, at any depth.
  *
  * The preprocessor looks for a quoted file beside the file that includes it,
  * so this function does the same. A file that two files include is read once.
+ *
+ * @param first The file that the walk starts from, already read.
+ * @param read Reads a file. The tests pass their own.
+ * @returns The first file, then each included file in the order found.
+ * @throws If an included file cannot be read, or if it is not devicetree that
+ *   the reader can read. The message names the file.
+ */
+function readIncludes(first: ReadFile, read: (path: string) => string): ReadFile[] {
+  const files: ReadFile[] = [];
+  const pending: string[] = [];
+  const seen = new Set<string>();
+  const visit = (file: ReadFile): void => {
+    seen.add(file.path);
+    files.push(file);
+    pending.push(...file.tree.includes.map((name) => join(dirname(file.path), name)));
+  };
+  visit(first);
+  for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
+    if (seen.has(next)) continue;
+    const path = next;
+    visit({ path, tree: readFileTree(path, read) });
+  }
+  return files;
+}
+
+/**
+ * Read one devicetree file.
+ *
+ * @param path The file.
+ * @param read Reads a file. The tests pass their own.
+ * @returns The tree of the file.
+ * @throws If the file cannot be read, or if it is not devicetree that the
+ *   reader can read. The message names the file.
+ */
+function readFileTree(path: string, read: (path: string) => string): Devicetree {
+  return withContext(
+    () => readDevicetree(read(path)),
+    (message) => `${path}: ${message}`,
+  );
+}
+
+/**
+ * Read a keymap, and each file that it includes in quotes, at any depth.
+ * `readIncludes` gives the rules.
  *
  * @param path The keymap.
  * @param read Reads a file. The tests pass their own.
@@ -3380,21 +3532,7 @@ interface ReadFile {
  *   can read. The message names the file.
  */
 function readWithIncludes(path: string, read: (path: string) => string): ReadFile[] {
-  const files: ReadFile[] = [];
-  const pending = [path];
-  const seen = new Set<string>();
-  for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
-    if (seen.has(next)) continue;
-    seen.add(next);
-    const file = next;
-    const tree = withContext(
-      () => readDevicetree(read(file)),
-      (message) => `${file}: ${message}`,
-    );
-    files.push({ path: file, tree });
-    pending.push(...tree.includes.map((name) => join(dirname(file), name)));
-  }
-  return files;
+  return readIncludes({ path, tree: readFileTree(path, read) }, read);
 }
 
 /**
@@ -8015,9 +8153,9 @@ function run(root: string, keymapPath: string, sofleKeymapPath: string, print: b
   const exported: unknown = JSON.parse(read(exportPath));
   const layout = vialBlock(exported, LAYOUT_BLOCK);
   const encoderLayout = vialBlock(exported, ENCODER_LAYOUT_BLOCK);
-  const keymap = parseKeymap(read(keymapPath));
+  const keymap = parseKeymap(read(keymapPath), { path: keymapPath, read });
   const sofle = withContext(
-    () => parseSofleKeymap(read(sofleKeymapPath)),
+    () => parseSofleKeymap(read(sofleKeymapPath), { path: sofleKeymapPath, read }),
     (message) => `the wireless ${SOFLE} keymap: ${message}`,
   );
 
