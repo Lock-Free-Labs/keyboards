@@ -7709,6 +7709,39 @@ function selfTest(): void {
     "a keyboard.json that the reader cannot use stops the run, and the message names the file",
   );
 
+  // The two JSON files of the run: a read error, or text that is not JSON, must
+  // name the file, because the run parses two files.
+  const JSON_FIRMWARE_PATH = "/w/keyboard.json";
+  const JSON_EXPORT_PATH = "/v/sofle.vil";
+  const jsonFiles = fakeRead({
+    [JSON_FIRMWARE_PATH]: "{",
+    [JSON_EXPORT_PATH]: "[",
+    "/v/good.vil": '{"layout": [1, 2]}',
+  });
+  assert.throws(
+    () => readJson(JSON_FIRMWARE_PATH, jsonFiles, WIRED_FIRMWARE_WORDS),
+    (error: unknown) =>
+      error instanceof Error &&
+      /^the wired Sofle firmware \/w\/keyboard\.json: .+/.test(error.message) &&
+      error.message !== (error.cause as Error).message,
+    "text that is not JSON: the message starts with the words and the path of keyboard.json",
+  );
+  assert.throws(
+    () => readJson(JSON_EXPORT_PATH, jsonFiles, VIAL_EXPORT_WORDS),
+    /^Error: the Vial export \/v\/sofle\.vil: .+/,
+    "text that is not JSON: the message starts with the words and the path of the export",
+  );
+  assert.throws(
+    () => readJson("/v/none.vil", jsonFiles, VIAL_EXPORT_WORDS),
+    /^Error: the Vial export \/v\/none\.vil: ENOENT/,
+    "a missing file: the message starts with the words and the path",
+  );
+  assert.deepEqual(
+    readJson("/v/good.vil", jsonFiles, VIAL_EXPORT_WORDS),
+    { layout: [1, 2] },
+    "valid JSON gives the parsed value",
+  );
+
   // MUTATION: the devicetree compiler merges the blocks of every file that the
   // keymap includes, also the blocks of the keymap, the conditional layers, the
   // combos, and the sensor behaviors. A reader that reads the keymap file alone
