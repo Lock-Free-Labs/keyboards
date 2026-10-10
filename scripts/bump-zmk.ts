@@ -1232,6 +1232,42 @@ function freshDir(label: string): string {
   return mkdtempSync(join(tmpdir(), `bump-zmk-${label}-${process.pid}-`));
 }
 
+/** What the git shim of `withFailingFetch` prints when it fails a fetch. */
+const SHIM_FAILURE = "fatal: unable to access 'https://github.com/timmattison/zmk/': Could not resolve host: github.com";
+
+/**
+ * Run an action with a git shim first on `PATH`. The shim fails each fetch that
+ * has `failing` as one of its arguments, with the error of a network that is
+ * down. It passes every other call to the real git. `PATH` comes back after the
+ * action, and the shim goes away.
+ *
+ * @param failing The argument of the fetch to fail.
+ * @param action What to run while the shim is in place.
+ */
+function withFailingFetch<T>(failing: string, action: () => T): T {
+  const realGit = (process.env.PATH ?? "")
+    .split(":")
+    .map((dir) => join(dir, "git"))
+    .find((candidate) => existsSync(candidate));
+  assert.ok(realGit !== undefined, "the self-test finds the real git");
+  const shimDir = freshDir("git-shim");
+  const savedPath = process.env.PATH;
+  try {
+    const shim = join(shimDir, "git");
+    writeFileSync(
+      shim,
+      `#!/bin/sh\nif [ "$1" = fetch ]; then\n  for arg in "$@"; do\n    if [ "$arg" = '${failing}' ]; then\n      echo "${SHIM_FAILURE}" >&2\n      exit 128\n    fi\n  done\nfi\nexec '${realGit}' "$@"\n`,
+    );
+    chmodSync(shim, 0o755);
+    process.env.PATH = `${shimDir}:${savedPath ?? ""}`;
+    return action();
+  } finally {
+    if (savedPath === undefined) delete process.env.PATH;
+    else process.env.PATH = savedPath;
+    rmSync(shimDir, { recursive: true, force: true });
+  }
+}
+
 /** Make a commit with one file, and give back its hash. */
 function commitFile(repo: string, file: string, text: string, message: string): CommitHash {
   mkdirSync(dirname(join(repo, file)), { recursive: true });
@@ -1505,6 +1541,38 @@ function selfTest(): void {
         rmSync(injection, { recursive: true, force: true });
       }
 
+      // A failed fetch that is not a missing ref stops the run. It is no unknown move.
+      assert.throws(
+        () => withFailingFetch(fork.third, () => compareMoves(fork.url, [fork.third], fork.second)),
+        /could not fetch the old pin .*Could not resolve host/,
+        "a failed fetch of a full hash pin that goes backward",
+      );
+      assert.throws(
+        () => withFailingFetch("pin-third", () => compareMoves(fork.url, ["pin-third"], fork.second)),
+        /could not fetch the old pin .*Could not resolve host/,
+        "a failed fetch of a tag pin",
+      );
+      assert.throws(
+        () => withFailingFetch(`+refs/heads/*:${PROBE_NAMESPACE}/heads/*`, () => compareMoves(fork.url, [fork.first.slice(0, 7)], fork.third)),
+        /could not fetch the branches and the tags/,
+        "a failed fetch of all branches and tags for an abbreviated pin",
+      );
+
+      // Git translates its messages. The script must still know a missing ref.
+      const savedLocale = { all: process.env.LC_ALL, lang: process.env.LANG, language: process.env.LANGUAGE };
+      process.env.LC_ALL = "de_DE.UTF-8";
+      process.env.LANG = "de_DE.UTF-8";
+      process.env.LANGUAGE = "de";
+      try {
+        const translated = compareMoves(fork.url, ["absent-branch", "0123456789abcdef0123456789abcdef01234567"], fork.third);
+        assert.deepEqual(translated.map((move) => move.kind), ["unknown", "unknown"], "a missing ref in a translated locale");
+      } finally {
+        for (const [name, value] of [["LC_ALL", savedLocale.all], ["LANG", savedLocale.lang], ["LANGUAGE", savedLocale.language]] as const) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+      }
+
       const dirty = makeCheckout("dirty", corneWest(), workflow(CORNE_PIN));
       checkouts.push(dirty);
       assert.deepEqual(uncommittedFiles(dirty, [WEST_FILE, WORKFLOW_FILE]), [], "a clean checkout");
@@ -1600,6 +1668,12 @@ function selfTest(): void {
         assert.throws(() => bump(refused.options), message, name);
         assert.deepEqual([filesOf(refused.corneDir), filesOf(refused.sofleDir)], was, `${name} changes no file`);
       }
+
+      // A failed fetch of an old pin that goes backward stops the run and writes no file.
+      const offline = scenario([corneWest(fork.third), workflow(fork.third)], [sofleWest(fork.third), workflow(fork.third)], "a/main");
+      const offlineWas = [filesOf(offline.corneDir), filesOf(offline.sofleDir)];
+      assert.throws(() => withFailingFetch(fork.third, () => bump(offline.options)), /could not fetch the old pin/, "a failed fetch of an old pin");
+      assert.deepEqual([filesOf(offline.corneDir), filesOf(offline.sofleDir)], offlineWas, "a failed fetch changes no file");
 
       // Two old pins that both go backward give one sentence, not two that run together.
       const twice = scenario([corneWest(fork.third), workflow(fork.third)], [sofleWest(fork.second), workflow(fork.second)], "old");
