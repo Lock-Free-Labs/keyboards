@@ -156,7 +156,8 @@
  *
  *   0   Both wireless keymaps match the export at every compared position, the
  *       two `ADJ` layers match at every shared position, a route reaches the
- *       Sofle `ADJ`, and each home row mod node agrees with each setting.
+ *       Sofle `ADJ`, each home row mod node agrees with each setting, and
+ *       each wired hand is right for Chordal Hold.
  *   1   One of the comparisons differs, or more than one does, no route
  *       reaches the Sofle `ADJ`, a home row mod node differs from a
  *       setting, or a wired key has the wrong hand for Chordal Hold. The
@@ -4132,8 +4133,10 @@ const USAGE = [
   `use ${CHECK_MODE}, ${PRINT_MODE}, or ${SELF_TEST_MODE}, ` +
     `with ${ROOT_OPTION} DIR, ${KEYMAP_OPTION} FILE, and ${SOFLE_KEYMAP_OPTION} FILE as you need`,
   `exit ${EXIT_MATCH}: both wireless keymaps match the wired keymap, the two ${ADJ_LAYER} layers match, ` +
-    `and a route reaches the ${SOFLE} ${ADJ_LAYER}. ` +
-    `exit ${EXIT_DIFFER}: a comparison differs, or no route reaches ${ADJ_LAYER}. ` +
+    `a route reaches the ${SOFLE} ${ADJ_LAYER}, each home row mod node agrees with each setting, ` +
+    `and each wired hand is right for Chordal Hold. ` +
+    `exit ${EXIT_DIFFER}: a comparison differs, no route reaches ${ADJ_LAYER}, ` +
+    `a home row mod node differs from a setting, or a wired hand is wrong. ` +
     `exit ${EXIT_BROKEN}: the script could not answer.`,
   `set ${STACK_VARIABLE} to see the stack of a failure.`,
 ].join("\n");
