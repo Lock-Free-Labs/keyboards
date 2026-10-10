@@ -93,8 +93,9 @@ remote points to the vendor. Thus a vendor fix can merge in.
 - `config/west.yml` names zmkfirmware/zmk and a full hash, and the workflow
   names the same hash. Since timmattison/keyboards#9, each pin holds `5b51501`,
   the merge of zmkfirmware/zmk#3110. That commit stops the freeze of the right
-  half. `scripts/bump-zmk.ts` moves only a pin of the fork, so it refuses this
-  pin until timmattison/zmk-config-sofle#11 moves it to the fork. Then see
+  half. [`scripts/bump-zmk.ts`](scripts/bump-zmk.ts) moves only a pin of the
+  fork, so it refuses this pin until timmattison/zmk-config-sofle#11 moves it
+  to the fork. Then see
   [The ZMK pin of both wireless keyboards](#the-zmk-pin-of-both-wireless-keyboards--scriptsbump-zmkts).
   `build.yaml` names the board `nice_nano@2.0.0//zmk`, as the Corne does.
 - GitHub Actions builds `sofle_left`, `sofle_right`, and `settings_reset`.
@@ -413,16 +414,19 @@ The keyboard table and the firmware names are claims about `vial-qmk`. The
 two-file count is a claim about `vial-qmk`, `zmk-config-corne`, and
 `zmk-config-sofle`. The paths of the lists of the wireless Corne section are
 claims about `zmk-config-corne`. The paths of the lists of the wireless Sofle
-section are claims about `zmk-config-sofle`. A path is a backticked word with a
-slash. This script parses the README as CommonMark, as GitHub renders it, and it
-compares every path against the tree.
+section are claims about `zmk-config-sofle`. A path inside a relative link is a
+claim about this repository. A path is a backticked word with a slash. This
+script parses the README as CommonMark, as GitHub renders it, and it compares
+every path against the tree.
 
 It reads the `vial` branch of `vial-qmk` through a detached worktree of its own,
 so it changes nothing in `vial-qmk`. It compiles no firmware. It puts a fake
 `make` on `PATH` and reads the target that `build-my-keyboard.sh` chose. It
 reads the `build.yaml` of each wireless keyboard for the shields that GitHub
 Actions builds. It reads `zmk-config-corne` and `zmk-config-sofle` from the
-working tree, on the branch that stands there.
+working tree, on the branch that stands there. It reads a path of a relative
+link beside the README that it checks, also when that README stands in a
+worktree.
 
 `./check-readme.sh` runs this script against `~/code/keyboards`. Run
 `pnpm install` once in `~/code/keyboards` before the first run. The script needs
@@ -459,11 +463,17 @@ name hold no slash. A backticked word that holds whitespace is a command. Its
 first word is the claim, and only when that word passes the same rules. So
 `./scripts/flash.ts --status` claims `./scripts/flash.ts`, and
 `git -C zmk-config-sofle status` claims nothing, because `git` holds no slash.
-The `<` keeps `firmware/<date>-<short hash>/` out, because the first word of
-that span is a template and no file carries it. The board name
-`nice_nano@2.0.0//zmk` holds a slash, and the two other marks keep it out. The
-`@` comes before the revision of a board, and a path holds no empty segment. A
-section with no list, and lists with no path, both stop the run. A code span of
+A backticked word inside a relative link is a claim about this repository,
+because GitHub resolves that link against this repository. So the link to
+`scripts/bump-zmk.ts` in the Sofle list must name a file beside this README. The
+script reads an inline link and each form of reference. A link with a scheme, a
+link that starts with `//` or `#`, and an empty link leave the word a claim
+about the repository of the section. The `<` keeps
+`firmware/<date>-<short hash>/` out, because the first word of that span is a
+template and no file carries it. The board name `nice_nano@2.0.0//zmk` holds a
+slash, and the two other marks keep it out. The `@` comes before the revision of
+a board, and a path holds no empty segment. A section with no list, and lists
+with no path of the repository of the section, both stop the run. A code span of
 a list that wraps to the next line stops the run as well. A fenced code block
 holds no claim, because a `#` line or a `- ` line inside one is code. So a new
 backticked word with a slash in a list of those sections never goes unchecked.
