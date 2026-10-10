@@ -2773,6 +2773,85 @@ function selfTest(): void {
     "a template whose first word holds a mark gives no claim",
   );
 
+  // A code span inside a relative link names a file of the repository that
+  // holds README.md, because GitHub resolves that link against that
+  // repository. One fixture for each form that a link arrives in: an inline
+  // link, a link with a fragment, a link from the root, a span below emphasis,
+  // a command, and a full, a collapsed, and a shortcut reference. A span beside
+  // the link stays a claim of the child repository.
+  assert.deepEqual(
+    parseWirelessPaths(
+      wirelessFixture(
+        [
+          "- [`scripts/bump-zmk.ts`](scripts/bump-zmk.ts) moves a pin. The keymap is `config/sofle.keymap`.",
+          "- [`scripts/keymap-parity.ts`](scripts/keymap-parity.ts#L10) compares the keymaps.",
+          "- [`scripts/readme-claims.ts`](/scripts/readme-claims.ts) reads this file.",
+          "- [**`scripts/one.ts`**](scripts/one.ts) stands below emphasis.",
+          "- [`./scripts/two.ts --check`](scripts/two.ts) is a command.",
+          "- [`scripts/three.ts`][three] is a full reference.",
+          "- [`scripts/four.ts`][] is a collapsed reference.",
+          "- [`scripts/five.ts`] is a shortcut reference.",
+          "",
+          "[three]: scripts/three.ts",
+          "[`scripts/four.ts`]: scripts/four.ts",
+          "[`scripts/five.ts`]: scripts/five.ts",
+        ],
+        WIRELESS_SOFLE,
+      ),
+      WIRELESS_SOFLE,
+    ).map((claim) => [claim.line, claim.path, claim.repository]),
+    [
+      [7, "scripts/bump-zmk.ts", README_REPOSITORY],
+      [7, "config/sofle.keymap", CHILD_REPOSITORY],
+      [8, "scripts/keymap-parity.ts", README_REPOSITORY],
+      [9, "scripts/readme-claims.ts", README_REPOSITORY],
+      [10, "scripts/one.ts", README_REPOSITORY],
+      [11, "./scripts/two.ts", README_REPOSITORY],
+      [12, "scripts/three.ts", README_REPOSITORY],
+      [13, "scripts/four.ts", README_REPOSITORY],
+      [14, "scripts/five.ts", README_REPOSITORY],
+    ],
+    "a span inside a relative link names a file of the repository of the README",
+  );
+
+  // MUTATION: a link that GitHub does not resolve against the repository of the
+  // README leaves its span a claim of the child repository. One fixture for each
+  // form: a URL with a scheme, a URL that starts with two slashes, a fragment of
+  // the same page, and an empty URL.
+  assert.deepEqual(
+    parseWirelessPaths(
+      wirelessFixture(
+        [
+          "- [`config/sofle.keymap`](https://github.com/timmattison/zmk-config-sofle) is the keymap.",
+          "- [`config/sofle.conf`](//github.com/timmattison/zmk-config-sofle) holds the options.",
+          "- [`scripts/flash.ts`](#the-wireless-sofle) flashes one half.",
+          "- [`scripts/get-firmware.ts`]() gets the firmware.",
+        ],
+        WIRELESS_SOFLE,
+      ),
+      WIRELESS_SOFLE,
+    ).map((claim) => [claim.line, claim.path, claim.repository]),
+    [
+      [7, "config/sofle.keymap", CHILD_REPOSITORY],
+      [8, "config/sofle.conf", CHILD_REPOSITORY],
+      [9, "scripts/flash.ts", CHILD_REPOSITORY],
+      [10, "scripts/get-firmware.ts", CHILD_REPOSITORY],
+    ],
+    "a span inside a link that names no file of the repository of the README stays a claim of the child repository",
+  );
+
+  // MUTATION: a list whose only path stands in a relative link names no file of
+  // the child repository. It checks nothing there, and it must not report clean
+  // for that reason.
+  assert.throws(
+    () =>
+      parseWirelessPaths(
+        wirelessFixture(["- [`scripts/bump-zmk.ts`](scripts/bump-zmk.ts) moves a pin."], WIRELESS_SOFLE),
+        WIRELESS_SOFLE,
+      ),
+    /the wireless Sofle list names no file of zmk-config-sofle/,
+  );
+
   // MUTATION: the program of a command that the repository does not hold is a
   // claim that differs.
   const absentProgram = compareWirelessPaths(
@@ -3202,6 +3281,46 @@ function selfTest(): void {
     absentPath[0].message,
     /the README names scripts\/get-firmware\.ts in zmk-config-corne, and the tree holds no such file/,
   );
+
+  // A path of a relative link must stand in the repository that holds
+  // README.md. The comparison asks that repository, not the child repository.
+  const linkedClaim: NamedPath = { line: 96, path: "scripts/bump-zmk.ts", repository: README_REPOSITORY };
+  assert.deepEqual(
+    compareWirelessPaths([linkedClaim], WIRELESS_SOFLE, (path, repository) => repository === README_REPOSITORY),
+    [],
+    "a path of a relative link that the repository of the README holds",
+  );
+
+  // MUTATION: a path of a relative link that the repository of the README does
+  // not hold is a claim that differs, and the message names that repository.
+  const absentLinked = compareWirelessPaths(
+    [linkedClaim],
+    WIRELESS_SOFLE,
+    (path, repository) => repository === CHILD_REPOSITORY,
+  );
+  assert.equal(absentLinked.length, 1, "caught the path of a relative link that the repository of the README does not hold");
+  assert.equal(absentLinked[0].keyboard, ZMK_SOFLE, "the path of a relative link belongs to the keyboard of its list");
+  assert.match(
+    absentLinked[0].message,
+    /the README names scripts\/bump-zmk\.ts in this repository, and the tree holds no such file/,
+  );
+
+  // `treeHolds` reads a path of the child repository below the root, and a path
+  // of a relative link beside README.md. The README of a worktree stands outside
+  // the root, so the fixture gives the two directories different places.
+  withZmkRoot({}, (root) => {
+    const readmeDirectory = join(root, "worktree");
+    for (const file of [join(root, ZMK_SOFLE_DIR, "config/sofle.keymap"), join(readmeDirectory, "scripts/bump-zmk.ts")]) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, "");
+    }
+    const holds = treeHolds(root, WIRELESS_SOFLE, readmeDirectory);
+    assert.equal(holds("config/sofle.keymap", CHILD_REPOSITORY), true, "the child repository holds its own path");
+    assert.equal(holds("scripts/bump-zmk.ts", README_REPOSITORY), true, "the repository of the README holds its own path");
+    // MUTATION: each repository answers for its own tree alone.
+    assert.equal(holds("scripts/bump-zmk.ts", CHILD_REPOSITORY), false, "the child repository does not hold a path of the README");
+    assert.equal(holds("config/sofle.keymap", README_REPOSITORY), false, "the README does not hold a path of the child repository");
+  });
 
   // The summary line of each keyboard reads the keyboard field of a difference.
   // A difference of no keyboard, such as the count, marks nobody.
