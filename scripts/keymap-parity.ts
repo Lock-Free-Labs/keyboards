@@ -79,7 +79,12 @@
  * - Flow Tap, Vial setting 27, of 0 means no idle rule: no `global-quick-tap`
  *   and no `require-prior-idle-ms` on any node. A term above 0 means one of
  *   the two on each node.
- * - Permissive Hold, Vial setting 22, means the `balanced` flavor.
+ * - The flavor follows two switches. Hold On Other Key Press, Vial setting 23,
+ *   on means `hold-preferred`. Else Permissive Hold, Vial setting 22, on means
+ *   `balanced`. Else the flavor is `tap-preferred`. The flavor of the node
+ *   must equal it, and a node with no flavor has the ZMK default
+ *   `hold-preferred`.
+ * - Retro Tapping, Vial setting 24, means `retro-tap` on each node.
  * - Chordal Hold, Vial setting 26, means `hold-trigger-key-positions` and
  *   `hold-trigger-on-release` on each node. Each trigger list must hold each
  *   key of the other hand and each thumb key, and no key of its own hand. The
@@ -119,7 +124,7 @@
  * it names the binding of the Corne and the binding of the Sofle. The route to
  * the Sofle `ADJ` follows on stdout, as the key or the conditional layer that
  * turns `ADJ` on. When no route exists, one line on stderr says so. The check
- * of the home row mods comes last, under its own heading. It gives the three
+ * of the home row mods comes last, under its own heading. It gives the five
  * settings and the place of each node on stdout. Each of its lines of
  * differences on stderr names the keyboard and the node, and the setting that
  * the node differs from.
@@ -153,7 +158,7 @@
  *       number past the last layer, a conditional layer or a combo that the
  *       script cannot read, conditional layers that never settle, a route
  *       search that does not finish, an export with no valid tap-hold
- *       settings, a home row mod node that the script cannot find or read.
+ *       settings (Vial settings 22 to 24, 26, and 27), a home row mod node that the script cannot find or read.
  *       The reason stands on stderr as one line.
  *       The script reads and compares all three keymaps before it prints a
  *       line, so this code never comes after half a report.
@@ -3175,19 +3180,27 @@ const HOME_ROW_LABELS: readonly string[] = [
 const SETTINGS_BLOCK = "settings";
 
 /**
- * The Vial numbers of the three QMK settings that decide when a home row key
+ * The Vial numbers of the five QMK settings that decide when a home row key
  * gives its modifier. Source: the `protos` table of
- * `vial-qmk/quantum/qmk_settings.c`. Setting 22 is the Permissive Hold bit of
+ * `vial-qmk/quantum/qmk_settings.c`, and `vial-qmk/quantum/action_tapping.c`
+ * for what each one does. Setting 22 is the Permissive Hold bit of
  * `tapping_v2`, setting 26 is its Chordal Hold bit, and setting 27 is
- * `flow_tap_term`.
+ * `flow_tap_term`. Settings 23 and 24 are the Hold On Other Key Press and
+ * Retro Tapping switches (lines 71 and 72 of the table). Hold On Other Key
+ * Press decides on the press of the next key, before the release that
+ * Permissive Hold waits for. So it wins when both are on.
  */
 const PERMISSIVE_HOLD_SETTING = "22";
+const HOLD_ON_OTHER_KEY_PRESS_SETTING = "23";
+const RETRO_TAPPING_SETTING = "24";
 const CHORDAL_HOLD_SETTING = "26";
 const FLOW_TAP_SETTING = "27";
 
 /** The name of each setting, for the messages. */
 const SETTING_NAMES: Readonly<Record<string, string>> = {
   [PERMISSIVE_HOLD_SETTING]: "Permissive Hold",
+  [HOLD_ON_OTHER_KEY_PRESS_SETTING]: "Hold On Other Key Press",
+  [RETRO_TAPPING_SETTING]: "Retro Tapping",
   [CHORDAL_HOLD_SETTING]: "Chordal Hold",
   [FLOW_TAP_SETTING]: "Flow Tap",
 };
@@ -3202,6 +3215,10 @@ const SWITCH_ON = 1;
 export interface TapHoldSettings {
   /** A key that goes down and comes up under a mod-tap makes a hold. */
   readonly permissiveHold: boolean;
+  /** A key that goes down under a mod-tap makes a hold at once. It wins over Permissive Hold. */
+  readonly holdOnOtherKeyPress: boolean;
+  /** A mod-tap that is held alone, with no other key, still makes a tap on release. */
+  readonly retroTapping: boolean;
   /** Only a key of the other hand makes that hold. */
   readonly chordalHold: boolean;
   /** A mod-tap that comes sooner than this after a key is a tap. 0 is off. */
@@ -3258,9 +3275,10 @@ function settingSwitch(settings: JsonObject, setting: string): boolean {
  * translate. The on and off state of each rule does.
  *
  * @param exported The parsed `.vil` file.
- * @returns Permissive Hold, Chordal Hold, and the Flow Tap term.
+ * @returns Permissive Hold, Hold On Other Key Press, Retro Tapping, Chordal
+ *   Hold, and the Flow Tap term.
  * @throws If the export holds no `settings` block, if the block is not an
- *   object, or if one of the three settings is missing or not valid.
+ *   object, or if one of the five settings is missing or not valid.
  */
 export function tapHoldSettings(exported: unknown): TapHoldSettings {
   if (!isJsonObject(exported)) {
@@ -3275,6 +3293,8 @@ export function tapHoldSettings(exported: unknown): TapHoldSettings {
   }
   return {
     permissiveHold: settingSwitch(settings, PERMISSIVE_HOLD_SETTING),
+    holdOnOtherKeyPress: settingSwitch(settings, HOLD_ON_OTHER_KEY_PRESS_SETTING),
+    retroTapping: settingSwitch(settings, RETRO_TAPPING_SETTING),
     chordalHold: settingSwitch(settings, CHORDAL_HOLD_SETTING),
     flowTapMs: settingValue(settings, FLOW_TAP_SETTING),
   };
@@ -3287,15 +3307,18 @@ const HOLD_TAP_COMPATIBLE = "zmk,behavior-hold-tap";
 const FLAVOR_PROPERTY = "flavor";
 const TRIGGER_POSITIONS_PROPERTY = "hold-trigger-key-positions";
 const TRIGGER_ON_RELEASE_PROPERTY = "hold-trigger-on-release";
+const RETRO_TAP_PROPERTY = "retro-tap";
 
-/** The flavor that agrees with Permissive Hold. */
+/** The three flavors that the switches of the wired Sofle can give. */
+const HOLD_PREFERRED_FLAVOR = "hold-preferred";
 const BALANCED_FLAVOR = "balanced";
+const TAP_PREFERRED_FLAVOR = "tap-preferred";
 
 /**
  * The flavor of a hold-tap node that names none. Source: the binding
  * `zmk,behavior-hold-tap.yaml` of ZMK `5b51501`.
  */
-const DEFAULT_FLAVOR = "hold-preferred";
+const DEFAULT_FLAVOR = HOLD_PREFERRED_FLAVOR;
 
 /**
  * The two properties that give a hold-tap node an idle rule. ZMK reads the
@@ -3318,6 +3341,8 @@ export interface HomeRowNode {
   readonly triggers: readonly number[] | undefined;
   /** True when the node holds `hold-trigger-on-release`. */
   readonly onRelease: boolean;
+  /** True when the node holds `retro-tap`. */
+  readonly retroTap: boolean;
 }
 
 /** One devicetree file that the reader read, with its path. */
@@ -3439,6 +3464,7 @@ function readHomeRowNode(
     idle: IDLE_PROPERTIES.filter((name) => named(name) !== undefined),
     triggers: triggers === undefined ? undefined : triggerPositions(triggers, defines),
     onRelease: named(TRIGGER_ON_RELEASE_PROPERTY) !== undefined,
+    retroTap: named(RETRO_TAP_PROPERTY) !== undefined,
   };
 }
 
@@ -3578,11 +3604,19 @@ function triggerDifferences(
  * Compare one home row mod node with the tap-hold settings of the wired Sofle.
  *
  * Each rule agrees in both directions: a rule that is on in Vial must be on in
- * the node, and a rule that is off in Vial must be off in the node.
+ * the node, and a rule that is off in Vial must be off in the node. The
+ * flavor is one value, and the node must equal it, so it agrees in both
+ * directions too.
  *
  * - Flow Tap of 0 means no idle rule. A term above 0 means an idle rule
  *   (timmattison/keyboards#10).
- * - Permissive Hold means the `balanced` flavor (timmattison/keyboards#11).
+ * - The flavor is one value. Hold On Other Key Press (Vial setting 23) on
+ *   means `hold-preferred`. Else Permissive Hold (Vial setting 22) on means
+ *   `balanced`. Else the flavor is `tap-preferred`. The flavor of the node
+ *   must equal it, so `tap-unless-interrupted`, and the ZMK default of a node
+ *   with no flavor, differ where they do not equal it
+ *   (timmattison/keyboards#11).
+ * - Retro Tapping (Vial setting 24) means `retro-tap` on the node.
  * - Chordal Hold means `hold-trigger-key-positions` and
  *   `hold-trigger-on-release`, with each key of the other hand and each thumb
  *   in the list, and no key of the own hand (timmattison/keyboards#11).
@@ -3605,11 +3639,24 @@ function nodeDifferences(
   }
 
   const permissive = settingText(PERMISSIVE_HOLD_SETTING);
-  const balanced = node.flavor === BALANCED_FLAVOR;
-  if (settings.permissiveHold && !balanced) {
-    found.push(`has the flavor "${node.flavor}", but ${permissive} is on, which needs "${BALANCED_FLAVOR}"`);
+  const holdOnOther = settingText(HOLD_ON_OTHER_KEY_PRESS_SETTING);
+  let needs: string;
+  let because: string;
+  if (settings.holdOnOtherKeyPress) {
+    needs = HOLD_PREFERRED_FLAVOR;
+    because = `${holdOnOther} is on`;
+  } else if (settings.permissiveHold) {
+    needs = BALANCED_FLAVOR;
+    because = `${permissive} is on and ${holdOnOther} is off`;
+  } else {
+    needs = TAP_PREFERRED_FLAVOR;
+    because = `${permissive} and ${holdOnOther} are off`;
   }
-  if (!settings.permissiveHold && balanced) found.push(`has the flavor "${BALANCED_FLAVOR}", but ${permissive} is off`);
+  if (node.flavor !== needs) found.push(`has the flavor "${node.flavor}", but ${because}, which needs "${needs}"`);
+
+  const retro = settingText(RETRO_TAPPING_SETTING);
+  if (settings.retroTapping && !node.retroTap) found.push(`has no ${RETRO_TAP_PROPERTY}, but ${retro} is on`);
+  if (!settings.retroTapping && node.retroTap) found.push(`has ${RETRO_TAP_PROPERTY}, but ${retro} is off`);
 
   const chordal = settingText(CHORDAL_HOLD_SETTING);
   if (settings.chordalHold) {
@@ -7108,7 +7155,7 @@ function selfTest(): void {
     "the message of Permissive Hold on alone",
   );
   assert.deepEqual(
-    differencesOf({ retroTap: true }, { ...ON, retroTapping: true }),
+    differencesOf({ retroTap: true }, { ...ON, retroTapping: true }, corneBase(), { retroTap: true }),
     [],
     "a node with retro-tap agrees with Retro Tapping on",
   );
@@ -7404,7 +7451,7 @@ function onOff(on: boolean): string {
 /**
  * Print what the check of the home row mods found, under its own heading.
  *
- * The settings and the place of each node stand on stdout. Each difference
+ * The five settings and the place of each node stand on stdout. Each difference
  * stands on stderr, with the keyboard and the label of its node, so a reader
  * can tell it from a difference of the keymaps.
  *
@@ -7418,6 +7465,8 @@ function reportHomeRow(exportPath: string, check: HomeRowCheck): boolean {
   console.log(`wired: ${exportPath}`);
   console.log(
     `${settingText(PERMISSIVE_HOLD_SETTING)} ${onOff(settings.permissiveHold)}, ` +
+      `${settingText(HOLD_ON_OTHER_KEY_PRESS_SETTING)} ${onOff(settings.holdOnOtherKeyPress)}, ` +
+      `${settingText(RETRO_TAPPING_SETTING)} ${onOff(settings.retroTapping)}, ` +
       `${settingText(CHORDAL_HOLD_SETTING)} ${onOff(settings.chordalHold)}, ` +
       `${settingText(FLOW_TAP_SETTING)} ${settings.flowTapMs} ms`,
   );

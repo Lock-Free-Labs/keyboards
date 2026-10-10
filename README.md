@@ -348,12 +348,19 @@ and `hmr` nodes of `config/homerow-mods.dtsi`, which its keymap includes.
 
 | Vial setting | The wireless nodes must have |
 | --- | --- |
-| 22, Permissive Hold, on | `flavor = "balanced"` |
+| 23, Hold On Other Key Press, on | `flavor = "hold-preferred"`, which is also the ZMK default of a node with no flavor |
+| 22, Permissive Hold, on, with 23 off | `flavor = "balanced"` |
+| 22 and 23, both off | `flavor = "tap-preferred"` |
+| 24, Retro Tapping, on | `retro-tap` |
 | 26, Chordal Hold, on | `hold-trigger-key-positions` with each key of the other hand and each thumb, and no key of the own hand, and `hold-trigger-on-release` |
 | 27, Flow Tap, 0 | No `global-quick-tap` and no `require-prior-idle-ms` |
 
 Each rule agrees in both directions. A setting that is off in Vial must be off
-in each node too. The script compares no millisecond value, such as the
+in each node too. The flavor is one value that the two switches 22 and 23 give,
+and the flavor of the node must equal it. So `tap-unless-interrupted` never
+agrees. QMK decides Hold On Other Key Press on the press of the next key,
+before the release that Permissive Hold waits for. So setting 23 wins when
+both are on. The script compares no millisecond value, such as the
 tapping term. QMK and ZMK count those times in different ways, so the values
 do not translate. The on and off state of each rule does.
 
@@ -402,7 +409,7 @@ The script fails closed. Each of these stops the run with exit code 2:
 - An export whose `uid` is not the Sofle's.
 - A Sofle export whose name does not start with its ISO date.
 - A wired keymap that reaches a layer the script does not know.
-- An export with no `settings` block, or with no Vial setting 22, 26, or 27,
+- An export with no `settings` block, or with no Vial setting 22, 23, 24, 26, or 27,
   or with a value that is not a whole number. A missing setting must not read
   as off.
 - A home row mod node that the script cannot find or read: no node with the

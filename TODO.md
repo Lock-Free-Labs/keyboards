@@ -20,7 +20,8 @@ compiles both settings.
 1. Connect the wired Sofle to the computer with USB.
 2. Open the Vial app, and open the QMK Settings tab.
 3. On the tap-hold page, select Permissive Hold and Chordal Hold. Keep Flow
-   Tap at 0, and keep the tapping term at 250 ms.
+   Tap at 0, and keep the tapping term at 250 ms. Keep Hold On Other Key Press
+   and Retro Tapping off.
 4. Save the settings to the keyboard.
 5. Export the layout as `vial/<ISO date>-wired.vil`, for example
    `vial/2026-10-08-wired.vil`. The parity check reads the newest dated export.
