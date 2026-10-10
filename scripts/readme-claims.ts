@@ -2889,9 +2889,8 @@ function selfTest(): void {
     "a span with two spaces on each side still claims its first word",
   );
 
-  // A code span inside a relative link names a file of the repository that
-  // holds README.md, because GitHub resolves that link against that
-  // repository. One fixture for each form that a link arrives in: an inline
+  // A code span inside a relative link claims the path of the URL: the file
+  // that GitHub opens, in the repository that holds README.md. One fixture for each form that a link arrives in: an inline
   // link, a link with a fragment, a link from the root, a span below emphasis,
   // a command, and a full, a collapsed, and a shortcut reference. A span beside
   // the link stays a claim of the child repository.
@@ -2922,12 +2921,73 @@ function selfTest(): void {
       [8, "scripts/keymap-parity.ts", README_REPOSITORY],
       [9, "scripts/readme-claims.ts", README_REPOSITORY],
       [10, "scripts/one.ts", README_REPOSITORY],
-      [11, "./scripts/two.ts", README_REPOSITORY],
+      [11, "scripts/two.ts", README_REPOSITORY],
       [12, "scripts/three.ts", README_REPOSITORY],
       [13, "scripts/four.ts", README_REPOSITORY],
       [14, "scripts/five.ts", README_REPOSITORY],
     ],
     "a span inside a relative link names a file of the repository of the README",
+  );
+
+  // MUTATION: the link must open a file, not only the text of the span. The
+  // text names a file that exists, and the URL names one that does not. Both
+  // are claims, the URL first, and the run must report the URL.
+  const mismatchedLinks = parseWirelessPaths(
+    wirelessFixture(
+      ["- [`scripts/bump-zmk.ts`](scripts/bump-zmkk.ts) moves a pin.", "- The keymap is `config/sofle.keymap`."],
+      WIRELESS_SOFLE,
+    ),
+    WIRELESS_SOFLE,
+  );
+  assert.deepEqual(
+    mismatchedLinks.map((claim) => [claim.line, claim.path, claim.repository]),
+    [
+      [7, "scripts/bump-zmkk.ts", README_REPOSITORY],
+      [7, "scripts/bump-zmk.ts", README_REPOSITORY],
+      [8, "config/sofle.keymap", CHILD_REPOSITORY],
+    ],
+    "a link that opens another file than the text of its span names gives two claims",
+  );
+  const mismatchedDifferences = compareWirelessPaths(
+    mismatchedLinks,
+    WIRELESS_SOFLE,
+    (path, repository) => repository === CHILD_REPOSITORY || path === "scripts/bump-zmk.ts",
+  );
+  assert.equal(mismatchedDifferences.length, 1, "caught the link that opens a file the repository does not hold");
+  assert.equal(mismatchedDifferences[0].line, 7, "the difference stands on the line of the link");
+  assert.match(mismatchedDifferences[0].message, /names scripts\/bump-zmkk\.ts in this repository/);
+
+  // A span with no path inside a relative link still gives the claim of the
+  // URL. The query and the fragment stay out, and a percent escape decodes.
+  assert.deepEqual(
+    parseWirelessPaths(
+      wirelessFixture(
+        [
+          "- [`the flash tool`](scripts/flash%20tool.ts?plain=1#L3) flashes a half.",
+          "- The keymap is `config/sofle.keymap`.",
+        ],
+        WIRELESS_SOFLE,
+      ),
+      WIRELESS_SOFLE,
+    ).map((claim) => [claim.line, claim.path, claim.repository]),
+    [
+      [7, "scripts/flash tool.ts", README_REPOSITORY],
+      [8, "config/sofle.keymap", CHILD_REPOSITORY],
+    ],
+    "a span with no path inside a relative link gives the path of the URL, with no query and no fragment",
+  );
+
+  // MUTATION: a percent escape that does not decode stops the run.
+  assert.throws(
+    () =>
+      parseWirelessPaths(
+        wirelessFixture(
+          ["- [`scripts/x.ts`](scripts/x%zz.ts) is a script.", "- The keymap is `config/sofle.keymap`."],
+          WIRELESS_SOFLE,
+        ),
+        WIRELESS_SOFLE,
+      ),
+    /line 7.*percent escape/,
   );
 
   // MUTATION: a link that GitHub does not resolve against the repository of the
