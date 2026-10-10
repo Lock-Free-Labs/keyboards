@@ -92,7 +92,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1180,7 +1180,10 @@ function commitFile(repo: string, file: string, text: string, message: string): 
   return commitHash(fixtureGit(repo, ["rev-parse", "HEAD"]));
 }
 
-/** The commits of the fork fixture. */
+/**
+ * The commits of the fork fixture. The annotated tag `pin-third` names `third`,
+ * and the lightweight tag `pin-second` names `second`.
+ */
 interface ForkFixture {
   readonly url: string;
   /** main: first, second, third. */
@@ -1195,7 +1198,9 @@ interface ForkFixture {
  * Make a fork: `main` holds three commits, `side` comes from the first, `old`
  * points at the first, and `a/main` points at the second. `a/main` ends in
  * `main`, and `git ls-remote` takes a pattern by its tail. `a/main` also sorts
- * before `main`, so the first match of a tail is the wrong branch.
+ * before `main`, so the first match of a tail is the wrong branch. The
+ * annotated tag `pin-third` names the third commit, and the lightweight tag
+ * `pin-second` names the second commit.
  */
 function makeFork(): ForkFixture {
   const url = freshDir("fork");
@@ -1206,6 +1211,8 @@ function makeFork(): ForkFixture {
   const third = commitFile(url, "f", "3\n", "third");
   fixtureGit(url, ["branch", "old", first]);
   fixtureGit(url, ["branch", "a/main", second]);
+  fixtureGit(url, ["tag", "-a", "-m", "pin", "pin-third", third]);
+  fixtureGit(url, ["tag", "pin-second", second]);
   fixtureGit(url, ["checkout", "-q", "-b", "side", first]);
   const side = commitFile(url, "g", "s\n", "side");
   fixtureGit(url, ["checkout", "-q", "main"]);
@@ -1409,6 +1416,34 @@ function selfTest(): void {
       );
       assert.throws(() => compareMoves(fork.url, [fork.first], commitHash("0123456789abcdef0123456789abcdef01234567")), /does not give the new pin/);
 
+      const movesOf = (olds: readonly string[], hash: CommitHash) =>
+        compareMoves(fork.url, olds, hash).map((move) => [move.from, move.kind, move.count]);
+      assert.deepEqual(movesOf(["pin-third"], fork.second), [["pin-third", "backward", 1]], "an annotated tag pin goes backward");
+      const abbreviated = fork.first.slice(0, 7);
+      assert.deepEqual(
+        movesOf(["pin-second", abbreviated], fork.third),
+        [["pin-second", "forward", 1], [abbreviated, "forward", 2]],
+        "a lightweight tag pin and an abbreviated hash pin",
+      );
+      assert.deepEqual(movesOf(["main"], fork.second), [["main", "backward", 1]], "main is the branch main, not a/main");
+      const unmatched = compareMoves(fork.url, ["0123456"], fork.third);
+      assert.equal(unmatched[0].kind, "unknown", "an abbreviated hash that no commit has");
+      assert.ok(unmatched[0].reason.length > 0, "an unknown move gives a reason");
+
+      // A pin as written can start with a dash. Git must not read it as an option.
+      const injection = freshDir("injection");
+      try {
+        const marker = join(injection, "ran");
+        const script = join(injection, "upload-pack.sh");
+        writeFileSync(script, `#!/bin/sh\ntouch '${marker}'\n`);
+        chmodSync(script, 0o755);
+        const injected = compareMoves(fork.url, [`--upload-pack=${script}`], fork.third);
+        assert.equal(injected[0].kind, "unknown", "an option is no pin");
+        assert.equal(existsSync(marker), false, "git did not run the script of an option");
+      } finally {
+        rmSync(injection, { recursive: true, force: true });
+      }
+
       const dirty = makeCheckout("dirty", corneWest(), workflow(CORNE_PIN));
       checkouts.push(dirty);
       assert.deepEqual(uncommittedFiles(dirty, [WEST_FILE, WORKFLOW_FILE]), [], "a clean checkout");
@@ -1476,6 +1511,11 @@ function selfTest(): void {
           "a move backward",
           scenario([corneWest(fork.second), workflow(fork.second)], [sofleWest(fork.first), workflow(fork.first)], "old"),
           /goes backward: .* drops 1 commit/,
+        ],
+        [
+          "a tag pin that goes backward",
+          scenario([corneWest("pin-third"), workflow("pin-third")], [sofleWest(fork.first), workflow(fork.first)], "a/main"),
+          /goes backward: .* drops 1 commit of pin-third/,
         ],
         [
           "a pin of upstream ZMK",
