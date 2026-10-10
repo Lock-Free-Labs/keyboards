@@ -3999,7 +3999,10 @@ export interface WiredFirmware {
   readonly json: unknown;
 }
 
-/** The words that start each error about the `keyboard.json` of the wired Sofle. */
+/**
+ * The words that start each error about the `keyboard.json` of the wired
+ * Sofle.
+ */
 const WIRED_FIRMWARE_WORDS = `the wired ${SOFLE} firmware`;
 
 /** The words that start each error about the Vial export. */
