@@ -62,9 +62,11 @@ Opened 2026-10-08. Open. timmattison/keyboards#10 and #11.
 The `hrm-balanced` branches of `zmk-config-sofle` and `zmk-config-corne` change
 the home row mods. A keyboard keeps its old rules until its flash.
 
-1. Merge the PRs of `zmk-config-sofle` and `zmk-config-corne` first, and then
-   the PR of this repository. The parity check of this repository expects the
-   `hml` and `hmr` nodes, so it exits 2 on the old keymaps.
+1. Both child PRs merged: timmattison/zmk-config-corne#6 and
+   timmattison/zmk-config-sofle#11. Merge timmattison/keyboards#19 next. The
+   branch `hrm-wired-rules` of `zmk-config-sofle` and the branch
+   `hrm-wired-rules` of `zmk-config-corne` change only `NOTES.md`. They
+   describe the check of #19, so they merge with #19.
 2. Flash the right half of the wireless Sofle. If the switch procedure of
    timmattison/keyboards#15 is not done yet, do it first, as the caution in
    `README.md` says.
