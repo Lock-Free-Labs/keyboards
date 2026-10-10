@@ -415,8 +415,9 @@ The keyboard table and the firmware names are claims about `vial-qmk`. The
 two-file count is a claim about `vial-qmk`, `zmk-config-corne`, and
 `zmk-config-sofle`. The paths of the lists of the wireless Corne section are
 claims about `zmk-config-corne`. The paths of the lists of the wireless Sofle
-section are claims about `zmk-config-sofle`. A path inside a relative link is a
-claim about this repository. A path is a backticked word with a slash. This
+section are claims about `zmk-config-sofle`. A path is a backticked word with a
+slash. A backticked word inside a relative link is the exception. It claims the
+file that the link opens, in this repository, whatever the word holds. This
 script parses the README as CommonMark, as GitHub renders it, and it compares
 every path against the tree.
 
@@ -480,10 +481,11 @@ with no path of the repository of the section, both stop the run. A code span of
 a list that wraps to the next line stops the run as well. A fenced code block
 holds no claim, because a `#` line or a `- ` line inside one is code. So a new
 backticked word with a slash in a list of those sections never goes unchecked.
-A file at the root of a repository, such as `build.yaml`, holds no slash, and
-the script does not check it. The link to `NOTES.md` below the list goes
-unchecked as well. A section that is absent also stops the run, so a missing
-Sofle section never reads as clean.
+Outside a relative link, a file at the root of a repository, such as
+`build.yaml`, holds no slash, and the script does not check it. The link to
+`NOTES.md` below the list goes unchecked as well, because it stands outside the
+list. A section that is absent also stops the run, so a missing Sofle section
+never reads as clean.
 
 An argument that the script does not read stops the run with exit code 2, as
 in `keymap-parity.ts`. A misspelled `--branchh main` thus stops the run and
