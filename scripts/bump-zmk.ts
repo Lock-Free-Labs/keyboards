@@ -867,13 +867,11 @@ export function bump(options: RunOptions): Report {
   const moves = compareMoves(options.forkUrl, changed.map((file) => file.from), hash);
   const backward = moves.filter((move) => move.kind === "backward");
   if (backward.length > 0) {
-    const reasons = backward.map(
-      (move) =>
-        `the move from ${shortRef(move.from)} to ${shortRef(hash)} goes backward: ${shortRef(hash)} is an ancestor of ` +
-        `${shortRef(move.from)}, so the new pin drops ${counted(move.count, "commit")} that the old pin holds`,
-    );
+    const drops = backward.map((move) => `${counted(move.count, "commit")} of ${shortRef(move.from)}`);
+    const olds = backward.length === 1 ? "the old pin" : "each old pin";
     throw new Error(
-      `${reasons.join(". ")}. Merge those commits into ${options.branch} of the fork first, ` +
+      `the move to ${shortRef(hash)} goes backward: ${shortRef(hash)} is an ancestor of ${olds}, ` +
+        `and the new pin drops ${drops.join(" and ")}. Merge those commits into ${options.branch} of the fork first, ` +
         `or name the branch that holds them with ${BRANCH_OPTION}. The script changed no file`,
     );
   }
