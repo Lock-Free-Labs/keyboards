@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "mdast-util-from-markdown": "^2.1.0"
+    "mdast-util-from-markdown": "^2.1.0",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/mdast": "^4.0.4"
