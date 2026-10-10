@@ -16,7 +16,9 @@
  * child repository goes stale the same way a keyboard claim does, and the lists
  * come from the README, so a new path arrives at this check with no help from
  * anybody. A file at the root of a repository holds no slash, so the lists must
- * not rely on this check for it.
+ * not rely on this check for it. A code span inside a relative link is the one
+ * exception: GitHub resolves that link against this repository, so the path
+ * must stand beside `README.md`.
  *
  * The parser is the package `mdast-util-from-markdown`. Run `pnpm install` once
  * in the directory that holds `package.json`, before the first run.
@@ -289,6 +291,15 @@ const REVISION_MARK = "@";
 /** The mark that makes a code span a command: a space, a tab, or a line end. */
 const COMMAND_MARK = /\s/;
 
+/** The start of a URL that names its scheme, such as `https:` or `mailto:`. */
+const URL_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+/** The start of a URL that names a host and no scheme. */
+const URL_HOST_MARK = "//";
+
+/** The start of a URL that names a heading of the same page. */
+const URL_FRAGMENT_MARK = "#";
+
 /** What every bullet of a Markdown list starts with. */
 const BULLET_MARK = "- ";
 
@@ -492,6 +503,9 @@ const CHILD_REPOSITORY = "child";
 
 /** A path of a wireless list that names a file of the repository that holds `README.md`. */
 const README_REPOSITORY = "readme";
+
+/** The words that name the repository of the README in a difference. */
+const README_REPOSITORY_NAME = "this repository";
 
 /** The repository whose tree must hold one path of a wireless list. */
 export type PathRepository = typeof CHILD_REPOSITORY | typeof README_REPOSITORY;
@@ -972,6 +986,31 @@ function pathClaimOf(value: string): string | undefined {
   return namesPath(word) ? word : undefined;
 }
 
+/**
+ * Answer whether GitHub resolves one link against the repository that holds
+ * `README.md`.
+ *
+ * GitHub resolves a relative URL against the repository of the README. So
+ * `scripts/bump-zmk.ts`, `scripts/bump-zmk.ts#L10`, and `/scripts/bump-zmk.ts`
+ * each name a file of that repository. A URL with a scheme, a URL that starts
+ * with two slashes, a fragment of the same page, and an empty URL name no file
+ * of it. A code span inside one of those links stays a claim of the child
+ * repository. Thus the check stays strict when it cannot tell.
+ *
+ * @param url The URL of the link. It is undefined when the README defines no
+ *   URL for a reference.
+ * @returns True when the URL is relative.
+ */
+function resolvesInReadme(url: string | undefined): boolean {
+  return (
+    url !== undefined &&
+    url !== "" &&
+    !URL_SCHEME.test(url) &&
+    !url.startsWith(URL_HOST_MARK) &&
+    !url.startsWith(URL_FRAGMENT_MARK)
+  );
+}
+
 /** A Markdown node with the position that the parser gave it. */
 type PlacedNode = Nodes & { position: NonNullable<Nodes["position"]> };
 
@@ -993,8 +1032,7 @@ function placed(node: Nodes): PlacedNode {
 }
 
 /**
- * Read every path of the child repository of one keyboard that the lists of its
- * wireless section name.
+ * Read every path that the lists of the wireless section of one keyboard name.
  *
  * The parser reads the README as CommonMark, as GitHub renders it. The section
  * is the top-level nodes between the heading of the keyboard and the next
@@ -1013,25 +1051,34 @@ function placed(node: Nodes): PlacedNode {
  * reason for each mark. A code span that holds whitespace is a command, and its
  * first word is the claim when that word is a path. `pathClaimOf` gives the rule.
  *
+ * A path names a file of the child repository of the keyboard. A code span
+ * inside a relative link is the exception. GitHub resolves that link against
+ * the repository that holds `README.md`, so the path names a file of that
+ * repository. `resolvesInReadme` gives the rule for each form of URL. Each form
+ * of link counts: an inline link, and a full, a collapsed, or a shortcut
+ * reference. The definition of a reference can stand anywhere in the README.
+ *
  * The list comes from the README, so a new path (a word with a slash) arrives
  * here with no help from anybody. A file at the root of the child repository,
  * such as `build.yaml`, holds no slash, and it does not arrive here.
  *
  * @param readme The whole text of `README.md`.
  * @param keyboard The ZMK keyboard whose section the parser reads.
- * @returns Each path, with the line that carries it. A path stands here once
- *   for each code span, because each span is a claim of its own.
+ * @returns Each path, with the line that carries it and the repository that
+ *   must hold it. A path stands here once for each code span, because each span
+ *   is a claim of its own.
  *
  * @throws If the Markdown parser did not load. Also if the README holds no
  *   section of the keyboard, or more than one, or a section with no list, or
- *   lists with no path. Each one of those checks nothing at all, and it reports
- *   clean for that reason. It also throws when a code span of a list wraps to
- *   the next line, because a path that the author split by chance goes
- *   unchecked.
+ *   lists with no path of the child repository. Each one of those checks
+ *   nothing in the child repository, and it reports clean for that reason. It
+ *   also throws when a code span of a list wraps to the next line, because a
+ *   path that the author split by chance goes unchecked.
  */
 export function parseWirelessPaths(readme: string, keyboard: ZmkKeyboard): NamedPath[] {
   if (markdownParser instanceof Error) throw markdownParser;
-  const top = markdownParser(readme).children;
+  const document = markdownParser(readme);
+  const top = document.children;
   const heading = wirelessHeading(keyboard);
   const headings: number[] = [];
   for (const [index, node] of top.entries()) {
@@ -1053,24 +1100,37 @@ export function parseWirelessPaths(readme: string, keyboard: ZmkKeyboard): Named
   const next = after.findIndex((node) => node.type === "heading");
   const section = next === -1 ? after : after.slice(0, next);
 
-  let lists = 0;
-  const spans: PlacedNode[] = [];
-  // Depth first, so the spans stand in the order of the README.
-  const visit = (node: Nodes, inList: boolean): void => {
-    const insideList = inList || node.type === "list";
-    if (node.type === "list") lists += 1;
-    if (node.type === "inlineCode" && insideList) spans.push(placed(node));
+  const definitions = new Map<string, string>();
+  const define = (node: Nodes): void => {
+    if (node.type === "definition") definitions.set(node.identifier, node.url);
     if ("children" in node) {
-      for (const child of node.children) visit(child, insideList);
+      for (const child of node.children) define(child);
     }
   };
-  for (const node of section) visit(node, false);
+  define(document);
+
+  let lists = 0;
+  const spans: { readonly span: PlacedNode; readonly repository: PathRepository }[] = [];
+  // Depth first, so the spans stand in the order of the README. A link gives
+  // its repository to each span below it.
+  const visit = (node: Nodes, inList: boolean, repository: PathRepository): void => {
+    const insideList = inList || node.type === "list";
+    const url =
+      node.type === "link" ? node.url : node.type === "linkReference" ? definitions.get(node.identifier) : undefined;
+    const holder = resolvesInReadme(url) ? README_REPOSITORY : repository;
+    if (node.type === "list") lists += 1;
+    if (node.type === "inlineCode" && insideList) spans.push({ span: placed(node), repository: holder });
+    if ("children" in node) {
+      for (const child of node.children) visit(child, insideList, holder);
+    }
+  };
+  for (const node of section) visit(node, false, CHILD_REPOSITORY);
 
   if (lists === 0) {
     throw new Error(`${README_NAME} line ${headingLine}: the ${keyboard.title} section has no list below it`);
   }
   const found: NamedPath[] = [];
-  for (const span of spans) {
+  for (const { span, repository } of spans) {
     const { start, end } = span.position;
     if (start.line !== end.line) {
       throw new Error(
@@ -1079,9 +1139,9 @@ export function parseWirelessPaths(readme: string, keyboard: ZmkKeyboard): Named
       );
     }
     const path = span.type === "inlineCode" ? pathClaimOf(span.value) : undefined;
-    if (path !== undefined) found.push({ line: start.line, path, repository: CHILD_REPOSITORY });
+    if (path !== undefined) found.push({ line: start.line, path, repository });
   }
-  if (found.length === 0) {
+  if (!found.some((claim) => claim.repository === CHILD_REPOSITORY)) {
     throw new Error(
       `${README_NAME} line ${headingLine}: the ${keyboard.title} list names no file of ${keyboard.repository} — ` +
         "did it change shape?",
@@ -1419,7 +1479,10 @@ export function compareWirelessPaths(claims: readonly NamedPath[], keyboard: Zmk
     if (holds(claim.path, claim.repository)) continue;
     differences.push({
       line: claim.line,
-      message: `the README names ${claim.path} in ${keyboard.repository}, and the tree holds no such file`,
+      message:
+        `the README names ${claim.path} in ` +
+        `${claim.repository === README_REPOSITORY ? README_REPOSITORY_NAME : keyboard.repository}, ` +
+        "and the tree holds no such file",
       keyboard: keyboard.name,
     });
   }
@@ -1431,14 +1494,18 @@ export function compareWirelessPaths(claims: readonly NamedPath[], keyboard: Zmk
  * keyboard.
  *
  * The child repository of the keyboard stands below the root, on the branch
- * that stands there.
+ * that stands there. A path of a relative link stands beside the README that
+ * the run reads. A run from a worktree reads the README of the worktree, and
+ * that README stands outside the root.
  *
  * @param root The directory that holds the child repository of the keyboard.
  * @param keyboard The ZMK keyboard whose lists name the paths.
+ * @param readmeDirectory The directory that holds the `README.md` of the run.
  * @returns The function that says whether a repository holds a path.
  */
-export function treeHolds(root: string, keyboard: ZmkKeyboard): Holds {
-  return (path) => existsSync(join(root, keyboard.repository, path));
+export function treeHolds(root: string, keyboard: ZmkKeyboard, readmeDirectory: string): Holds {
+  return (path, repository) =>
+    existsSync(join(repository === README_REPOSITORY ? readmeDirectory : join(root, keyboard.repository), path));
 }
 
 /**
@@ -3547,13 +3614,15 @@ function check(root: string, readmePath: string, branch: string, scope: Scope): 
 
   // Each wireless keyboard stands in the working tree of its own repository, on
   // the branch that stands there. `readTree` reads `build.yaml` of that same
-  // tree.
+  // tree. A path of a relative link stands beside the README.
   const lists = readWirelessLists(readme);
   const differences = [
     ...compareTable(parseKeyboardTable(readme), tree.truths, scope),
     ...compareFirmwareNames(firmwareNames(readme), acceptedFirmwareNames(tree.produced, tree.present), tree.truths),
     ...compareTwoFileSection(parseTwoFileSection(readme), tree.twoFileKeyboards),
-    ...lists.flatMap(({ keyboard, paths }) => compareWirelessPaths(paths, keyboard, treeHolds(root, keyboard))),
+    ...lists.flatMap(({ keyboard, paths }) =>
+      compareWirelessPaths(paths, keyboard, treeHolds(root, keyboard, dirname(readmePath))),
+    ),
   ].sort((a, b) => a.line - b.line);
 
   console.log(`README claims vs. ${VIAL_QMK_DIR} (branch ${tree.branch})`);
