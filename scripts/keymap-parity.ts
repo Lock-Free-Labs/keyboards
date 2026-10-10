@@ -126,8 +126,8 @@
  * The report gives the Corne first, and then the wireless Sofle under its own
  * heading. Each line of differences on stderr names its keyboard. For the
  * wireless Sofle, an encoder direction counts as a position, with a name such
- * as `enc L cw`. The comparison of the two `ADJ` layers comes last, under its
- * own heading. Each of its lines of differences starts with `Sofle ADJ`, and
+ * as `enc L cw`. The comparison of the two `ADJ` layers comes after the
+ * wireless Sofle, under its own heading. Each of its lines of differences starts with `Sofle ADJ`, and
  * it names the binding of the Corne and the binding of the Sofle. The route to
  * the Sofle `ADJ` follows on stdout, as the key or the conditional layer that
  * turns `ADJ` on. When no route exists, one line on stderr says so. The check
