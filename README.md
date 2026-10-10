@@ -278,10 +278,13 @@ that it finds is real. The search can miss a route, such as a layer key in the
 bindings of a combo, and then the check fails loudly. No route is a difference,
 because the Bluetooth keys are then out of reach.
 
-Three repositories hold the parts of that rule, and none of them can see the
+Three repositories hold the keymaps of that rule, and none of them can see the
 others. This script reads all three and reports every position where they part.
-A fix lands in `vial/`, `zmk-config-corne/`, or `zmk-config-sofle/`, never
-here. This script only names the positions.
+It reads a fourth repository, `vial-qmk/`, for the hand of each key of the wired
+Sofle, in `vial-qmk/keyboards/sofle/rev1/keyboard.json`. A fix of a keymap lands
+in `vial/`, `zmk-config-corne/`, or `zmk-config-sofle/`. A fix of a wired hand
+lands in `vial-qmk/`. A fix never lands here, because this script only names the
+positions, the nodes, and the keys that differ.
 
 The Corne comparison is green. It compares 126 positions and keeps 21
 wireless-only keys.
