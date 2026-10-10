@@ -4018,7 +4018,10 @@ const VIAL_EXPORT_WORDS = "the Vial export";
  *   words and the path.
  */
 function readJson(path: string, read: (path: string) => string, what: string): unknown {
-  return JSON.parse(read(path)) as unknown;
+  return withContext(
+    () => JSON.parse(read(path)) as unknown,
+    (message) => `${what} ${path}: ${message}`,
+  );
 }
 
 /** One wireless keyboard for the check of the home row mods. */
