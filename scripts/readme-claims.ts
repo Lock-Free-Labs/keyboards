@@ -2651,6 +2651,47 @@ function selfTest(): void {
     ["config/corne.keymap"],
     "a valid double-backtick span that holds one backtick",
   );
+  // The check reads the list of each wireless keyboard, not the Corne list
+  // alone. The Sofle section stands below the Corne section, so its lines start
+  // after the lines of the Corne fixture.
+  const corneSection = wirelessFixture(["- The keymap is `config/corne.keymap`."], WIRELESS_CORNE);
+  const sofleSection = wirelessFixture(
+    ["- The keymap is `config/sofle.keymap`.", "- `scripts/flash.ts` flashes one half."],
+    WIRELESS_SOFLE,
+  );
+  const sofleOffset = corneSection.split("\n").length;
+  const bothSections = `${corneSection}\n${sofleSection}`;
+  const readLists = readWirelessLists(bothSections);
+  const sofleList = readLists.find((list) => list.keyboard.name === ZMK_SOFLE);
+  assert.ok(sofleList, "readWirelessLists returns an entry for the wireless Sofle");
+  assert.deepEqual(
+    sofleList.paths,
+    [
+      { line: sofleOffset + 7, path: "config/sofle.keymap" },
+      { line: sofleOffset + 8, path: "scripts/flash.ts" },
+    ],
+    "every path of the Sofle list, each with its line",
+  );
+  assert.deepEqual(
+    readLists.find((list) => list.keyboard.name === ZMK_CORNE)?.paths,
+    [{ line: 7, path: "config/corne.keymap" }],
+    "the Corne list stays beside the Sofle list",
+  );
+
+  // MUTATION: a README with the Corne section and no Sofle section checks
+  // nothing for the Sofle, and it must not report clean for that reason.
+  assert.throws(() => readWirelessLists(corneSection), /holds no wireless Sofle section/);
+
+  // MUTATION: a code span that wraps to the next line in the Sofle list stops
+  // the run, as it does in the Corne list.
+  assert.throws(
+    () =>
+      readWirelessLists(
+        `${corneSection}\n${wirelessFixture(["- The tool is `./scripts/flash.ts", "  --status` here."], WIRELESS_SOFLE)}`,
+      ),
+    /a code span of the wireless Sofle list wraps to the next line/,
+  );
+
   // MUTATION: a Markdown parser that is not installed must give exit code 2 and
   // a message that names `pnpm install`. A static import would exit 1 with a
   // stack, and exit 1 means a claim differs.
