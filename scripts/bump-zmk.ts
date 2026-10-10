@@ -1496,6 +1496,23 @@ function selfTest(): void {
         assert.deepEqual([filesOf(refused.corneDir), filesOf(refused.sofleDir)], was, `${name} changes no file`);
       }
 
+      // Two old pins that both go backward give one sentence, not two that run together.
+      const twice = scenario([corneWest(fork.third), workflow(fork.third)], [sofleWest(fork.second), workflow(fork.second)], "old");
+      assert.throws(
+        () => bump(twice.options),
+        (error: unknown) => {
+          const words = messageOf(error);
+          assert.match(
+            words,
+            new RegExp(`goes backward: ${shortRef(fork.first)} is an ancestor of each old pin, and the new pin drops ` +
+              `2 commits of ${shortRef(fork.third)} and 1 commit of ${shortRef(fork.second)}\\. Merge`),
+          );
+          assert.doesNotMatch(words, /\. [a-z]/, "each sentence starts with a capital letter");
+          return true;
+        },
+        "two moves backward",
+      );
+
       const dirtyRun = scenario([corneWest(fork.second), workflow(fork.second)], [sofleWest(fork.first), workflow(fork.first)]);
       writeFileSync(join(dirtyRun.corneDir, WEST_FILE), `${corneWest(fork.second)}# work in progress\n`);
       const dirtyWas = [filesOf(dirtyRun.corneDir), filesOf(dirtyRun.sofleDir)];
