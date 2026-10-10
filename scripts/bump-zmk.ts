@@ -1642,6 +1642,53 @@ function selfTest(): void {
       rmSync(join(absent.sofleDir, WORKFLOW_FILE));
       assert.throws(() => bump(absent.options), /zmk-config-sofle: .*build\.yml is absent/, "an absent file");
       assert.deepEqual(filesOf(absent.corneDir), [corneWest(fork.second), workflow(fork.second)], "an absent file changes no file");
+
+      // A write that fails names each file that the run wrote before it, so exit 2 does not hide a partial bump.
+      const failLate = scenario([corneWest(fork.second), workflow(fork.second)], [sofleWest(fork.first), workflow(fork.first)]);
+      const lateDirectory = join(failLate.sofleDir, ".github", "workflows");
+      const lateFile = join(failLate.sofleDir, WORKFLOW_FILE);
+      chmodSync(lateDirectory, 0o555);
+      try {
+        assert.throws(
+          () => bump(failLate.options),
+          (error: unknown) => {
+            const words = messageOf(error);
+            assert.ok(words.includes(`the write of ${lateFile} failed`), "the message names the failed write");
+            const wrote = words.slice(words.indexOf("The script wrote "));
+            assert.ok(wrote.startsWith("The script wrote "), "the message says what the script wrote");
+            assert.ok(!wrote.startsWith("The script wrote no file"), "the script wrote three files");
+            const written = [join(failLate.corneDir, WEST_FILE), join(failLate.corneDir, WORKFLOW_FILE), join(failLate.sofleDir, WEST_FILE)];
+            assert.equal(wrote, `The script wrote ${written.join(", ")}`, "the message names the three files, in order, and not the failed one");
+            return true;
+          },
+          "a write that fails after three writes",
+        );
+      } finally {
+        chmodSync(lateDirectory, 0o755);
+      }
+      assert.deepEqual(filesOf(failLate.corneDir), [corneWest(fork.third), workflow(fork.third)], "the Corne keeps the files that the run wrote");
+      assert.deepEqual(filesOf(failLate.sofleDir), [sofleWest(fork.third), workflow(fork.first)], "the Sofle workflow keeps its old text");
+
+      const failFirst = scenario([corneWest(fork.second), workflow(fork.second)], [sofleWest(fork.first), workflow(fork.first)]);
+      const firstDirectory = join(failFirst.corneDir, "config");
+      const firstFile = join(failFirst.corneDir, WEST_FILE);
+      const firstWas = [filesOf(failFirst.corneDir), filesOf(failFirst.sofleDir)];
+      chmodSync(firstDirectory, 0o555);
+      try {
+        assert.throws(
+          () => bump(failFirst.options),
+          (error: unknown) => {
+            const words = messageOf(error);
+            assert.ok(words.includes(`the write of ${firstFile} failed`), "the message names the failed write");
+            assert.ok(words.endsWith("The script wrote no file"), "the script wrote no file");
+            return true;
+          },
+          "a write that fails at the first write",
+        );
+      } finally {
+        chmodSync(firstDirectory, 0o755);
+      }
+      assert.deepEqual([filesOf(failFirst.corneDir), filesOf(failFirst.sofleDir)], firstWas, "a first write that fails changes no file");
     } finally {
       for (const dir of checkouts) rmSync(dir, { recursive: true, force: true });
     }
