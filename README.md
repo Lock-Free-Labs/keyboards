@@ -517,16 +517,18 @@ repository:
   fork is a decision, so I make it by hand.
 - A file to change that holds changes that are not committed.
 - A move backward. If the new commit is an ancestor of an old pin, the new pin
-  drops commits that the old pin holds. Thus a bump to `main` stops here until
-  the fix of the hold-tap merges into `main` of the fork.
+  drops commits that the old pin holds.
 
 A new commit that is not a descendant of an old pin gives a note, not a
-refusal, because a squash merge gives that result. An old pin that the fork
-does not give, such as a deleted branch, also gives a note, because the script
-cannot find its order. Each other failure of that fetch, such as a failure of
-the network, stops the run. To find the order of two commits, the script
-fetches the history of the fork, with no files, into a temporary repository.
-That fetch is about 1 MB.
+refusal, because a squash merge gives that result. For example, the fix of the
+hold-tap merged into `main` of the fork as the squash merge `128d801`. A bump
+from `a3df7cd`, the last head of the branch of that fix, gives this note.
+
+An old pin that the fork does not give, such as a deleted branch, also gives a
+note, because the script cannot find its order. Each other failure to fetch an
+old pin, such as a failure of the network, stops the run. To find the order of
+two commits, the script fetches the history of the fork, with no files, into a
+temporary repository. That fetch is about 1 MB.
 
 | Code | Meaning |
 | --- | --- |

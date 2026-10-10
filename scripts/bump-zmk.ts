@@ -42,8 +42,7 @@
  * - A file to change that holds changes that are not committed. Thus the bump
  *   is the only change of each file, and its diff is easy to read.
  * - A move backward: the new commit is an ancestor of an old pin. The new pin
- *   then drops commits that the old pin holds, for example the fix of the
- *   hold-tap before that fix merges into `main` of the fork.
+ *   then drops commits that the old pin holds.
  *
  * A new commit that is not a descendant of an old pin is no refusal, because a
  * squash merge of the branch of an old pin gives that result. The script prints
@@ -52,7 +51,7 @@
  * the home row mods on the new pin, and it fails when the fix is absent.
  * An old pin that the fork does not give, such as a deleted branch, also gives
  * a note and no refusal, because the script cannot find its order. Each other
- * failure of that fetch, such as a failure of the network, stops the run.
+ * failure to fetch an old pin, such as a failure of the network, stops the run.
  *
  * To find the order of two commits, the script fetches the commits of the fork
  * with no trees and no files into a temporary bare repository. That fetch is
