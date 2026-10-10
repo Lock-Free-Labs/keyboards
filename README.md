@@ -90,12 +90,13 @@ remote points to the vendor. Thus a vendor fix can merge in.
 - Each half has one encoder. The right half has an Azoteq TPS43 trackpad.
 - The Bluetooth name is `SofleWireless`.
 - ZMK Studio is on, and only the **right** half talks to it over USB.
-- `config/west.yml` names zmkfirmware/zmk and a full hash, and the workflow
-  names the same hash. Since timmattison/keyboards#9, each pin holds `5b51501`,
-  the merge of zmkfirmware/zmk#3110. That commit stops the freeze of the right
-  half. [`scripts/bump-zmk.ts`](scripts/bump-zmk.ts) moves only a pin of the
-  fork, so it refuses this pin until timmattison/zmk-config-sofle#11 moves it
-  to the fork. Then see
+- `config/west.yml` names the fork timmattison/zmk and a full hash, and the
+  workflow names the same hash. Each pin holds `128d801`: `5b51501` plus the
+  fix of the hold-tap from timmattison/zmk#1. `5b51501` is the merge of
+  zmkfirmware/zmk#3110, and it stops the freeze of the right half
+  (timmattison/keyboards#9). timmattison/zmk-config-sofle#11 moved the pins to
+  the fork. [`scripts/bump-zmk.ts`](scripts/bump-zmk.ts) moves them, as it
+  moves the pins of the Corne. See
   [The ZMK pin of both wireless keyboards](#the-zmk-pin-of-both-wireless-keyboards--scriptsbump-zmkts).
   `build.yaml` names the board `nice_nano@2.0.0//zmk`, as the Corne does.
 - GitHub Actions builds `sofle_left`, `sofle_right`, and `settings_reset`.
@@ -266,16 +267,16 @@ So the script compares the Sofle `ADJ` layer with the Corne `ADJ` layer, at the
 42 positions that the two share. This comparison is strict: each position where
 the two layers hold different bindings is a difference. Then the script looks
 for a route to the Sofle `ADJ`: a sequence of presses and releases that turns
-`ADJ` on. The search follows the layer state of ZMK `5b51501`, the commit that
-the wireless Sofle pins. A key resolves from the highest layer that is on, a
-held key cannot be pressed again, and the conditional layers settle after each
-change. `&tog` and `&to` lock their layer, and a release of `&mo` cannot turn a
-locked layer off. The search waits after each step, which defeats each combo
-of two or more positions, and it never presses a position that a combo of one
-position takes. So a route that it finds is real. The search can miss a route,
-such as a layer key in the bindings of a combo, and then the check fails
-loudly. No route is a difference, because the Bluetooth keys are then out of
-reach.
+`ADJ` on. The search follows the layer state of ZMK `5b51501`. The wireless
+Sofle pins `128d801`, which adds only a fix of the hold-tap to that commit. A
+key resolves from the highest layer that is on, a held key cannot be pressed
+again, and the conditional layers settle after each change. `&tog` and `&to`
+lock their layer, and a release of `&mo` cannot turn a locked layer off. The
+search waits after each step, which defeats each combo of two or more positions,
+and it never presses a position that a combo of one position takes. So a route
+that it finds is real. The search can miss a route, such as a layer key in the
+bindings of a combo, and then the check fails loudly. No route is a difference,
+because the Bluetooth keys are then out of reach.
 
 Three repositories hold the parts of that rule, and none of them can see the
 others. This script reads all three and reports every position where they part.
@@ -490,12 +491,11 @@ does not check the `vial` branch in its place.
 
 ## The ZMK pin of both wireless keyboards — `scripts/bump-zmk.ts`
 
-The wireless Corne builds ZMK from the fork
+Both wireless keyboards build ZMK from the fork
 [timmattison/zmk](https://github.com/timmattison/zmk). The fork holds a fix of
-the hold-tap that zmkfirmware/zmk does not hold. The wireless Sofle builds ZMK
-from zmkfirmware/zmk on its `main` today. timmattison/zmk-config-sofle#11, on
-the branch `hrm-balanced`, moves it to the fork. Each repository pins ZMK at a
-full hash, at two places that must agree:
+the hold-tap that zmkfirmware/zmk does not hold. The wireless Sofle moved to the
+fork with timmattison/zmk-config-sofle#11. Each repository pins ZMK at a full
+hash, at two places that must agree:
 
 | File | Value |
 | --- | --- |
@@ -518,11 +518,6 @@ This script moves the four pins in one run:
 
 `--corne DIR` names the Corne checkout in the same way. `--root DIR` names the
 directory that holds both checkouts.
-
-Until timmattison/zmk-config-sofle#11 merges, the script refuses the checkout
-of `main` of the Sofle, because its pin does not come from the fork. The
-refusal stops the whole run, so the Corne gets no answer either. Name a
-checkout of `hrm-balanced` with `--sofle DIR` in its place.
 
 The script changes the four values and no other byte. It commits nothing,
 pushes nothing, and changes no comment. After a bump:
