@@ -513,7 +513,9 @@ repository:
   the fix of the hold-tap merges into `main` of the fork.
 
 A new commit that is not a descendant of an old pin gives a note, not a
-refusal, because a squash merge gives that result. To find the order of two
+refusal, because a squash merge gives that result. An old pin that the fork
+does not give, such as a deleted branch, also gives a note, because the script
+cannot find its order. To find the order of two
 commits, the script fetches the history of the fork, with no files, into a
 temporary repository. That fetch is about 1 MB.
 

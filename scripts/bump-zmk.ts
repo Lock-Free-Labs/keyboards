@@ -47,6 +47,8 @@
  * a note, and a person makes sure that the new commit holds the changes of the
  * old pin. The `zmk-tests` job of `zmk-config-corne` runs the real ZMK tests of
  * the home row mods on the new pin, and it fails when the fix is absent.
+ * An old pin that the fork does not give, such as a deleted branch, also gives
+ * a note and no refusal, because the script cannot find its order.
  *
  * To find the order of two commits, the script fetches the commits of the fork
  * with no trees and no files into a temporary bare repository. That fetch is
@@ -214,9 +216,9 @@ export function commitHash(text: string): CommitHash {
 
 /**
  * Shorten a ref for a message. A full hash gives its first 7 characters, and a
- * branch name stays as it is.
+ * each other ref stays as it is.
  *
- * @param ref A full hash or a branch name.
+ * @param ref A full hash, a branch name, or a tag.
  * @returns The text that a message shows.
  */
 export function shortRef(ref: string): string {
@@ -623,7 +625,8 @@ const PROBE_REMOTE = "fork";
  * again, whether the run passes or fails.
  *
  * @param url Where git reads the fork.
- * @param olds The old pins, each one a full hash or a branch name.
+ * @param olds The old pins, each one a full hash, an abbreviated hash, a branch
+ *   name, or a tag.
  * @param hash The new pin.
  * @returns One move for each distinct old pin that is not the hash, in the
  *   order of `olds`. An old pin that the fork does not give is `unknown`.
@@ -644,9 +647,55 @@ export function compareMoves(url: string, olds: readonly string[], hash: CommitH
   }
 }
 
-/** Fetch the commits of one ref of the fork, with no trees and no files. */
-function fetchHistory(probe: string, ref: string): Ran {
-  return git(["fetch", "-q", "--no-tags", "--filter=tree:0", PROBE_REMOTE, ref], { cwd: probe });
+/** The namespace in the temporary repository that holds the branches and the tags of the fork. */
+const PROBE_NAMESPACE = "refs/probe";
+
+/** Abbreviated hashes. Git accepts 4 characters as the shortest abbreviation. */
+const ABBREVIATED_HASH_FORM = /^[0-9a-f]{4,39}$/;
+
+/**
+ * Fetch the commits of some refs of the fork, with no trees and no files.
+ *
+ * `--end-of-options` comes before the remote name. A pin that starts with a
+ * dash is then a ref and never an option such as `--upload-pack`.
+ *
+ * @param probe The temporary repository.
+ * @param refs The refs or the refspecs to fetch, as the user wrote them.
+ * @returns The result of git. The last ref fetched is `FETCH_HEAD`.
+ */
+function fetchHistory(probe: string, ...refs: string[]): Ran {
+  return git(["fetch", "-q", "--no-tags", "--filter=tree:0", "--end-of-options", PROBE_REMOTE, ...refs], { cwd: probe });
+}
+
+/**
+ * Find the commit of an old pin, the way West finds the commit of a revision.
+ *
+ * A full hash is its own commit. Any other pin is fetched as written, so git
+ * matches a tag, a branch, or a full ref name in its own order, and the commit
+ * of an annotated tag comes out of the tag. Git cannot fetch an abbreviated
+ * hash. For that case, every branch and every tag come into a private
+ * namespace, and git finds the one commit that starts with the pin.
+ *
+ * @param probe The temporary repository.
+ * @param old The old pin.
+ * @returns The full hash of the commit, or the reason that the fork does not give one.
+ */
+function commitOf(probe: string, old: string): { commit: string } | { reason: string } {
+  const fetched = fetchHistory(probe, old);
+  if (fetched.status === 0) {
+    if (COMMIT_HASH_FORM.test(old)) return { commit: old };
+    return { commit: mustGit(["rev-parse", "--verify", "FETCH_HEAD^{commit}"], probe, `find the commit of ${old}`).trim() };
+  }
+  if (!ABBREVIATED_HASH_FORM.test(old)) return { reason: gitReason(fetched) };
+  const all = fetchHistory(
+    probe,
+    `+refs/heads/*:${PROBE_NAMESPACE}/heads/*`,
+    `+refs/tags/*:${PROBE_NAMESPACE}/tags/*`,
+  );
+  if (all.status !== 0) return { reason: gitReason(all) };
+  const found = git(["rev-parse", "--verify", "--quiet", `${old}^{commit}`], { cwd: probe });
+  if (found.status !== 0) return { reason: `the fork holds no single commit that starts with ${old}` };
+  return { commit: found.stdout.trim() };
 }
 
 /** Count the commits of a range, such as `a..b`, in the temporary repository. */
@@ -654,12 +703,14 @@ function commitCount(probe: string, range: string): number {
   return Number(mustGit(["rev-list", "--count", range], probe, `count the commits of ${range}`).trim());
 }
 
-/** Find how a new pin stands to one old pin. The history of the new pin is in `probe`. */
+/**
+ * Find how a new pin stands to one old pin. The history of the new pin is in `probe`.
+ * An old pin that the fork does not give is `unknown`.
+ */
 function moveOf(probe: string, old: string, hash: CommitHash): Move {
-  const isHash = COMMIT_HASH_FORM.test(old);
-  const fetched = fetchHistory(probe, isHash ? old : `${BRANCH_REF_PREFIX}${old}`);
-  if (fetched.status !== 0) return { from: old, kind: "unknown", count: 0, reason: gitReason(fetched) };
-  const oldHash = isHash ? old : mustGit(["rev-parse", "FETCH_HEAD"], probe, `find the head of ${old}`).trim();
+  const resolved = commitOf(probe, old);
+  if ("reason" in resolved) return { from: old, kind: "unknown", count: 0, reason: resolved.reason };
+  const oldHash = resolved.commit;
   const dropped = commitCount(probe, `${hash}..${oldHash}`);
   const added = commitCount(probe, `${oldHash}..${hash}`);
   if (dropped === 0) return { from: old, kind: "forward", count: added, reason: "" };
