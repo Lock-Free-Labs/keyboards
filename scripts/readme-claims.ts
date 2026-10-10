@@ -2958,6 +2958,21 @@ function selfTest(): void {
     /the wireless Sofle list names no file of zmk-config-sofle/,
   );
 
+  // The summary line counts each path under the repository that must hold it.
+  // A path of a relative link is no path of the child repository.
+  assert.equal(
+    describePathCounts(
+      readWirelessLists(
+        `${corneSection}\n${wirelessFixture(
+          ["- [`scripts/bump-zmk.ts`](scripts/bump-zmk.ts) moves a pin. The keymap is `config/sofle.keymap`."],
+          WIRELESS_SOFLE,
+        )}`,
+      ),
+    ),
+    "1 path(s) of zmk-config-corne, 1 path(s) of zmk-config-sofle, 1 path(s) of this repository",
+    "the summary counts a path of a relative link under this repository",
+  );
+
   // MUTATION: the program of a command that the repository does not hold is a
   // claim that differs.
   const absentProgram = compareWirelessPaths(
