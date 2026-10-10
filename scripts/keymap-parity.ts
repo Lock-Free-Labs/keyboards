@@ -6722,21 +6722,28 @@ function selfTest(): void {
   // (timmattison/keyboards#10 and #11).
   // -------------------------------------------------------------------------
 
-  // The three settings come from the `settings` block, by their Vial numbers.
+  // The five settings come from the `settings` block, by their Vial numbers.
   const exportWith = (settings: Record<string, unknown>): unknown => ({ settings });
-  const allOn = { "22": 1, "26": 1, "27": 0 };
+  const allOn = { "22": 1, "23": 0, "24": 0, "26": 1, "27": 0 };
   assert.deepEqual(
     tapHoldSettings(exportWith({ ...allOn, "7": 250, "25": 200 })),
-    { permissiveHold: true, chordalHold: true, flowTapMs: 0 },
+    { permissiveHold: true, holdOnOtherKeyPress: false, retroTapping: false, chordalHold: true, flowTapMs: 0 },
     "Permissive Hold and Chordal Hold on, and no Flow Tap",
   );
   assert.deepEqual(
-    tapHoldSettings(exportWith({ "22": 0, "26": 0, "27": 150 })),
-    { permissiveHold: false, chordalHold: false, flowTapMs: 150 },
-    "both switches off, and a Flow Tap term",
+    tapHoldSettings(exportWith({ "22": 0, "23": 0, "24": 0, "26": 0, "27": 150 })),
+    { permissiveHold: false, holdOnOtherKeyPress: false, retroTapping: false, chordalHold: false, flowTapMs: 150 },
+    "the switches off, and a Flow Tap term",
+  );
+  assert.deepEqual(
+    tapHoldSettings(exportWith({ "22": 0, "23": 1, "24": 1, "26": 0, "27": 0 })),
+    { permissiveHold: false, holdOnOtherKeyPress: true, retroTapping: true, chordalHold: false, flowTapMs: 0 },
+    "Hold On Other Key Press and Retro Tapping on",
   );
 
   // MUTATION: a missing or strange setting must stop the run, never read as off.
+  const without = (settings: Record<string, unknown>, setting: string): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(settings).filter(([key]) => key !== setting));
   const badSettings: readonly (readonly [string, unknown, RegExp])[] = [
     ["no settings block", { layout: [] }, /holds no settings block/],
     [
@@ -6744,12 +6751,16 @@ function selfTest(): void {
       { settings: [] },
       /expected the settings block of the Vial export to be a JSON object, got array/,
     ],
-    ["no Permissive Hold", exportWith({ "26": 1, "27": 0 }), /no Permissive Hold \(Vial setting 22\)/],
-    ["no Chordal Hold", exportWith({ "22": 1, "27": 0 }), /no Chordal Hold \(Vial setting 26\)/],
-    ["no Flow Tap", exportWith({ "22": 1, "26": 1 }), /no Flow Tap \(Vial setting 27\)/],
+    ["no Permissive Hold", exportWith(without(allOn, "22")), /no Permissive Hold \(Vial setting 22\)/],
+    ["no Hold On Other Key Press", exportWith(without(allOn, "23")), /no Hold On Other Key Press \(Vial setting 23\)/],
+    ["no Retro Tapping", exportWith(without(allOn, "24")), /no Retro Tapping \(Vial setting 24\)/],
+    ["no Chordal Hold", exportWith(without(allOn, "26")), /no Chordal Hold \(Vial setting 26\)/],
+    ["no Flow Tap", exportWith(without(allOn, "27")), /no Flow Tap \(Vial setting 27\)/],
     ["a Flow Tap term that is text", exportWith({ ...allOn, "27": "0" }), /Vial setting 27\) is "0"/],
     ["a negative Flow Tap term", exportWith({ ...allOn, "27": -1 }), /Vial setting 27\) is -1/],
     ["a switch that is not 0 or 1", exportWith({ ...allOn, "22": 2 }), /Vial setting 22\) is 2, not 0 or 1/],
+    ["a Hold On Other Key Press that is not 0 or 1", exportWith({ ...allOn, "23": 2 }), /Vial setting 23\) is 2, not 0 or 1/],
+    ["a Retro Tapping that is not 0 or 1", exportWith({ ...allOn, "24": 2 }), /Vial setting 24\) is 2, not 0 or 1/],
   ];
   for (const [what, exported, message] of badSettings) {
     assert.throws(() => tapHoldSettings(exported), message, `${what} stops the run`);
@@ -6839,10 +6850,18 @@ function selfTest(): void {
       idle: [],
       triggers: [3, 4, 5, 6, 7],
       onRelease: true,
+      retroTap: false,
     },
     "the left node, with each #define of its file spread into positions",
   );
   assert.deepEqual(right.triggers, [0, 1, 2, 6, 7], "the right node");
+
+  const [retroLeft] = readNodes({
+    [KEYMAP_FIXTURE]: keymapFile(),
+    [NODES_FIXTURE]: nodesFile(`${goodLeft}\n            retro-tap;`),
+  });
+  assert.equal(retroLeft.retroTap, true, "a node with retro-tap");
+  assert.equal(left.retroTap, false, "a node without retro-tap");
 
   const plainLeft = '            flavor = "tap-preferred";\n            quick-tap-ms = <180>;\n            global-quick-tap;';
   const [oldLeft] = readNodes({ [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile(plainLeft) });
@@ -6977,9 +6996,16 @@ function selfTest(): void {
     idle: [],
     triggers: triggersFor(own),
     onRelease: true,
+    retroTap: false,
     ...change,
   });
-  const ON: TapHoldSettings = { permissiveHold: true, chordalHold: true, flowTapMs: 0 };
+  const ON: TapHoldSettings = {
+    permissiveHold: true,
+    holdOnOtherKeyPress: false,
+    retroTapping: false,
+    chordalHold: true,
+    flowTapMs: 0,
+  };
   const differencesOf = (
     left: Partial<HomeRowNode> = {},
     settings: TapHoldSettings = ON,
@@ -6998,7 +7024,7 @@ function selfTest(): void {
   assert.deepEqual(differencesOf(), [], "nodes that agree with every setting");
   const oldKind: Partial<HomeRowNode> = { flavor: "tap-preferred", triggers: undefined, onRelease: false };
   assert.deepEqual(
-    differencesOf(oldKind, { permissiveHold: false, chordalHold: false, flowTapMs: 0 }, corneBase(), oldKind),
+    differencesOf(oldKind, { ...ON, permissiveHold: false, chordalHold: false }, corneBase(), oldKind),
     [],
     "nodes of the old kind agree with the settings of the old wired Sofle",
   );
@@ -7018,7 +7044,15 @@ function selfTest(): void {
     ["no idle rule with a Flow Tap term", {}, { ...ON, flowTapMs: 150 }, /^Corne hml: has no idle rule, but Flow Tap \(Vial setting 27\) is 150 ms/],
     // timmattison/keyboards#11: Permissive Hold and the flavor.
     ["no balanced flavor with Permissive Hold on", { flavor: "tap-preferred" }, ON, /^Corne hml: has the flavor "tap-preferred", but Permissive Hold \(Vial setting 22\) is on/],
-    ["the balanced flavor with Permissive Hold off", {}, { ...ON, permissiveHold: false }, /^Corne hml: has the flavor "balanced", but Permissive Hold \(Vial setting 22\) is off/],
+    [
+      "the balanced flavor with Permissive Hold and Hold On Other Key Press off",
+      {},
+      { ...ON, permissiveHold: false },
+      /^Corne hml: has the flavor "balanced", but Permissive Hold \(Vial setting 22\) and Hold On Other Key Press \(Vial setting 23\) are off, which needs "tap-preferred"$/,
+    ],
+    // Retro Tapping and the retro-tap property.
+    ["no retro-tap with Retro Tapping on", {}, { ...ON, retroTapping: true }, /^Corne hml: has no retro-tap, but Retro Tapping \(Vial setting 24\) is on$/],
+    ["retro-tap with Retro Tapping off", { retroTap: true }, ON, /^Corne hml: has retro-tap, but Retro Tapping \(Vial setting 24\) is off$/],
     // timmattison/keyboards#11: Chordal Hold and the trigger positions.
     ["no trigger list with Chordal Hold on", { triggers: undefined }, ON, /^Corne hml: has no hold-trigger-key-positions, but Chordal Hold \(Vial setting 26\) is on/],
     ["no hold-trigger-on-release with Chordal Hold on", { onRelease: false }, ON, /^Corne hml: has no hold-trigger-on-release, but Chordal Hold \(Vial setting 26\) is on/],
@@ -7036,6 +7070,48 @@ function selfTest(): void {
     assert.equal(found.length, 1, `${what}: one difference, got ${inspect(found)}`);
     assert.match(found[0], message, `${what}: the difference names the node and the rule`);
   }
+
+  // The flavor follows the switches in one order: hold-preferred when Hold On
+  // Other Key Press is on, else balanced when Permissive Hold is on, else
+  // tap-preferred. Each flavor must equal it, so ZMK default of a node with no
+  // flavor (hold-preferred) and tap-unless-interrupted differ where they do not.
+  const flavorLines = (flavor: string, permissiveHold: boolean, holdOnOtherKeyPress: boolean): string[] =>
+    differencesOf({ flavor }, { ...ON, permissiveHold, holdOnOtherKeyPress }).filter(
+      (d) => d.startsWith("Corne hml") && d.includes("has the flavor"),
+    );
+  const flavorTable: readonly (readonly [string, boolean, boolean, string, boolean])[] = [
+    // [what, 22, 23, node flavor, differs]
+    ["Hold On Other Key Press on: balanced", true, true, "balanced", true],
+    ["Hold On Other Key Press on: hold-preferred", true, true, "hold-preferred", false],
+    ["Hold On Other Key Press on, Permissive Hold off: hold-preferred", false, true, "hold-preferred", false],
+    ["Hold On Other Key Press on, Permissive Hold off: balanced", false, true, "balanced", true],
+    ["both off: balanced", false, false, "balanced", true],
+    ["both off: hold-preferred", false, false, "hold-preferred", true],
+    ["both off: tap-unless-interrupted", false, false, "tap-unless-interrupted", true],
+    ["both off: tap-preferred", false, false, "tap-preferred", false],
+    ["Permissive Hold on: balanced", true, false, "balanced", false],
+    ["Permissive Hold on: hold-preferred", true, false, "hold-preferred", true],
+    ["Permissive Hold on: tap-unless-interrupted", true, false, "tap-unless-interrupted", true],
+    ["Permissive Hold on: tap-preferred", true, false, "tap-preferred", true],
+  ];
+  for (const [what, permissive, holdOnOther, flavor, differs] of flavorTable) {
+    assert.equal(flavorLines(flavor, permissive, holdOnOther).length, differs ? 1 : 0, what);
+  }
+  assert.match(
+    flavorLines("balanced", false, true)[0],
+    /^Corne hml: has the flavor "balanced", but Hold On Other Key Press \(Vial setting 23\) is on, which needs "hold-preferred"$/,
+    "the message of Hold On Other Key Press on",
+  );
+  assert.match(
+    flavorLines("tap-preferred", true, false)[0],
+    /^Corne hml: has the flavor "tap-preferred", but Permissive Hold \(Vial setting 22\) is on and Hold On Other Key Press \(Vial setting 23\) is off, which needs "balanced"$/,
+    "the message of Permissive Hold on alone",
+  );
+  assert.deepEqual(
+    differencesOf({ retroTap: true }, { ...ON, retroTapping: true }),
+    [],
+    "a node with retro-tap agrees with Retro Tapping on",
+  );
 
   // MUTATION: a node that binds keys of both hands has no own hand, so its
   // trigger list cannot be right. A node that no key binds has no hand either.
