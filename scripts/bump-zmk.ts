@@ -2,8 +2,11 @@
 /**
  * Move the ZMK pin of both wireless keyboards to one commit of the fork.
  *
- * The wireless Corne (`zmk-config-corne`) and the wireless Sofle
- * (`zmk-config-sofle`) build ZMK from the fork https://github.com/timmattison/zmk.
+ * The wireless Corne (`zmk-config-corne`) builds ZMK from the fork
+ * https://github.com/timmattison/zmk. The wireless Sofle (`zmk-config-sofle`)
+ * builds ZMK from zmkfirmware/zmk on its `main` today, and this script refuses
+ * that checkout. Its branch `hrm-balanced` moves it to the fork. Until that
+ * branch merges, name a checkout of it with `--sofle DIR`.
  * Each repository pins ZMK at two places, and the two places must name the
  * same full hash:
  *

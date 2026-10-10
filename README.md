@@ -90,10 +90,11 @@ remote points to the vendor. Thus a vendor fix can merge in.
 - Each half has one encoder. The right half has an Azoteq TPS43 trackpad.
 - The Bluetooth name is `SofleWireless`.
 - ZMK Studio is on, and only the **right** half talks to it over USB.
-- `config/west.yml` names the repository of ZMK and a full hash, and the
-  workflow names the same hash. Since timmattison/keyboards#9, each pin holds
-  `5b51501`, the merge of zmkfirmware/zmk#3110. That commit stops the freeze of
-  the right half. To move the pin, see
+- `config/west.yml` names zmkfirmware/zmk and a full hash, and the workflow
+  names the same hash. Since timmattison/keyboards#9, each pin holds `5b51501`,
+  the merge of zmkfirmware/zmk#3110. That commit stops the freeze of the right
+  half. `scripts/bump-zmk.ts` moves only a pin of the fork, so it refuses this
+  pin until timmattison/zmk-config-sofle#11 moves it to the fork. Then see
   [The ZMK pin of both wireless keyboards](#the-zmk-pin-of-both-wireless-keyboards--scriptsbump-zmkts).
   `build.yaml` names the board `nice_nano@2.0.0//zmk`, as the Corne does.
 - GitHub Actions builds `sofle_left`, `sofle_right`, and `settings_reset`.
@@ -466,9 +467,11 @@ does not check the `vial` branch in its place.
 
 ## The ZMK pin of both wireless keyboards — `scripts/bump-zmk.ts`
 
-Both wireless keyboards build ZMK from the fork
+The wireless Corne builds ZMK from the fork
 [timmattison/zmk](https://github.com/timmattison/zmk). The fork holds a fix of
-the hold-tap that zmkfirmware/zmk does not hold. Each repository pins ZMK at a
+the hold-tap that zmkfirmware/zmk does not hold. The wireless Sofle builds ZMK
+from zmkfirmware/zmk on its `main` today. timmattison/zmk-config-sofle#11, on
+the branch `hrm-balanced`, moves it to the fork. Each repository pins ZMK at a
 full hash, at two places that must agree:
 
 | File | Value |
@@ -492,6 +495,11 @@ This script moves the four pins in one run:
 
 `--corne DIR` names the Corne checkout in the same way. `--root DIR` names the
 directory that holds both checkouts.
+
+Until timmattison/zmk-config-sofle#11 merges, the script refuses the checkout
+of `main` of the Sofle, because its pin does not come from the fork. The
+refusal stops the whole run, so the Corne gets no answer either. Name a
+checkout of `hrm-balanced` with `--sofle DIR` in its place.
 
 The script changes the four values and no other byte. It commits nothing,
 pushes nothing, and changes no comment. After a bump:
