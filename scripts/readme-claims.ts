@@ -1100,9 +1100,11 @@ export function parseWirelessPaths(readme: string, keyboard: ZmkKeyboard): Named
   const next = after.findIndex((node) => node.type === "heading");
   const section = next === -1 ? after : after.slice(0, next);
 
+  // CommonMark keeps the first definition of a label, as GitHub does, so a
+  // later one changes nothing.
   const definitions = new Map<string, string>();
   const define = (node: Nodes): void => {
-    if (node.type === "definition") definitions.set(node.identifier, node.url);
+    if (node.type === "definition" && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
     if ("children" in node) {
       for (const child of node.children) define(child);
     }
