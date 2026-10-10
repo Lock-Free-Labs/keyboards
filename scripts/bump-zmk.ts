@@ -728,9 +728,16 @@ function moveOf(probe: string, old: string, hash: CommitHash): Move {
  * @param files The paths to read, relative to `dir`.
  * @returns Each path of `files` with a change, with no commit at all, or with
  *   no file, in the order of `files`.
- * @throws If `dir` is not a git checkout.
+ * @throws If `dir` is not the top of a git checkout.
  */
 export function uncommittedFiles(dir: string, files: readonly string[]): string[] {
+  // `git status` names each path from the top of the repository. Below the top, a path would never match.
+  const top = git(["rev-parse", "--show-prefix"], { cwd: dir });
+  if (top.status !== 0) throw new Error(`git could not read the status of ${dir}: ${gitReason(top)}`);
+  const prefix = top.stdout.trim();
+  if (prefix !== "") {
+    throw new Error(`${dir} is not the top of a git checkout: git names it ${prefix} inside its repository. Name the top of the checkout`);
+  }
   const ran = git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...files], { cwd: dir });
   if (ran.status !== 0) throw new Error(`git could not read the status of ${dir}: ${gitReason(ran)}`);
   const changed = new Set<string>();
