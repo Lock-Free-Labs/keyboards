@@ -487,12 +487,32 @@ export interface NamedFirmware {
   readonly name: string;
 }
 
-/** One file of a child repository that the README names between backticks. */
+/** A path of a wireless list that names a file of the child repository of the keyboard. */
+const CHILD_REPOSITORY = "child";
+
+/** A path of a wireless list that names a file of the repository that holds `README.md`. */
+const README_REPOSITORY = "readme";
+
+/** The repository whose tree must hold one path of a wireless list. */
+export type PathRepository = typeof CHILD_REPOSITORY | typeof README_REPOSITORY;
+
+/**
+ * Say whether one repository holds one path.
+ *
+ * @param path The path, as the README writes it, below the repository.
+ * @param repository The repository that must hold the path.
+ * @returns True when the tree of that repository holds the path.
+ */
+export type Holds = (path: string, repository: PathRepository) => boolean;
+
+/** One file that a wireless list of the README names between backticks. */
 export interface NamedPath {
   /** The line of `README.md` that carries the claim, from 1. */
   readonly line: number;
-  /** The path, as the README writes it, below the child repository. */
+  /** The path, as the README writes it, below its repository. */
   readonly path: string;
+  /** The repository whose tree must hold the path. */
+  readonly repository: PathRepository;
 }
 
 /** The count sentence of the two-file section, and the bullets below it. */
@@ -1059,7 +1079,7 @@ export function parseWirelessPaths(readme: string, keyboard: ZmkKeyboard): Named
       );
     }
     const path = span.type === "inlineCode" ? pathClaimOf(span.value) : undefined;
-    if (path !== undefined) found.push({ line: start.line, path });
+    if (path !== undefined) found.push({ line: start.line, path, repository: CHILD_REPOSITORY });
   }
   if (found.length === 0) {
     throw new Error(
@@ -1385,21 +1405,18 @@ export function compareTwoFileSection(
 /**
  * Compare every path of the lists of one wireless keyboard against the tree.
  *
- * @param claims Each path that the README names, with its line.
+ * @param claims Each path that the README names, with its line and its
+ *   repository.
  * @param keyboard The ZMK keyboard whose lists name the paths.
- * @param holds Says whether one path stands in the child repository of the
- *   keyboard. The caller reads the working tree, and a test passes its own.
- * @returns Each path that the tree does not hold, with the line that carries
- *   it. Every one of them belongs to the keyboard.
+ * @param holds Says whether the repository of a claim holds its path.
+ *   `treeHolds` reads the working tree, and a test passes its own.
+ * @returns Each path that its repository does not hold, with the line that
+ *   carries it. Every one of them belongs to the keyboard.
  */
-export function compareWirelessPaths(
-  claims: readonly NamedPath[],
-  keyboard: ZmkKeyboard,
-  holds: (path: string) => boolean,
-): Difference[] {
+export function compareWirelessPaths(claims: readonly NamedPath[], keyboard: ZmkKeyboard, holds: Holds): Difference[] {
   const differences: Difference[] = [];
   for (const claim of claims) {
-    if (holds(claim.path)) continue;
+    if (holds(claim.path, claim.repository)) continue;
     differences.push({
       line: claim.line,
       message: `the README names ${claim.path} in ${keyboard.repository}, and the tree holds no such file`,
@@ -1407,6 +1424,21 @@ export function compareWirelessPaths(
     });
   }
   return differences;
+}
+
+/**
+ * Give the function that reads the working tree for the paths of one wireless
+ * keyboard.
+ *
+ * The child repository of the keyboard stands below the root, on the branch
+ * that stands there.
+ *
+ * @param root The directory that holds the child repository of the keyboard.
+ * @param keyboard The ZMK keyboard whose lists name the paths.
+ * @returns The function that says whether a repository holds a path.
+ */
+export function treeHolds(root: string, keyboard: ZmkKeyboard): Holds {
+  return (path) => existsSync(join(root, keyboard.repository, path));
 }
 
 /**
@@ -2685,14 +2717,14 @@ function selfTest(): void {
   assert.deepEqual(
     sofleList.paths,
     [
-      { line: sofleOffset + 7, path: "config/sofle.keymap" },
-      { line: sofleOffset + 8, path: "scripts/flash.ts" },
+      { line: sofleOffset + 7, path: "config/sofle.keymap", repository: CHILD_REPOSITORY },
+      { line: sofleOffset + 8, path: "scripts/flash.ts", repository: CHILD_REPOSITORY },
     ],
     "every path of the Sofle list, each with its line",
   );
   assert.deepEqual(
     readLists.find((list) => list.keyboard.name === ZMK_CORNE)?.paths,
-    [{ line: 7, path: "config/corne.keymap" }],
+    [{ line: 7, path: "config/corne.keymap", repository: CHILD_REPOSITORY }],
     "the Corne list stays beside the Sofle list",
   );
 
@@ -2744,7 +2776,7 @@ function selfTest(): void {
   // MUTATION: the program of a command that the repository does not hold is a
   // claim that differs.
   const absentProgram = compareWirelessPaths(
-    [{ line: 99, path: "./scripts/flash.ts" }],
+    [{ line: 99, path: "./scripts/flash.ts", repository: CHILD_REPOSITORY }],
     WIRELESS_SOFLE,
     (path) => path === "config/sofle.keymap",
   );
@@ -3143,8 +3175,8 @@ function selfTest(): void {
   assert.deepEqual(
     compareWirelessPaths(
       [
-        { line: 51, path: "config/corne.keymap" },
-        { line: 51, path: "config/corne.conf" },
+        { line: 51, path: "config/corne.keymap", repository: CHILD_REPOSITORY },
+        { line: 51, path: "config/corne.conf", repository: CHILD_REPOSITORY },
       ],
       WIRELESS_CORNE,
       inChild,
@@ -3157,8 +3189,8 @@ function selfTest(): void {
   // differs. The README then sends the reader after a file that is not there.
   const absentPath = compareWirelessPaths(
     [
-      { line: 49, path: "scripts/get-firmware.ts" },
-      { line: 51, path: "config/corne.keymap" },
+      { line: 49, path: "scripts/get-firmware.ts", repository: CHILD_REPOSITORY },
+      { line: 51, path: "config/corne.keymap", repository: CHILD_REPOSITORY },
     ],
     WIRELESS_CORNE,
     inChild,
@@ -3402,9 +3434,7 @@ function check(root: string, readmePath: string, branch: string, scope: Scope): 
     ...compareTable(parseKeyboardTable(readme), tree.truths, scope),
     ...compareFirmwareNames(firmwareNames(readme), acceptedFirmwareNames(tree.produced, tree.present), tree.truths),
     ...compareTwoFileSection(parseTwoFileSection(readme), tree.twoFileKeyboards),
-    ...lists.flatMap(({ keyboard, paths }) =>
-      compareWirelessPaths(paths, keyboard, (path) => existsSync(join(root, keyboard.repository, path))),
-    ),
+    ...lists.flatMap(({ keyboard, paths }) => compareWirelessPaths(paths, keyboard, treeHolds(root, keyboard))),
   ].sort((a, b) => a.line - b.line);
 
   console.log(`README claims vs. ${VIAL_QMK_DIR} (branch ${tree.branch})`);
