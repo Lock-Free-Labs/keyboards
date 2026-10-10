@@ -2907,6 +2907,31 @@ function selfTest(): void {
     "a span inside a link that names no file of the repository of the README stays a claim of the child repository",
   );
 
+  // MUTATION: CommonMark keeps the first definition of a label, as GitHub does.
+  // A second definition of the same label changes nothing, in each direction.
+  assert.deepEqual(
+    parseWirelessPaths(
+      wirelessFixture(
+        [
+          "- [`scripts/bump-zmk.ts`][bump] moves a pin.",
+          "- [`config/sofle.keymap`][keymap] is the keymap.",
+          "",
+          "[bump]: scripts/bump-zmk.ts",
+          "[bump]: https://github.com/timmattison/zmk-config-sofle",
+          "[keymap]: https://github.com/timmattison/zmk-config-sofle",
+          "[keymap]: config/sofle.keymap",
+        ],
+        WIRELESS_SOFLE,
+      ),
+      WIRELESS_SOFLE,
+    ).map((claim) => [claim.line, claim.path, claim.repository]),
+    [
+      [7, "scripts/bump-zmk.ts", README_REPOSITORY],
+      [8, "config/sofle.keymap", CHILD_REPOSITORY],
+    ],
+    "the first definition of a label gives the URL of each reference",
+  );
+
   // MUTATION: a list whose only path stands in a relative link names no file of
   // the child repository. It checks nothing there, and it must not report clean
   // for that reason.
