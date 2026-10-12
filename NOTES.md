@@ -1546,6 +1546,10 @@ SHA-256 of the file, and the source of the row. The last row of a half shows
 the firmware that the half runs now. The two halves often run different builds,
 because most changes need a flash of the right half only.
 
+The source of a row is `tool` or `by hand`. The tool writes a row with the
+source `tool` when it flashes the half. It writes a row with the source
+`by hand` later, when a person runs `--already-flashed`.
+
 `./scripts/flash.ts` adds a row after each flash. It adds each row at the end
 of the table, and it never changes a row. It does not commit the log. Commit
 `firmware/flash-log.md` after each flash.
@@ -1569,13 +1573,14 @@ It also gives a warning for each of these conditions:
 
 | Warning | What to do |
 | --- | --- |
-| The log has no row for a half. | Add a row for that half with `--already-flashed`. See [Add a row for a flash that the tool did not do](#add-a-row-for-a-flash-that-the-tool-did-not-do). |
+| The log has no row for a half. | Add a row for that half with `--already-flashed`. See [Add a row for a flash that has no row](#add-a-row-for-a-flash-that-has-no-row). |
 | A half runs `settings_reset`. That half runs no keymap. | Flash the firmware of that half. |
 | The halves run builds with different ZMK pins. The tool reads the pin from `config/west.yml` at the commit of each build. | Flash both halves from one build. "Never run the two halves on different ZMK commits." See [ZMK and Zephyr versions](#zmk-and-zephyr-versions). |
 | The ZMK pin of a half is not known. A build with no manifest names no commit, and a commit that this checkout does not hold gives no `config/west.yml`. | Run `git fetch`, or make sure by hand that both halves run the same ZMK commit. |
 | `firmware/latest` is newer than the build on a half. | Flash that half if it needs the newer build. The left half often runs an older build, and that is correct when the change acts on the right half only. |
 | A half does not run `firmware/last-known-good`. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, move the link to that build. |
 | The flash log of a different worktree holds a newer row of a half. The warning names the worktree, its branch, and the row. | Merge that branch, or run `./scripts/flash.ts --status` in that worktree. |
+| The flash log of a different worktree holds a different row of a half, and the times do not tell which flash came last. A date only and a full time on the same day cause this. The warning names the worktree, its branch, and the row. | Find which flash came last. Then merge that branch, or run `./scripts/flash.ts --status` in that worktree. |
 | The flash log of a different worktree does not parse. | Fix that log in its own checkout. See "A flash log line does not parse" in [When the tool stops](#when-the-tool-stops). |
 | `--status` cannot list the worktrees of the repository. | Git failed. The message tells why. |
 
@@ -1592,10 +1597,11 @@ ln -sfn 2026-10-09-8b50040 firmware/last-known-good
 | 1 | At least one warning. |
 | 2 | The tool cannot read the log, or a build that a link points at. The message tells why. |
 
-### Add a row for a flash that the tool did not do
+### Add a row for a flash that has no row
 
 A flash with `cp`, with the Finder, or on a different computer leaves no row.
-Add the row with `--already-flashed`. The tool copies nothing, and the source of
+A flash of the tool whose row the tool could not write also has no row. Add the
+row with `--already-flashed`. The tool copies nothing, and the source of
 the row is `by hand`:
 
 ```sh
@@ -1635,9 +1641,9 @@ not change, and it exits with code 2.
 | The drive has no `INFO_UF2.TXT` | A directory named `NICENANO` is in `/Volumes`, but it is not an open bootloader drive. | Find the half, double-tap its reset button, and run the tool again. |
 | The drive did not close after the copy | The drive stayed open for 30 seconds after the copy. The half did not take the file. | Double-tap the reset button, and run the tool again. |
 | The copy failed | The write to the drive failed. The half can have taken part of the file. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, add a row with `--already-flashed`. Else flash again. |
-| The half took the file, but the script cannot write the row | The write to `firmware/flash-log.md` failed after the drive closed, for example because the disk is full. The half runs the new firmware. | Correct the cause, then run the command that the message gives. It adds the row with `--already-flashed` and the time of the flash. |
+| The half took the file, but the script cannot write the row | The write to `firmware/flash-log.md` failed after the drive closed, for example because the disk is full. The half runs the new firmware. The log does not change, because the tool writes a temporary file and renames it over the log only when the write is complete. | Correct the cause, then run the command that the message gives. It adds the row with `--already-flashed`, the time of the flash, and the source `by hand`. |
 | A flash log line does not parse | A person changed `firmware/flash-log.md` by hand. A merge of two branches can also put the rows of a half out of time order. | Fix the line. Put the rows of each half in time order, or restore the file with git. The tool refuses to flash a half that it cannot record. |
-| The script cannot write the log | `firmware/flash-log.md`, or `firmware/` when the log does not exist, does not let the user write. | Make it writable, for example `chmod u+w firmware/flash-log.md`, and run the tool again. |
+| The script cannot write the log | `firmware/` does not let the user write, or the log `firmware/flash-log.md` exists and does not let the user write. The tool writes a new log in `firmware/` and renames it over the old one, thus the rename needs a writable `firmware/`. The rename does not need a writable log, but the tool refuses a read-only log, because a read-only log tells that the log must not change. | Make them writable, for example `chmod u+w firmware firmware/flash-log.md`, and run the tool again. |
 | The clock time is earlier than a row of the half | The clock of the computer is wrong. Or a row came from a computer with a clock that was ahead. | If the clock of the computer is wrong, correct the clock. If the clock is correct, wait until the clock passes the time that the message names, and run the tool again. Do not change the row. A row of a half cannot stand before an earlier row. The last row of a half must show its newest flash. |
 
 The tool waits for `INFO_UF2.TXT` on the drive. The UF2 standard puts this file
@@ -1852,7 +1858,7 @@ The commit messages and the issues of timmattison/keyboards are the record.
 | The 1M PHY, timmattison/keyboards#20 | Turn off the 2M PHY on both halves with `CONFIG_BT_CTLR_PHY_2M=n`. The change gives about 3 dB more margin on the link between the halves. A leg between the halves delayed the keys of the left half, and they came out after the keys of the right half. Name the PHY, not `CONFIG_ZMK_BLE_EXPERIMENTAL_CONN`. Test each half with a build case that reads `zephyr/.config`. Flash both halves, the right half first, with no `settings_reset`. |
 | The keymap image, timmattison/keyboards#18 | Show the keymap of a firmware with `scripts/keymap-image.ts`. Find the commit through `MANIFEST.md`, because a `.uf2` file holds no readable keymap and no commit. Draw with keymap-drawer `0.23.0` through `uvx`, with the label map `keymap-drawer.yaml`, in light mode. When two commits give the same file, accept the match only if their keymaps are the same. |
 | The home row mods, timmattison/keyboards#10 and #11 | Remove the idle rule from each home row key, so that "why?" and the `L`+`;` chord work directly after a letter. Use the `balanced` flavor, with the keys of the other hand and the thumbs as trigger positions, and `hold-trigger-on-release`. Move the ZMK pin to the fork timmattison/zmk, whose fix counts only the release of a key that went down after the home row key. Replace `hm` with `hml` and `hmr`, and move them into `config/homerow-mods.dtsi`. Test the timing with `tests/hrm-*`, which run the real ZMK hold-tap code. Make the same change on the wireless Corne. Flash both halves, the right half first, because the ZMK pin moves. |
-| The flash log, timmattison/keyboards#24 | Flash each half with `scripts/flash.ts`. The copy and the record are one step, thus no flash leaves no record. Record each flash as one row at the end of `firmware/flash-log.md`. The row gives the SHA-256 of the file, because that value names the file exactly. Compare the file with `MANIFEST.md` before the copy, and write the row only after the drive closes. A person names the half, because both halves open a drive with the same name. Each checkout keeps its own log, and a flash records its row on the branch of its checkout. `--status` gives a warning when a different worktree holds a newer row of a half. The parser refuses rows of a half that stand out of time order. `--status` gives a warning when the halves run different ZMK pins. The tool never moves `firmware/last-known-good`, and it never commits the log. |
+| The flash log, timmattison/keyboards#24 | Flash each half with `scripts/flash.ts`. The copy and the record are one step, thus no flash leaves no record. Record each flash as one row at the end of `firmware/flash-log.md`. The row gives the SHA-256 of the file, because that value names the file exactly. Compare the file with `MANIFEST.md` before the copy, and write the row only after the drive closes. A person names the half, because both halves open a drive with the same name. Each checkout keeps its own log, and a flash records its row on the branch of its checkout. `--status` gives a warning when a different worktree holds a newer row of a half. It also gives a warning when that row is a different row and the times cannot order it, for example a date only and a full time on the same day. The parser refuses rows of a half that stand out of time order. `--status` gives a warning when the halves run different ZMK pins. The tool never moves `firmware/last-known-good`, and it never commits the log. |
 
 Each change merges into `main` as one commit, so this table names the issue of
 each change and no commit of its branch. `git log --oneline 2d3502e..main`

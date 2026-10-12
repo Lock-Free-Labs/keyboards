@@ -4,8 +4,9 @@
 tool adds each row at the end of the table, and it never changes a row. The
 last row of a half shows the firmware that the half runs now.
 
-Run `./scripts/flash.ts --status` to see the last row of each half. A row with
-the source `by hand` records a flash that the tool did not do.
+Run `./scripts/flash.ts --status` to see the last row of each half. The tool
+writes a row with the source `tool` when it flashes the half. It writes a row
+with the source `by hand` later, when a person runs `--already-flashed`.
 
 | Time (UTC) | Half | Image | Firmware directory | Commit | SHA-256 | Source |
 | --- | --- | --- | --- | --- | --- | --- |

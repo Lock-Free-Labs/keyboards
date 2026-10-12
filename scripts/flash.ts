@@ -14,7 +14,8 @@
  *
  * Each checkout of the repository keeps its own log. A flash records its row
  * on the branch of its checkout. `--status` reads the logs of the other
- * worktrees, and it warns when a different worktree holds a newer row of a half.
+ * worktrees. It warns when a different worktree holds a newer row of a half,
+ * or a different row that the times cannot order with the last row here.
  *
  * The script fails closed. A person cannot select the left file for the right
  * half, because the half decides the image. A log that the script cannot read
@@ -44,22 +45,28 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   accessSync,
   chmodSync,
+  closeSync,
   constants,
   cpSync,
   existsSync,
+  fchmodSync,
+  fsyncSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -101,10 +108,10 @@ export const SETTINGS_RESET_OPTION = "--settings-reset";
 /** The option that selects a build other than `firmware/latest`. */
 export const FIRMWARE_OPTION = "--firmware";
 
-/** The option that records a flash that the script did not do. */
+/** The option that adds a row for a flash that has no row. */
 export const ALREADY_FLASHED_OPTION = "--already-flashed";
 
-/** The option that gives the time of a flash that the script did not do. */
+/** The option that gives the time of the flash that an `--already-flashed` row records. */
 export const FLASHED_AT_OPTION = "--flashed-at";
 
 /** The name of the log, in the `firmware/` directory. */
@@ -135,7 +142,7 @@ export const UF2_INFO_FILE = "INFO_UF2.TXT";
 /** One half of the keyboard. */
 export type Half = "left" | "right";
 
-/** Who did the flash. */
+/** How the row came to the log: the tool wrote it at the flash, or a person added it later. */
 export type Source = "tool" | "by hand";
 
 /** A flash that the script does. */
@@ -147,7 +154,7 @@ export interface FlashCommand {
   readonly firmware: string | null;
 }
 
-/** A record of a flash that a person did. */
+/** A row to add for a flash that has no row. */
 export interface AlreadyFlashedCommand {
   readonly kind: "already-flashed";
   readonly half: Half;
@@ -330,8 +337,9 @@ const FLASH_LOG_HEADER = [
   "tool adds each row at the end of the table, and it never changes a row. The",
   "last row of a half shows the firmware that the half runs now.",
   "",
-  `Run \`${SCRIPT_COMMAND} ${STATUS_OPTION}\` to see the last row of each half. A row with`,
-  "the source `by hand` records a flash that the tool did not do.",
+  `Run \`${SCRIPT_COMMAND} ${STATUS_OPTION}\` to see the last row of each half. The tool`,
+  "writes a row with the source `tool` when it flashes the half. It writes a row",
+  `with the source \`by hand\` later, when a person runs \`${ALREADY_FLASHED_OPTION}\`.`,
   "",
   LOG_TABLE_HEADER,
   LOG_TABLE_DELIMITER,
@@ -639,44 +647,79 @@ function readLog(place: Place): FlashRow[] {
   return existsSync(logPath) ? parseFlashLog(readFileSync(logPath, "utf8")) : [];
 }
 
+/** The mask of the permission bits of a file mode. */
+const MODE_BITS = 0o7777;
+
+/** The number of random bytes in the name of a temporary file. */
+const TEMP_RANDOM_BYTES = 6;
+
 /**
  * Add one row to the log. The first row makes the file. The function removes
  * the empty lines at the end of the log before it adds the row, because
  * `parseFlashLog` accepts empty lines only at the end.
  *
+ * The function never writes the log itself. It writes the new text to a
+ * temporary file in `firmware/`, writes all bytes to the disk, and renames the
+ * file over the log. A rename replaces the log in one step. Thus a write that
+ * fails leaves the log as it was, and the function removes the temporary file.
+ * The new file gets the mode of the old log.
+ *
  * @param place The world to act on.
  * @param row The row.
+ * @throws Error When the write, the sync, or the rename fails. The error is the
+ *   original error, and the log does not change.
  */
 function appendRow(place: Place, row: FlashRow): void {
   const logPath = join(place.firmwareRoot, FLASH_LOG_FILE);
-  if (!existsSync(logPath)) {
-    writeFileSync(logPath, `${FLASH_LOG_HEADER}${renderRow(row)}\n`);
-    return;
+  const text = existsSync(logPath)
+    ? `${readFileSync(logPath, "utf8").replace(/\n*$/, "\n")}${renderRow(row)}\n`
+    : `${FLASH_LOG_HEADER}${renderRow(row)}\n`;
+  const temporary = join(
+    place.firmwareRoot,
+    `.${FLASH_LOG_FILE}.${process.pid}-${randomBytes(TEMP_RANDOM_BYTES).toString("hex")}.tmp`,
+  );
+  const fd = openSync(temporary, "wx");
+  try {
+    try {
+      if (existsSync(logPath)) fchmodSync(fd, statSync(logPath).mode & MODE_BITS);
+      const bytes = Buffer.from(text, "utf8");
+      let done = 0;
+      while (done < bytes.length) done += writeSync(fd, bytes, done);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temporary, logPath);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
   }
-  const text = readFileSync(logPath, "utf8");
-  writeFileSync(logPath, `${text.replace(/\n*$/, "\n")}${renderRow(row)}\n`);
 }
 
 /**
- * Stop when the script cannot write the log. The first row makes the file,
- * thus the script tests the write of `firmware/` when the log does not exist.
- * The test runs before the drive wait, because a flash that the script cannot
- * record must not happen.
+ * Stop when the script cannot write the log. The script writes a new log in
+ * `firmware/` and renames it over the old log. The rename needs a writable
+ * `firmware/`, thus the script tests `firmware/` always. The rename does not
+ * need a writable log. The script also tests the log when it exists, because a
+ * read-only log tells that the log must not change. The test runs before the
+ * drive wait, because a flash that the script cannot record must not happen.
  *
  * @param place The world to act on.
- * @throws Error When the user cannot write the log, or `firmware/` when the log
- *   does not exist. The message names the path, gives the reason, and tells
- *   the person to make the path writable.
+ * @throws Error When the user cannot write `firmware/`, or the log when it
+ *   exists. The message names the path, gives the reason, and tells the person
+ *   to make the path writable.
  */
 function assertLogWritable(place: Place): void {
   const logPath = join(place.firmwareRoot, FLASH_LOG_FILE);
-  const tested = existsSync(logPath) ? logPath : place.firmwareRoot;
-  try {
-    accessSync(tested, constants.W_OK);
-  } catch (error) {
-    throw new Error(
-      `the script cannot write ${tested}: ${error instanceof Error ? error.message : String(error)}. A flash that the script cannot record must not happen. Make ${tested} writable, and run the tool again.`,
-    );
+  const tested = existsSync(logPath) ? [place.firmwareRoot, logPath] : [place.firmwareRoot];
+  for (const path of tested) {
+    try {
+      accessSync(path, constants.W_OK);
+    } catch (error) {
+      throw new Error(
+        `the script cannot write ${path}: ${error instanceof Error ? error.message : String(error)}. A flash that the script cannot record must not happen. Make ${path} writable, and run the tool again.`,
+      );
+    }
   }
 }
 
@@ -714,9 +757,9 @@ function assertNotBeforeAny(rows: readonly FlashRow[], half: Half, time: string,
  * make the row record a SHA-256 that the copied bytes do not have.
  *
  * The script stops before the drive wait and the copy when the log does not
- * parse, when the script cannot write the log, or when the clock time is
- * earlier than any row of the same half. A flash never writes a row that
- * stands before any row of its half.
+ * parse, when the script cannot write `firmware/` or the log, or when the
+ * clock time is earlier than any row of the same half. A flash never writes a
+ * row that stands before any row of its half.
  *
  * @param command The flash to do.
  * @param place The world to act on.
@@ -761,7 +804,7 @@ export async function flash(command: FlashCommand, place: Place): Promise<FlashR
     const logPath = join(place.firmwareRoot, FLASH_LOG_FILE);
     const reset = row.image === RESET_IMAGE ? ` ${SETTINGS_RESET_OPTION}` : "";
     throw new Error(
-      `the half took ${row.image}.uf2, but the script cannot write its row to ${logPath}: ${error instanceof Error ? error.message : String(error)}. The row is:\n${renderRow(row)}\nCorrect the cause, then run this command to add the row:\n${SCRIPT_COMMAND} ${row.half}${reset} ${ALREADY_FLASHED_OPTION} ${FIRMWARE_OPTION} ${row.directory} ${FLASHED_AT_OPTION} ${row.time}`,
+      `the half took ${row.image}.uf2, but the script cannot write its row to ${logPath}: ${error instanceof Error ? error.message : String(error)}. The script did not write the row at the time of the flash. Thus the command adds this row with the source by hand:\n${renderRow({ ...row, source: "by hand" })}\nCorrect the cause, then run this command to add the row:\n${SCRIPT_COMMAND} ${row.half}${reset} ${ALREADY_FLASHED_OPTION} ${FIRMWARE_OPTION} ${row.directory} ${FLASHED_AT_OPTION} ${row.time}`,
     );
   }
   return row;
@@ -782,9 +825,11 @@ function isLater(time: string, other: string): boolean {
 }
 
 /**
- * Record a flash that a person did by hand. The script copies nothing and
- * waits for no drive. The script stops when the time of the row is in the
- * future, or when it is earlier than any row of the same half.
+ * Record a flash that has no row. This is a flash with `cp` or the Finder, a
+ * flash on a different computer, or a flash of this tool whose row it could
+ * not write. The script copies nothing and waits for no drive. The script
+ * stops when the time of the row is in the future, or when it is earlier than
+ * any row of the same half.
  *
  * @param command The record to make.
  * @param place The world to act on.
@@ -995,24 +1040,32 @@ export function status(place: Place): StatusReport {
     const row = lastOf(half);
     if (row !== undefined && row.image !== RESET_IMAGE) warnings.push(...goodWarnings(place, half, row));
   }
-  warnings.push(...otherCheckoutWarnings(place, lastOf));
+  warnings.push(...otherCheckoutWarnings(place, rows));
   return { lines, warnings };
 }
 
 /**
- * Warn when the flash log of a different worktree holds a newer row of a half.
+ * Warn when the flash log of a different worktree holds a newer row of a half,
+ * or a different row that the times cannot order with the last row here.
  *
  * Each checkout keeps its own log, thus a flash in a worktree records its row
- * on the branch of that worktree only. For each half, the function finds the
- * newest last row among the other checkouts. On a tie, the first checkout in
- * the list wins. A checkout with no log holds no rows. A log that does not
- * parse gives a warning. Git that cannot list the checkouts gives one warning.
+ * on the branch of that worktree only. For each half, the function compares
+ * the last row of each other checkout with the last row here. It skips a row
+ * that this log also holds, and a row that is strictly earlier than the last
+ * row here. A row is newer when its time is later. A row is a tie when the
+ * times give no order, for example a date only and a full time on the same
+ * day. The function warns once for each half. The newest row wins, and on
+ * equal order the first checkout in the list wins. A tie gives a warning only
+ * when no row is newer. A checkout with no log holds no rows. A log that does
+ * not parse gives a warning. Git that cannot list the checkouts gives one
+ * warning.
  *
  * @param place The world to read.
- * @param lastOf Gives the last row of a half in the log of this checkout.
- * @returns The warnings, none when no other checkout holds a newer row.
+ * @param rows The rows of the log of this checkout.
+ * @returns The warnings, none when no other checkout holds a row that is newer
+ * or that the times cannot order.
  */
-function otherCheckoutWarnings(place: Place, lastOf: (half: Half) => FlashRow | undefined): string[] {
+function otherCheckoutWarnings(place: Place, rows: readonly FlashRow[]): string[] {
   let checkouts: readonly OtherCheckout[];
   try {
     checkouts = place.otherCheckouts();
@@ -1035,18 +1088,35 @@ function otherCheckoutWarnings(place: Place, lastOf: (half: Half) => FlashRow | 
     }
   }
   for (const half of HALVES) {
+    const here = rows.filter((candidate) => candidate.half === half);
+    const mine = here.at(-1);
+    const held = new Set(here.map(renderRow));
     let newest: { readonly checkout: OtherCheckout; readonly row: FlashRow } | undefined;
-    for (const { checkout, rows } of checkoutLogs) {
-      const row = rows.filter((candidate) => candidate.half === half).at(-1);
-      if (row !== undefined && (newest === undefined || isLater(row.time, newest.row.time))) newest = { checkout, row };
+    let tie: { readonly checkout: OtherCheckout; readonly row: FlashRow } | undefined;
+    for (const { checkout, rows: theirs } of checkoutLogs) {
+      const row = theirs.filter((candidate) => candidate.half === half).at(-1);
+      if (row === undefined) continue;
+      if (mine !== undefined && (held.has(renderRow(row)) || isLater(mine.time, row.time))) continue;
+      if (mine === undefined || isLater(row.time, mine.time)) {
+        if (newest === undefined || isLater(row.time, newest.row.time)) newest = { checkout, row };
+      } else if (tie === undefined) {
+        tie = { checkout, row };
+      }
     }
-    if (newest === undefined) continue;
-    const mine = lastOf(half);
-    if (mine !== undefined && !isLater(newest.row.time, mine.time)) continue;
-    const { checkout, row } = newest;
-    warnings.push(
-      `The flash log of the checkout ${checkout.path} (${branchText(checkout)}) holds a newer row of the ${half} half: ${row.time}  ${row.image}  ${row.directory}. A flash that a different branch records does not show in this log until that branch merges. Merge that branch, or run ${STATUS_COMMAND} in that checkout.`,
-    );
+    const rest =
+      "A flash that a different branch records does not show in this log until that branch merges.";
+    const action = `Merge that branch, or run ${STATUS_COMMAND} in that checkout.`;
+    if (newest !== undefined) {
+      const { checkout, row } = newest;
+      warnings.push(
+        `The flash log of the checkout ${checkout.path} (${branchText(checkout)}) holds a newer row of the ${half} half: ${row.time}  ${row.image}  ${row.directory}. ${rest} ${action}`,
+      );
+    } else if (tie !== undefined && mine !== undefined) {
+      const { checkout, row } = tie;
+      warnings.push(
+        `The flash log of the checkout ${checkout.path} (${branchText(checkout)}) holds a different row of the ${half} half: ${row.time}  ${row.image}  ${row.directory}. The time ${row.time} and the time ${mine.time} of the last row here do not tell which flash came last. ${rest} ${action}`,
+      );
+    }
   }
   return warnings;
 }
@@ -1545,7 +1615,7 @@ async function selfTest(): Promise<void> {
   assert.deepEqual(
     parseArgs(["right", "--already-flashed"]),
     handOf("right", "sofle_right"),
-    "--already-flashed records a flash that a person did",
+    "--already-flashed adds a row for a flash that has no row",
   );
   assert.deepEqual(
     parseArgs(["left", "--already-flashed", "--flashed-at", "2026-10-09"]),
@@ -1609,8 +1679,9 @@ async function selfTest(): Promise<void> {
     "tool adds each row at the end of the table, and it never changes a row. The",
     "last row of a half shows the firmware that the half runs now.",
     "",
-    "Run `./scripts/flash.ts --status` to see the last row of each half. A row with",
-    "the source `by hand` records a flash that the tool did not do.",
+    "Run `./scripts/flash.ts --status` to see the last row of each half. The tool",
+    "writes a row with the source `tool` when it flashes the half. It writes a row",
+    "with the source `by hand` later, when a person runs `--already-flashed`.",
     "",
     "| Time (UTC) | Half | Image | Firmware directory | Commit | SHA-256 | Source |",
     "| --- | --- | --- | --- | --- | --- | --- |",
@@ -1813,8 +1884,8 @@ async function selfTest(): Promise<void> {
     "the last row needs no newline",
   );
 
-  // The header is on line 10, the delimiter on line 11, the first row on line 12.
-  const firstRow = 12;
+  // The header is on line 11, the delimiter on line 12, the first row on line 13.
+  const firstRow = 13;
   const good = renderRow(rowTool);
   const refusedLogs: ReadonlyArray<readonly [string, number, string]> = [
     [`${good}\n| garbage |\n`, firstRow + 1, "a malformed row"],
@@ -1857,7 +1928,7 @@ async function selfTest(): Promise<void> {
     () => parseFlashLog(logHeader + `${good}\n${renderRow({ ...rowTool, time: "2026-10-09T20:00:00Z" })}\n`),
     (error: unknown) =>
       error instanceof Error &&
-      /earlier than the row of the right half on line 12/.test(error.message) &&
+      /earlier than the row of the right half on line 13/.test(error.message) &&
       error.message.includes("2026-10-09T20:00:00Z") &&
       error.message.includes("2026-10-09T20:15:03Z") &&
       error.message.includes("time order"),
@@ -1920,7 +1991,7 @@ async function selfTest(): Promise<void> {
     try {
       await assert.rejects(
         flash({ kind: "flash", half: "right", image: "sofle_right", firmware: null }, t.place),
-        /line 12:/,
+        /line 13:/,
         "a log that does not parse stops the flash, and the message names the line",
       );
       assert.equal(half.received(), null, "the stop comes before the copy: no file reached the drive");
@@ -2082,18 +2153,23 @@ async function selfTest(): Promise<void> {
   });
 
   // --- flash: a log that the script cannot write stops the flash before the copy ---
-  for (const state of ["no log, and firmware/ is read-only", "a log that is read-only"] as const) {
+  for (const state of [
+    "no log, and firmware/ is read-only",
+    "a log that is read-only",
+    "a writable log, and firmware/ is read-only",
+  ] as const) {
     await withRoot(async (t) => {
       const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
       pointLatest(t.firmwareRoot, build.name);
       const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
       const drive = join(t.volumes, DRIVE_PREFIX);
       const noLog = state.startsWith("no log");
+      const readOnlyDirectory = noLog || state.endsWith("firmware/ is read-only");
       if (!noLog) writeFileSync(logPath, oneRowLog);
-      const readOnlyPath = noLog ? t.firmwareRoot : logPath;
+      const readOnlyPath = readOnlyDirectory ? t.firmwareRoot : logPath;
       const half = simulateHalf(drive, { openAfterMs: 5, closes: true });
       try {
-        chmodSync(readOnlyPath, noLog ? 0o555 : 0o444);
+        chmodSync(readOnlyPath, readOnlyDirectory ? 0o555 : 0o444);
         assert.throws(
           () => accessSync(readOnlyPath, constants.W_OK),
           `${state}: the mode took effect (file modes bind only for a user that is not root)`,
@@ -2145,11 +2221,16 @@ async function selfTest(): Promise<void> {
         const text = stopped.err.join("\n");
         assert.equal(stopped.exitCode, 2, `${label}: exit code 2`);
         assert.deepEqual(stopped.out, [], `${label}: nothing on stdout`);
+        assert.deepEqual(
+          readdirSync(t.firmwareRoot).filter((name) => name.startsWith(".flash-log.md.")),
+          [],
+          `${label}: the failed write leaves no temporary file in firmware/`,
+        );
         const got = half.received();
         assert.ok(got !== null && got.name === `${flashCase.image}.uf2`, `${label}: the half received the file`);
         assert.ok(got.bytes.equals(build.bytes[flashCase.image]), `${label}: the half received the bytes of the build`);
         assert.ok(text.includes(`${flashCase.image}.uf2`), `${label}: the message says that the half took the file: ${text}`);
-        const rowText = `| ${TEST_NOW} | ${flashCase.half} | \`${flashCase.image}\` | \`2026-10-09-8b50040\` | \`${COMMIT_A}\` | \`${shaOf(build.bytes[flashCase.image])}\` | tool |`;
+        const rowText = `| ${TEST_NOW} | ${flashCase.half} | \`${flashCase.image}\` | \`2026-10-09-8b50040\` | \`${COMMIT_A}\` | \`${shaOf(build.bytes[flashCase.image])}\` | by hand |`;
         assert.ok(text.includes(rowText), `${label}: the message holds the row: ${text}`);
         const command = `./scripts/flash.ts ${flashCase.half}${flashCase.flag} --already-flashed --firmware 2026-10-09-8b50040 --flashed-at ${TEST_NOW}`;
         assert.ok(text.includes(command), `${label}: the message holds the command: ${text}`);
@@ -2173,11 +2254,124 @@ async function selfTest(): Promise<void> {
           },
           `${label}: the named command adds the row of the flash, marked by hand`,
         );
+        assert.equal(
+          readFileSync(logPath, "utf8").split("\n").filter((line) => line !== "").at(-1),
+          rowText,
+          `${label}: the row that the message gives is the row that the command adds`,
+        );
       } finally {
         half.stop();
       }
     });
   }
+
+  // --- flash: a write that fails part way keeps the log as it was ---------------
+  // A real partial write: a child process runs the tool under a file-size limit
+  // of 4 blocks (at most 4 KiB). The log is larger, thus a write of the whole log
+  // fails with EFBIG after some bytes. The copy of the small firmware file fits.
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
+    const bigRows: FlashRow[] = [];
+    for (let index = 0; index < 120; index += 1) {
+      bigRows.push({
+        time: new Date(Date.parse("2026-09-01T00:00:00Z") + index * 60_000).toISOString().replace(".000Z", "Z"),
+        half: "left",
+        image: "sofle_left",
+        directory: "2026-09-01-aaaaaaa",
+        commit: COMMIT_A,
+        sha256: shaOf(Buffer.from(`row ${index}`)),
+        source: "tool",
+      });
+    }
+    writeFileSync(logPath, logHeader + rowsText(bigRows));
+    const before = readFileSync(logPath);
+    assert.ok(before.length >= 16 * 1024, `the log is at least 16 KiB: ${before.length}`);
+    const namesBefore = readdirSync(t.firmwareRoot).sort();
+    const drive = join(t.volumes, DRIVE_PREFIX);
+    mkdirSync(drive, { recursive: true });
+    writeFileSync(join(drive, UF2_INFO_FILE), "UF2 Bootloader\n");
+    const probeFile = join(t.root, "probe.ts");
+    writeFileSync(
+      probeFile,
+      [
+        `import { existsSync, rmSync } from "node:fs";`,
+        `import { join } from "node:path";`,
+        `import { run } from ${JSON.stringify(fileURLToPath(import.meta.url))};`,
+        `const drive = ${JSON.stringify(drive)};`,
+        `const place = {`,
+        `  firmwareRoot: ${JSON.stringify(t.firmwareRoot)},`,
+        `  cwd: ${JSON.stringify(t.root)},`,
+        `  volumes: ${JSON.stringify(t.volumes)},`,
+        `  openTimeoutMs: ${TEST_TIMEOUT_MS},`,
+        `  closeTimeoutMs: ${TEST_TIMEOUT_MS},`,
+        `  pollMs: ${TEST_POLL_MS},`,
+        `  now: () => ${JSON.stringify(TEST_NOW)},`,
+        `  westAt: () => null,`,
+        `  otherCheckouts: () => [],`,
+        `};`,
+        `const closer = setInterval(() => {`,
+        `  if (existsSync(join(drive, "sofle_right.uf2"))) rmSync(drive, { recursive: true, force: true });`,
+        `}, 5);`,
+        `run(["right"], place).then((result) => {`,
+        `  clearInterval(closer);`,
+        `  console.log(JSON.stringify(result));`,
+        `});`,
+        ``,
+      ].join("\n"),
+    );
+    const done = spawnSync(
+      "/bin/sh",
+      ["-c", 'ulimit -f 4 && exec "$@"', "sh", process.execPath, ...process.execArgv, probeFile],
+      { encoding: "utf8", cwd: t.root, env: { ...process.env, TSX_DISABLE_CACHE: "1" } },
+    );
+    assert.equal(done.status, 0, `the child exits 0: ${done.stderr}`);
+    const result = JSON.parse((done.stdout ?? "").trim().split("\n").at(-1) ?? "") as RunResult;
+    const text = result.err.join("\n");
+    assert.equal(result.exitCode, 2, `a write that fails part way stops the tool: ${text}`);
+    assert.ok(text.includes("the half took sofle_right.uf2"), `the message says that the half took the file: ${text}`);
+    assert.ok(text.includes("EFBIG"), `the write failed because of the size limit: ${text}`);
+    assert.ok(readFileSync(logPath).equals(before), "the failed write keeps the bytes of the log");
+    assert.deepEqual(readdirSync(t.firmwareRoot).sort(), namesBefore, "the failed write leaves no temporary file in firmware/");
+
+    // The named command works in a process with no limit.
+    const command = (text.split("\n").at(-1) ?? "").trim().replace("./scripts/flash.ts ", "").split(" ");
+    const fixed = await run(command, t.place);
+    assert.equal(fixed.exitCode, 0, `the named command exits 0: ${fixed.err.join("\n")}`);
+    assert.deepEqual(readdirSync(t.firmwareRoot).sort(), namesBefore, "a successful write leaves no temporary file in firmware/");
+    const afterText = readFileSync(logPath, "utf8");
+    assert.ok(afterText.startsWith(before.toString("utf8")), "the new log holds the old bytes first");
+    assert.equal(afterText.slice(before.length).split("\n").filter((line) => line !== "").length, 1, "the named command adds exactly one row");
+    const last = parseFlashLog(afterText).at(-1);
+    assert.ok(last !== undefined, "the new log has a last row");
+    assert.equal(last.half, "right", "the new row is the row of the right half");
+    assert.equal(last.image, "sofle_right", "the new row names the image");
+    assert.equal(last.directory, "2026-10-09-8b50040", "the new row names the build");
+    assert.equal(last.commit, COMMIT_A, "the new row holds the commit of the build");
+    assert.equal(last.sha256, shaOf(build.bytes.sofle_right), "the new row holds the SHA-256 of the right file");
+    assert.equal(last.time, TEST_NOW, "the new row holds the time of the flash");
+    const messageRow = text.split("\n").find((line) => line.startsWith(`| ${TEST_NOW} | right |`));
+    assert.ok(messageRow !== undefined, `the message holds the row: ${text}`);
+    assert.equal(
+      afterText.split("\n").filter((line) => line !== "").at(-1),
+      messageRow,
+      "the row that the message gives is the row that the command adds",
+    );
+  });
+
+  // --- flash: the record keeps the mode of the log, because the write replaces the file
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
+    writeFileSync(logPath, oneRowLog);
+    chmodSync(logPath, 0o600);
+    const later = { ...t.place, now: () => "2026-10-09T20:30:00Z" };
+    const done = await run(["right", "--already-flashed"], later);
+    assert.equal(done.exitCode, 0, `the record exits 0: ${done.err.join("\n")}`);
+    assert.equal(statSync(logPath).mode & 0o777, 0o600, "the log keeps its mode after the record");
+  });
 
   // --- flash: a file that changes during the wait for the drive ----------------
   await withRoot(async (t) => {
@@ -2597,7 +2791,7 @@ async function selfTest(): Promise<void> {
     const broken = await run(["--status"], t.place);
     assert.equal(broken.exitCode, 2, "--status with a log that does not parse exits 2");
     assert.deepEqual(broken.out, [], "--status that cannot answer prints nothing to standard output");
-    assert.match(broken.err.join("\n"), /line 12.*this line is not a row/s, "--status that cannot answer names the line");
+    assert.match(broken.err.join("\n"), /line 13.*this line is not a row/s, "--status that cannot answer names the line");
     assert.equal(readFileSync(logPath, "utf8"), bad, "--status never changes the log");
   });
 
@@ -2920,13 +3114,120 @@ async function selfTest(): Promise<void> {
     assert.ok(found[0].includes("detached HEAD"), "the warning says detached HEAD");
   });
 
+  // A date only and a full time on the same day do not give an order. The
+  // warning fails closed on that tie, in both directions.
+  const dayOnly = "2026-10-12";
+  const dayFull = "2026-10-12T18:00:00Z";
+  for (const [label, here, there] of [
+    ["a date only here, a full time there", dayOnly, dayFull],
+    ["a full time here, a date only there", dayFull, dayOnly],
+  ] as const) {
+    await withOthers(async (t, build, other, placeOf) => {
+      const differ = writeFakeBuild(t.firmwareRoot, "2026-10-12-9c61151");
+      writeLog(t, [statusRow("left", build, leftNow), statusRow("right", build, here, { source: "by hand" })]);
+      const a = other("a", [statusRow("left", build, leftNow), statusRow("right", differ, there)]);
+      const place = placeOf([{ path: a, branch: "tie-branch" }]);
+      const found = checkoutWarnings(status(place));
+      assert.equal(found.length, 1, `${label}: a different row on the same day gives one warning: ${found.join(" | ")}`);
+      assert.ok(found[0].includes(a), `${label}: the warning names the path of the checkout`);
+      assert.ok(found[0].includes("branch tie-branch"), `${label}: the warning names the branch`);
+      assert.ok(found[0].includes("right half"), `${label}: the warning names the half`);
+      assert.ok(found[0].includes(there), `${label}: the warning names the other time`);
+      assert.ok(found[0].includes("2026-10-12-9c61151"), `${label}: the warning names the other directory`);
+      assert.match(found[0], /do not tell which flash came last/, `${label}: the warning says that the times give no order`);
+      const exit = await run(["--status"], place);
+      assert.equal(exit.exitCode, 1, `${label}: --status exits 1`);
+    });
+  }
+
+  await withOthers(async (t, build, other, placeOf) => {
+    writeLog(t, [statusRow("left", build, leftNow), statusRow("right", build, dayOnly, { source: "by hand" })]);
+    const a = other("a", [statusRow("left", build, leftNow), statusRow("right", build, dayOnly, { source: "by hand" })]);
+    assert.deepEqual(
+      checkoutWarnings(status(placeOf([{ path: a, branch: "same-day" }]))),
+      [],
+      "the exact same date-only row in another checkout gives no warning",
+    );
+  });
+
+  // The log of this checkout already orders its own rows. A row of another
+  // checkout that this log holds earlier than its last row is old news, even
+  // when the times of the two rows cannot order against the last row here.
+  await withOthers(async (t, build, other, placeOf) => {
+    const evening = "2026-10-12T21:00:00Z";
+    writeLog(t, [
+      statusRow("left", build, leftNow),
+      statusRow("right", build, dayOnly, { source: "by hand" }),
+      statusRow("right", build, evening),
+    ]);
+    const a = other("a", [statusRow("left", build, leftNow), statusRow("right", build, dayOnly, { source: "by hand" })]);
+    assert.deepEqual(
+      checkoutWarnings(status(placeOf([{ path: a, branch: "held-earlier" }]))),
+      [],
+      "a date-only row that this log holds before a full-time row of the same day gives no warning",
+    );
+  });
+
+  await withOthers(async (t, build, other, placeOf) => {
+    writeLog(t, [
+      statusRow("left", build, leftNow),
+      statusRow("right", build, dayFull),
+      statusRow("right", build, dayOnly, { source: "by hand" }),
+    ]);
+    const a = other("a", [statusRow("left", build, leftNow), statusRow("right", build, dayFull)]);
+    assert.deepEqual(
+      checkoutWarnings(status(placeOf([{ path: a, branch: "held-earlier" }]))),
+      [],
+      "a full-time row that this log holds before a date-only row of the same day gives no warning",
+    );
+  });
+
+  await withOthers(async (t, build, other, placeOf) => {
+    const second = writeFakeBuild(t.firmwareRoot, "2026-10-12-9c61151");
+    writeLog(t, [
+      statusRow("left", build, leftNow),
+      statusRow("right", build, dayOnly, { source: "by hand" }),
+      statusRow("right", second, dayOnly, { source: "by hand" }),
+    ]);
+    const a = other("a", [statusRow("left", build, leftNow), statusRow("right", build, dayOnly, { source: "by hand" })]);
+    assert.deepEqual(
+      checkoutWarnings(status(placeOf([{ path: a, branch: "held-earlier" }]))),
+      [],
+      "a date-only row that this log holds before another date-only row of the same day gives no warning",
+    );
+  });
+
+  await withOthers(async (t, build, other, placeOf) => {
+    const differ = writeFakeBuild(t.firmwareRoot, "2026-10-12-9c61151");
+    writeLog(t, [statusRow("left", build, leftNow), statusRow("right", build, dayOnly, { source: "by hand" })]);
+    const same = other("same", [statusRow("left", build, leftNow), statusRow("right", build, dayOnly, { source: "by hand" })]);
+    const tie = other("tie", [statusRow("left", build, leftNow), statusRow("right", differ, dayFull)]);
+    const found = checkoutWarnings(status(placeOf([{ path: same, branch: "same" }, { path: tie, branch: "tie" }])));
+    assert.equal(found.length, 1, `a checkout with the same row does not hide a tie in a second checkout: ${found.join(" | ")}`);
+    assert.ok(found[0].includes(tie) && found[0].includes("branch tie"), "the warning names the second checkout");
+    assert.ok(!found[0].includes(same), "the warning does not name the checkout with the same row");
+  });
+
+  await withOthers(async (t, build, other, placeOf) => {
+    const differ = writeFakeBuild(t.firmwareRoot, "2026-10-12-9c61151");
+    const newer = writeFakeBuild(t.firmwareRoot, "2026-10-13-7d72262");
+    writeLog(t, [statusRow("left", build, leftNow), statusRow("right", build, dayOnly, { source: "by hand" })]);
+    const tie = other("tie", [statusRow("left", build, leftNow), statusRow("right", differ, dayFull)]);
+    const later = other("later", [statusRow("left", build, leftNow), statusRow("right", newer, "2026-10-13T09:30:00Z")]);
+    const found = checkoutWarnings(status(placeOf([{ path: tie, branch: "tie" }, { path: later, branch: "later" }])));
+    assert.equal(found.length, 1, `a newer row and a tie row give one warning for the half: ${found.join(" | ")}`);
+    assert.ok(found[0].includes("holds a newer row"), "the newer row wins over the tie");
+    assert.ok(found[0].includes(later) && found[0].includes("branch later"), "the warning names the checkout with the newer row");
+    assert.ok(!found[0].includes(tie), "the warning does not name the checkout with the tie");
+  });
+
   await withOthers(async (t, build, other, placeOf) => {
     writeLog(t, [statusRow("left", build, leftNow), statusRow("right", build, rightNow)]);
     const a = other("a", `${logHeader}this line is not a row\n`);
     const found = checkoutWarnings(status(placeOf([{ path: a, branch: "broken" }])));
     assert.equal(found.length, 1, "a log that does not parse gives one warning");
     assert.ok(found[0].includes(a) && found[0].includes("branch broken"), "the warning names the checkout and the branch");
-    assert.match(found[0], /line 12/, "the warning holds the line number of the parser message");
+    assert.match(found[0], /line 13/, "the warning holds the line number of the parser message");
   });
 
   await withOthers(async (t, build, _other, placeOf) => {
@@ -3257,7 +3558,9 @@ export async function run(args: readonly string[], place: Place): Promise<RunRes
  */
 function describeRow(row: FlashRow, place: Place, verb: "flashed" | "recorded"): string[] {
   return [
-    `${verb === "flashed" ? "flashed" : "recorded as flashed by hand"} ${row.image}.uf2 to the ${row.half} half`,
+    verb === "flashed"
+      ? `flashed ${row.image}.uf2 to the ${row.half} half`
+      : `recorded ${row.image}.uf2 on the ${row.half} half, with the source by hand`,
     `  directory  ${row.directory}`,
     `  commit     ${row.commit}`,
     `  sha256     ${row.sha256}`,
