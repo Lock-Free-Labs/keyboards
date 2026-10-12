@@ -68,9 +68,40 @@
  * key stands inside a behavior or in the bindings of a combo. `routeTo` gives
  * the details.
  *
- * The script compares the keymap only. It reads no timing value from either
- * side. The Sofle timing lives in the `settings` and `tap_dance` blocks of the
- * export. The Corne timing lives in the `hm` behavior and in `corne.conf`.
+ * The script also checks the rules of the home row mods, because I keep the
+ * keyboards the same in their settings too, as far as the firmwares let me.
+ * The wired Sofle keeps its rules in the `settings` block of the export. Each
+ * wireless keyboard keeps them in the `hml` and `hmr` hold-tap nodes of
+ * `config/homerow-mods.dtsi`, which its keymap includes. The reader names each
+ * quoted `#include`, so the script reads that file too. Each rule must agree
+ * in both directions (timmattison/keyboards#10 and #11):
+ *
+ * - Flow Tap, Vial setting 27, of 0 means no idle rule: no `global-quick-tap`
+ *   and no `require-prior-idle-ms` on any node. A term above 0 means one of
+ *   the two on each node.
+ * - The flavor follows two switches. Hold On Other Key Press, Vial setting 23,
+ *   on means `hold-preferred`. Else Permissive Hold, Vial setting 22, on means
+ *   `balanced`. Else the flavor is `tap-preferred`. The flavor of the node
+ *   must equal it, and a node with no flavor has the ZMK default
+ *   `hold-preferred`.
+ * - Retro Tapping, Vial setting 24, means `retro-tap` on each node.
+ * - Chordal Hold, Vial setting 26, means `hold-trigger-key-positions` and
+ *   `hold-trigger-on-release` on each node. Each trigger list must hold each
+ *   key of the other hand and each thumb key, and no key of its own hand. The
+ *   keys that bind a node give its hand, and `SOFLE_MATRIX_ORDER` gives the
+ *   hand of each position, so a wrong number in a list cannot pass.
+ * - Chordal Hold on the wired Sofle also needs the right firmware. QMK reads
+ *   the hand of each key from `vial-qmk/keyboards/sofle/rev1/keyboard.json`.
+ *   Each thumb must have the hand `*`, because a thumb is a trigger of both
+ *   hands on the wireless keyboards. Each other key must have the hand of its
+ *   half. A key with no hand is a difference too, because QMK then guesses the
+ *   hand from the geometry. With Chordal Hold off, QMK does not read the hands,
+ *   so the script compares none.
+ *
+ * The script compares no millisecond value: not the tapping term, and not the
+ * quick tap term. QMK and ZMK count those times in different ways, so the
+ * values do not translate. The on and off state of each rule does.
+ * `homeRowDifferences` gives the details.
  *
  * The script reads the ZMK keymap with a small devicetree reader, never with a
  * pattern over the text. A pattern that looks for `bindings = <` also finds it
@@ -82,9 +113,12 @@
  * details, and `zmkBindings` turns a property into bindings. The reader merges
  * no blocks, but the devicetree compiler does. So a block that changes a node
  * that the script reads, from outside the block of that node, stops the run
- * too. The script reads the keymap, the conditional layers, the combos, and
- * each sensor behavior of an encoder. `refuseMerges` gives the forms of such a
- * block.
+ * too. The script reads the keymap, the conditional layers, the combos, each
+ * sensor behavior of an encoder, and the home row mod nodes. For each of them,
+ * the refusal covers each file that the reader reads, the keymap and each file
+ * that it includes in quotes. The keymap, the conditional layers, and the
+ * combos must stand in the keymap file itself, so one in an included file stops
+ * the run. `refuseMerges` gives the forms of such a block.
  *
  * Usage:
  *   scripts/keymap-parity.ts --check      Compare, and say only what differs.
@@ -94,18 +128,25 @@
  * The report gives the Corne first, and then the wireless Sofle under its own
  * heading. Each line of differences on stderr names its keyboard. For the
  * wireless Sofle, an encoder direction counts as a position, with a name such
- * as `enc L cw`. The comparison of the two `ADJ` layers comes last, under its
- * own heading. Each of its lines of differences starts with `Sofle ADJ`, and
- * it names the binding of the Corne and the binding of the Sofle. The route to
+ * as `enc L cw`. The comparison of the two `ADJ` layers comes after the
+ * wireless Sofle, under its own heading. Each of its lines of differences
+ * starts with `Sofle ADJ`, and it names the binding of the Corne and the
+ * binding of the Sofle. The route to
  * the Sofle `ADJ` follows on stdout, as the key or the conditional layer that
- * turns `ADJ` on. When no route exists, one line on stderr says so.
+ * turns `ADJ` on. When no route exists, one line on stderr says so. The check
+ * of the home row mods comes last, under its own heading. It gives the five
+ * settings, the place of each node, and the `keyboard.json` of the wired Sofle
+ * on stdout. Each of its lines of differences on stderr names the keyboard and
+ * the node, and the setting that the node differs from. A wired hand that
+ * differs names the wired Sofle and the key.
  *
  * Three options change where the script looks. Each one takes the value that
  * follows it:
  *
  *   --root DIR            The directory that holds `vial/`,
- *                         `zmk-config-corne/`, and `zmk-config-sofle/`. It
- *                         defaults to the parent directory of this script.
+ *                         `zmk-config-corne/`, `zmk-config-sofle/`, and
+ *                         `vial-qmk/`. It defaults to the parent directory
+ *                         of this script.
  *   --keymap FILE         One `corne.keymap` file, instead of the one under
  *                         `--root`.
  *   --sofle-keymap FILE   One `sofle.keymap` file of the wireless Sofle,
@@ -114,19 +155,27 @@
  * The exit code is the answer, and each code means one thing:
  *
  *   0   Both wireless keymaps match the export at every compared position, the
- *       two `ADJ` layers match at every shared position, and a route reaches
- *       the Sofle `ADJ`.
- *   1   One of the comparisons differs, or more than one does, or no route
- *       reaches the Sofle `ADJ`. The positions and the missing route stand on
- *       stderr.
+ *       two `ADJ` layers match at every shared position, a route reaches the
+ *       Sofle `ADJ`, each home row mod node agrees with each setting, and
+ *       each wired hand is right for Chordal Hold.
+ *   1   One of the comparisons differs, or more than one does, no route
+ *       reaches the Sofle `ADJ`, a home row mod node differs from a
+ *       setting, or a wired key has the wrong hand for Chordal Hold. The
+ *       positions, the missing route, the nodes, and the keys stand on stderr.
  *   2   The script could not answer, so nobody knows whether they match. Bad
  *       usage, a keymap of another shape, a missing or unreadable file, a
- *       block that changes the keymap, the conditional layers, the combos, or
- *       a sensor behavior from outside the block that holds it, a keycode with
+ *       block that changes the keymap, the conditional layers, the combos, a
+ *       sensor behavior, or a home row mod node from outside the block that
+ *       holds it, in the keymap or in an included file, a keymap, conditional
+ *       layers, or combos node that stands in an included file, a keycode with
  *       no translation, a layer name that no `#define` gives a number, a layer
  *       number past the last layer, a conditional layer or a combo that the
  *       script cannot read, conditional layers that never settle, a route
- *       search that does not finish. The reason stands on stderr as one line.
+ *       search that does not finish, an export with no valid tap-hold
+ *       settings (Vial settings 22 to 24, 26, and 27), a home row mod node that
+ *       the script cannot find or read, a `keyboard.json` of the wired Sofle
+ *       firmware that is missing or that the script cannot read.
+ *       The reason stands on stderr as one line.
  *       The script reads and compares all three keymaps before it prints a
  *       line, so this code never comes after half a report.
  *
@@ -160,6 +209,7 @@ import assert from "node:assert/strict";
 const VIAL_DIR = "vial";
 const KEYMAP_PATH = join("zmk-config-corne", "config", "corne.keymap");
 const SOFLE_KEYMAP_PATH = join("zmk-config-sofle", "config", "sofle.keymap");
+const WIRED_KEYBOARD_JSON_PATH = join("vial-qmk", "keyboards", "sofle", "rev1", "keyboard.json");
 const VIL_SUFFIX = ".vil";
 
 /** The keyboard names that each mismatch line on stderr starts with. */
@@ -439,15 +489,17 @@ const TRANSLATIONS: Record<string, string> = {
   KC_KP_PLUS: "kp PLUS",
   KC_KP_EQUAL: "kp EQUAL",
   // The home row mods. QMK writes the modifier into the keycode. ZMK writes it
-  // into the `hm` hold-tap behavior, which carries the timing.
-  "LCTL_T(KC_A)": "hm LCTRL A",
-  "LALT_T(KC_S)": "hm LEFT_ALT S",
-  "LGUI_T(KC_D)": "hm LEFT_GUI D",
-  "LSFT_T(KC_F)": "hm LEFT_SHIFT F",
-  "RSFT_T(KC_J)": "hm RIGHT_SHIFT J",
-  "RGUI_T(KC_K)": "hm RIGHT_GUI K",
-  "RALT_T(KC_L)": "hm RIGHT_ALT L",
-  "RCTL_T(KC_SCOLON)": "hm RCTRL SEMI",
+  // into a hold-tap behavior, which carries the timing: `hml` for the keys of
+  // the left hand and `hmr` for the keys of the right hand. Each hand has its
+  // own node, because each node takes one list of trigger positions.
+  "LCTL_T(KC_A)": "hml LCTRL A",
+  "LALT_T(KC_S)": "hml LEFT_ALT S",
+  "LGUI_T(KC_D)": "hml LEFT_GUI D",
+  "LSFT_T(KC_F)": "hml LEFT_SHIFT F",
+  "RSFT_T(KC_J)": "hmr RIGHT_SHIFT J",
+  "RGUI_T(KC_K)": "hmr RIGHT_GUI K",
+  "RALT_T(KC_L)": "hmr RIGHT_ALT L",
+  "RCTL_T(KC_SCOLON)": "hmr RCTRL SEMI",
 };
 
 for (const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") TRANSLATIONS[`KC_${letter}`] = `kp ${letter}`;
@@ -895,6 +947,20 @@ const DIRECTIVE_LINE = new RegExp(`^\\s*#\\s*([A-Za-z_]+)(?![${NAME_CHARACTERS}]
 const DEFINE_BODY = /^\s+([A-Za-z_][A-Za-z0-9_]*)(\()?(.*)$/;
 
 const INCLUDE_DIRECTIVE = "include";
+
+/**
+ * The text after `#include` that names a file in quotes, such as
+ * ` "homerow-mods.dtsi"`. The preprocessor looks for that file beside the file
+ * that includes it.
+ */
+const QUOTED_INCLUDE = /^\s*"([^"]+)"\s*$/;
+
+/**
+ * The text after `#include` that names a file in angle brackets, such as
+ * ` <behaviors.dtsi>`. That is a file of ZMK or of Zephyr, which no keyboard
+ * repository holds.
+ */
+const SYSTEM_INCLUDE = /^\s*<[^>]+>\s*$/;
 const DEFINE_DIRECTIVE = "define";
 
 /**
@@ -994,6 +1060,11 @@ export interface Devicetree {
   readonly blocks: readonly DevicetreeNode[];
   /** Each object-like `#define`, as its name and the text of its value. */
   readonly defines: ReadonlyMap<string, string>;
+  /**
+   * Each file that a quoted `#include` names, in file order, as the file
+   * writes it. The path is relative to the file that includes it.
+   */
+  readonly includes: readonly string[];
 }
 
 /** The words that start each message of the reader, with the line. */
@@ -1130,14 +1201,16 @@ function removeComments(text: string): { text: string; commentLineEnds: Readonly
  *
  * @param source The whole text of the file.
  * @returns The text with blanks in place of each comment and each directive,
- *   so that every line keeps its number, and each object-like `#define`.
+ *   so that every line keeps its number, each object-like `#define`, and each
+ *   file that a quoted `#include` names.
  * @throws On a `\` at the end of the file, on a block comment with no end, and
  *   on a directive that the reader does not evaluate or support.
  */
-function preprocess(source: string): { text: string; defines: Map<string, string> } {
+function preprocess(source: string): { text: string; defines: Map<string, string>; includes: string[] } {
   const { text, commentLineEnds } = removeComments(joinLines(source.replace(WINDOWS_LINE_END, "\n")));
   const lines = text.split("\n");
   const defines = new Map<string, string>();
+  const includes: string[] = [];
   for (let i = 0; i < lines.length; i += 1) {
     const match = DIRECTIVE_LINE.exec(lines[i]);
     if (match === null || !DIRECTIVES.has(match[1])) continue;
@@ -1149,9 +1222,9 @@ function preprocess(source: string): { text: string; defines: Map<string, string
       rest = `${rest} ${lines[i]}`;
       lines[i] = "";
     }
-    readDirective(match[1], rest, line, defines);
+    readDirective(match[1], rest, line, defines, includes);
   }
-  return { text: lines.join("\n"), defines };
+  return { text: lines.join("\n"), defines, includes };
 }
 
 /**
@@ -1162,11 +1235,29 @@ function preprocess(source: string): { text: string; defines: Map<string, string
  *   that a block comment carries the directive on to.
  * @param line The line of the directive.
  * @param defines The map that each object-like `#define` goes into.
+ * @param includes The list that each file of a quoted `#include` goes into.
  * @throws On each directive except `#include` and an object-like `#define`,
- *   and on a `#define` that gives one name a second value.
+ *   on a `#define` that gives one name a second value, and on an `#include`
+ *   that names no file in quotes or in angle brackets.
  */
-function readDirective(word: string, rest: string, line: number, defines: Map<string, string>): void {
-  if (word === INCLUDE_DIRECTIVE) return;
+function readDirective(
+  word: string,
+  rest: string,
+  line: number,
+  defines: Map<string, string>,
+  includes: string[],
+): void {
+  if (word === INCLUDE_DIRECTIVE) {
+    const quoted = QUOTED_INCLUDE.exec(rest);
+    if (quoted !== null) includes.push(quoted[1]);
+    else if (!SYSTEM_INCLUDE.test(rest)) {
+      throw new Error(
+        `${atLine(line)}: the reader cannot read #${INCLUDE_DIRECTIVE} ${rest.trim()}, ` +
+          "which names no file in quotes or in angle brackets",
+      );
+    }
+    return;
+  }
   if (UNEVALUATED_DIRECTIVES.has(word)) {
     throw new Error(
       `${atLine(line)}: the reader does not evaluate #${word}, and a file read without it is a file that nobody read`,
@@ -1456,6 +1547,9 @@ function parseBlocks(text: string): DevicetreeNode[] {
  * in its place:
  *
  * - `#include` goes away. The reader does not open the file that it names.
+ *   It puts each file that a quoted `#include` names into `includes`, so a
+ *   caller can read that file. A file in angle brackets belongs to ZMK or to
+ *   Zephyr, so it stays out. An `#include` of neither form stops the read.
  * - `#define NAME VALUE` goes into `defines`. The reader puts the value in
  *   place of the name nowhere, so a node name or a cell keeps the text that
  *   the file writes.
@@ -1485,13 +1579,14 @@ function parseBlocks(text: string): DevicetreeNode[] {
  * name, because the devicetree compiler refuses both.
  *
  * @param source The whole text of the file.
- * @returns The top-level blocks in file order, and the `#define` values.
+ * @returns The top-level blocks in file order, the `#define` values, and the
+ *   file of each quoted `#include`.
  * @throws If the text breaks the grammar, with the line and what the reader
  *   expected there. The reader never skips text that it cannot read.
  */
 export function readDevicetree(source: string): Devicetree {
-  const { text, defines } = preprocess(source);
-  return { blocks: parseBlocks(text), defines };
+  const { text, defines, includes } = preprocess(source);
+  return { blocks: parseBlocks(text), defines, includes };
 }
 
 /** What an error calls each kind of value. */
@@ -1682,26 +1777,39 @@ interface NodeWords {
  * Each reader of a node calls this check, through `soleNode` or directly. The
  * keymap, the conditional layers, the combos, and each sensor behavior go
  * through it. A sensor behavior that ZMK builds in goes through it with the
- * place that `builtInPlaces` gives, in the root block of ZMK.
+ * place that `builtInPlaces` gives, in the root block of ZMK. Each reader gives
+ * the files of the keymap, so a block in a file that the keymap includes in
+ * quotes stops the run too.
  *
- * @param tree The whole keymap file.
+ * @param tree The whole keymap file, where the node stands.
  * @param placed The node that the reader reads, with its place.
  * @param words The words that the messages use for the node.
+ * @param files Each file that the reader read, when the reader looks through
+ *   more than one file. The check then covers the blocks of all the files
+ *   together, and each message names the file and the line of the block. By
+ *   default only `tree` is checked, and a message names the line only.
  * @throws If the node is in a reference override, or if another block can
  *   change the node or a node under it. The message names the line of the
  *   block.
  */
-function refuseMerges(tree: Devicetree, placed: PlacedNode, words: NodeWords): void {
+function refuseMerges(tree: Devicetree, placed: PlacedNode, words: NodeWords, files?: readonly ReadFile[]): void {
   const { node, block: home, lineage } = placed;
+  const sources: readonly ReadFile[] = files ?? [{ path: "", tree }];
+  const blocks = sources.flatMap((source) => source.tree.blocks);
+  /** Say where a block stands: the file and the line, or the line alone. */
+  const whereIs = (block: DevicetreeNode): string => {
+    const source = sources.find((candidate) => candidate.tree.blocks.includes(block));
+    return files === undefined || source === undefined ? atLine(block.line) : `${source.path} line ${block.line}`;
+  };
   if (home.name !== ROOT_NAME) {
     throw new Error(
-      `${atLine(home.line)}: the ${words.node} node is in the override ${home.name}, ` +
+      `${whereIs(home)}: the ${words.node} node is in the override ${home.name}, ` +
         `and the reader merges no blocks, so it cannot tell which blocks change the ${words.node}`,
     );
   }
 
   const path = lineage.map(pathName);
-  const roots = tree.blocks.filter((block) => block.name === ROOT_NAME);
+  const roots = blocks.filter((block) => block.name === ROOT_NAME);
   /** What each reference names, for each label that the check must refuse. */
   const refused = new Map<string, string>();
   const refuse = (target: DevicetreeNode, what: string): void => {
@@ -1716,56 +1824,116 @@ function refuseMerges(tree: Devicetree, placed: PlacedNode, words: NodeWords): v
     for (const under of eachNode([child])) refuse(under, what);
   }
 
-  for (const block of tree.blocks) {
+  for (const block of blocks) {
     if (block === home) continue;
     if (block.name === ROOT_NAME && nodesAlong(block, path).length === path.length) {
       throw new Error(
-        `${atLine(block.line)}: another root block holds the ${words.node} node ` +
+        `${whereIs(block)}: another root block holds the ${words.node} node ` +
           `${ROOT_NAME}${path.join(PATH_SEPARATOR)}, ${NO_MERGE}`,
       );
     }
     const what = refused.get(block.name);
     if (what !== undefined) {
-      throw new Error(`${atLine(block.line)}: an override of ${block.name} changes ${what}, ${NO_MERGE}`);
+      throw new Error(`${whereIs(block)}: an override of ${block.name} changes ${what}, ${NO_MERGE}`);
     }
   }
 }
 
 /**
- * Find the one node that carries a `compatible` string, in any block, and stop
- * the run when another block can change it.
+ * The keymap file, and the files that it includes, as a reader of a node sees
+ * them.
+ */
+interface KeymapSource {
+  /**
+   * The keymap file, where the label of a sensor binding and a `#define`
+   * find their node.
+   */
+  readonly tree: Devicetree;
+  /**
+   * The keymap file first, and then each file that it includes in quotes, at
+   * any depth. `undefined` when the keymap includes no file, so that each
+   * message names the line only, in the form `devicetree line N`.
+   */
+  readonly files: readonly ReadFile[] | undefined;
+}
+
+/** Where a keymap file stands, so that the reader finds its includes. */
+export interface KeymapPlace {
+  /** The path of the keymap file. A quoted include stands beside it. */
+  readonly path: string;
+  /** Reads a file. The tests pass their own. */
+  readonly read: (path: string) => string;
+}
+
+/**
+ * Read the files that a keymap file includes in quotes, at any depth.
+ *
+ * @param tree The keymap file, already read.
+ * @param place Where the keymap file stands. Without it, the reader sees the
+ *   keymap file alone.
+ * @returns The keymap file, and each file that it includes, as a source.
+ *   `files` is `undefined` when the keymap includes no file.
+ * @throws If an included file cannot be read, or is not devicetree that the
+ *   reader can read. The message names the file.
+ */
+function keymapSourceOf(tree: Devicetree, place: KeymapPlace | undefined): KeymapSource {
+  if (place === undefined) return { tree, files: undefined };
+  const files = readIncludes({ path: place.path, tree }, place.read);
+  return { tree, files: files.length > 1 ? files : undefined };
+}
+
+/**
+ * Find the one node that carries a `compatible` string, in any block of the
+ * keymap file or of a file that it includes, and stop the run when another
+ * block can change it.
  *
  * This is the entrance for each reader of such a node. It finds the node in
  * each block, also in a reference override, so `refuseMerges` can refuse it
  * there.
  *
- * @param tree The whole keymap file.
+ * The reader reads the node only in the keymap file. A node in an included file
+ * is a node that nobody reads, which can give a false route. So it stops the
+ * run.
+ *
+ * @param source The keymap file and the files that it includes.
  * @param compatible The `compatible` string, such as "zmk,keymap".
  * @param words The words that the messages of `refuseMerges` use for the node.
  * @param reason The end of the message when two or more nodes carry the
  *   string. It says why the run must not pick one.
  * @returns The node, with its place. `undefined` when no node carries the
  *   string.
- * @throws If two or more nodes carry the string. The message names the line of
- *   each one. If `refuseMerges` throws.
+ * @throws If two or more nodes carry the string. The message names the place
+ *   of each one: the line, or the file and the line when the keymap includes a
+ *   file. If the node stands in an included file. If `refuseMerges` throws.
  */
-function soleNode(tree: Devicetree, compatible: string, words: NodeWords, reason: string): PlacedNode | undefined {
-  const found = [...eachPlacedNode(tree.blocks)].filter((placed) => carriesCompatible(placed.node, compatible));
+function soleNode(source: KeymapSource, compatible: string, words: NodeWords, reason: string): PlacedNode | undefined {
+  const files: readonly ReadFile[] = source.files ?? [{ path: "", tree: source.tree }];
+  const found = files.flatMap((file) =>
+    [...eachPlacedNode(file.tree.blocks)]
+      .filter((placed) => carriesCompatible(placed.node, compatible))
+      .map((placed) => ({ file, placed })),
+  );
   if (found.length > 1) {
-    throw new Error(
-      `${found.length} nodes carry ${COMPATIBLE} = "${compatible}", ` +
-        `on lines ${found.map((placed) => placed.node.line).join(" and ")} — ${reason}`,
-    );
+    const places =
+      source.files === undefined
+        ? `lines ${found.map(({ placed }) => placed.node.line).join(" and ")}`
+        : found.map(({ file, placed }) => `${file.path} line ${placed.node.line}`).join(" and ");
+    throw new Error(`${found.length} nodes carry ${COMPATIBLE} = "${compatible}", on ${places} — ${reason}`);
   }
   const [sole] = found;
-  if (sole !== undefined) refuseMerges(tree, sole, words);
-  return sole;
+  if (sole === undefined) return undefined;
+  if (sole.file.tree !== source.tree) {
+    throw new Error(
+      `${sole.file.path} line ${sole.placed.node.line}: the ${words.node} node stands in a file that the keymap includes, ` +
+        "and the reader reads it only in the keymap file",
+    );
+  }
+  refuseMerges(source.tree, sole.placed, words, source.files);
+  return sole.placed;
 }
 
 /** What `readKeymapTree` found in one keymap file. */
-interface KeymapTree {
-  /** The whole file, where a label finds its node. */
-  readonly tree: Devicetree;
+interface KeymapTree extends KeymapSource {
   /** The layer nodes, in file order. */
   readonly layers: readonly DevicetreeNode[];
   /** The bindings of each layer, by layer name, without a leading `&`. */
@@ -1788,8 +1956,9 @@ interface KeymapTree {
  *
  * The reader merges no blocks, so it reads the keymap from the one block that
  * holds it. Another block that can change the keymap or a layer stops the run,
- * because the devicetree compiler merges it. `refuseMerges` gives the forms of
- * such a block.
+ * because the devicetree compiler merges it. The block can stand in the keymap
+ * file or in a file that it includes in quotes. `refuseMerges` gives the forms
+ * of such a block.
  *
  * The reader expands no macro, so a layer keeps the name that the file writes.
  * The Corne keymap defines `DEF` and names a layer `DEF`, and the layer stays
@@ -1802,20 +1971,30 @@ interface KeymapTree {
  * @param source The whole text of the keymap file, comments and all.
  * @param layerNames Every layer name that the keymap must hold, in file order.
  * @param perLayer The count of bindings that each layer must hold.
- * @returns The whole tree, the layer nodes, and the bindings of each layer.
+ * @param place Where the keymap file stands. With it, the reader reads each
+ *   file that the keymap includes in quotes too. Without it, the reader sees
+ *   the keymap file alone.
+ * @returns The whole tree, the files of the keymap, the layer nodes, and the
+ *   bindings of each layer.
  * @throws If the file is not devicetree that the reader can read, or holds no
  *   keymap node or more than one, or if the keymap node is in a reference
- *   override, or if another block can change the keymap or a layer, or if a
- *   layer holds no `bindings` property, or if the layers or the counts are not
- *   the ones given.
+ *   override or in an included file, or if another block can change the keymap
+ *   or a layer, or if a layer holds no `bindings` property, or if the layers or
+ *   the counts are not the ones given. If an included file cannot be read.
  */
-function readKeymapTree(source: string, layerNames: readonly string[], perLayer: number): KeymapTree {
+function readKeymapTree(
+  source: string,
+  layerNames: readonly string[],
+  perLayer: number,
+  place?: KeymapPlace,
+): KeymapTree {
   const tree = withContext(
     () => readDevicetree(source),
     (message) => `${message} — ${FORMAT_CHANGED}`,
   );
+  const keymapSource = keymapSourceOf(tree, place);
   const keymap = soleNode(
-    tree,
+    keymapSource,
     KEYMAP_COMPATIBLE,
     { node: "keymap", child: "layer" },
     "a keyboard has one keymap, and the run must not pick one",
@@ -1842,7 +2021,7 @@ function readKeymapTree(source: string, layerNames: readonly string[], perLayer:
   if (names.join(",") !== layerNames.join(",")) {
     throw new Error(`expected the layers ${layerNames.join(", ")}, found ${names.join(", ") || "none"}`);
   }
-  return { tree, layers: keymap.children, bindings: layers, words };
+  return { ...keymapSource, layers: keymap.children, bindings: layers, words };
 }
 
 /**
@@ -1852,10 +2031,17 @@ function readKeymapTree(source: string, layerNames: readonly string[], perLayer:
  * @param source The whole text of the keymap file, comments and all.
  * @param layerNames Every layer name that the keymap must hold, in file order.
  * @param perLayer The count of bindings that each layer must hold.
+ * @param place Where the keymap file stands. A reader of a real keymap file
+ *   must give it. `readKeymapTree` gives the details.
  * @returns The bindings of each layer, by layer name, without a leading `&`.
  */
-function readKeymap(source: string, layerNames: readonly string[], perLayer: number): Record<string, string[]> {
-  return readKeymapTree(source, layerNames, perLayer).bindings;
+function readKeymap(
+  source: string,
+  layerNames: readonly string[],
+  perLayer: number,
+  place?: KeymapPlace,
+): Record<string, string[]> {
+  return readKeymapTree(source, layerNames, perLayer, place).bindings;
 }
 
 /**
@@ -1868,13 +2054,18 @@ function readKeymap(source: string, layerNames: readonly string[], perLayer: num
  * count as one.
  *
  * @param source The whole text of `corne.keymap`, comments and all.
+ * @param place Where the keymap file stands. A reader of a real keymap file
+ *   must give it, so that a block in a file that the keymap includes in quotes
+ *   stops the run too. Without it, the reader sees the source alone, and only
+ *   a test of one file does that.
  * @returns The bindings of each layer, by layer name, without a leading `&`.
  * @throws If the layers are not the 5 layers this keyboard has, with 42
  *   bindings each, if the file is not devicetree that the reader can read, or
- *   if another block can change the keymap or a layer.
+ *   if another block can change the keymap or a layer, in the keymap file or in
+ *   an included file. If an included file cannot be read.
  */
-export function parseKeymap(source: string): Record<string, string[]> {
-  return readKeymap(source, CORNE_LAYERS, SHARED_PER_LAYER);
+export function parseKeymap(source: string, place?: KeymapPlace): Record<string, string[]> {
+  return readKeymap(source, CORNE_LAYERS, SHARED_PER_LAYER, place);
 }
 
 /** One sensor behavior, as a node of the keymap or ZMK itself defines it. */
@@ -1989,13 +2180,18 @@ function compatibleText(node: DevicetreeNode): string {
  * string that names a sensor behavior, and a `bindings` property.
  *
  * The reader merges no blocks, so another block that can change the node stops
- * the run. `refuseMerges` gives the forms of such a block. A behavior that ZMK
- * builds in has its node in ZMK, so `builtInPlaces` gives that node to the same
- * check. Then an override of each of its labels, and a root block at its path,
- * stop the run.
+ * the run. The block can stand in the keymap file or in a file that it includes
+ * in quotes. `refuseMerges` gives the forms of such a block. A behavior that
+ * ZMK builds in has its node in ZMK, so `builtInPlaces` gives that node to the
+ * same check. Then an override of each of its labels, and a root block at its
+ * path, stop the run.
+ *
+ * The node of a behavior must stand in the keymap file. A behavior in an
+ * included file is a label that names no behavior, so it stops the run.
  *
  * @param label The label of the sensor binding, without its `&`.
- * @param tree The whole keymap file.
+ * @param source The keymap file, where the label finds its node, and the files
+ *   that it includes, which the check of blocks covers.
  * @returns The behavior.
  * @throws If the label names no behavior, or more than one. A node of the file
  *   with any label of a behavior that ZMK builds in is one more. If the node is
@@ -2004,10 +2200,10 @@ function compatibleText(node: DevicetreeNode): string {
  *   result. This includes the node of a behavior that ZMK builds in. If the
  *   node is not a sensor behavior, or holds no `bindings` property.
  */
-function sensorBehaviorOf(label: string, tree: Devicetree): SensorBehavior {
+function sensorBehaviorOf(label: string, source: KeymapSource): SensorBehavior {
   const builtIn = BUILT_IN_SENSOR_BEHAVIORS.find((behavior) => behavior.labels.includes(label));
   const labels = builtIn?.labels ?? [label];
-  const nodes = [...eachPlacedNode(tree.blocks)].filter((placed) => labels.some((l) => l === placed.node.label));
+  const nodes = [...eachPlacedNode(source.tree.blocks)].filter((placed) => labels.some((l) => l === placed.node.label));
   const places = [
     ...(builtIn === undefined ? [] : ["in ZMK itself"]),
     ...nodes.map(({ node }) => `on line ${node.line}${node.label === label ? "" : ` as ${node.label}`}`),
@@ -2020,7 +2216,7 @@ function sensorBehaviorOf(label: string, tree: Devicetree): SensorBehavior {
   }
   if (builtIn !== undefined) {
     const name = `ZMK behavior ${builtIn.labels[0]}`;
-    for (const place of builtInPlaces(builtIn)) refuseMerges(tree, place, { node: name });
+    for (const place of builtInPlaces(builtIn)) refuseMerges(source.tree, place, { node: name }, source.files);
     const { compatible, parameters, bindings } = builtIn;
     return { compatible, parameters, bindings, where: `the ${name}` };
   }
@@ -2031,7 +2227,7 @@ function sensorBehaviorOf(label: string, tree: Devicetree): SensorBehavior {
       `the sensor binding ${REFERENCE}${label} names no behavior of the keymap and no sensor behavior that ZMK builds in`,
     );
   }
-  refuseMerges(tree, placed, { node: `behavior ${label}` });
+  refuseMerges(source.tree, placed, { node: `behavior ${label}` }, source.files);
   const { node } = placed;
   const where = `${atLine(node.line)}: the behavior ${label}`;
   const compatible = node.properties.find((p) => p.name === COMPATIBLE);
@@ -2061,13 +2257,14 @@ function sensorBehaviorOf(label: string, tree: Devicetree): SensorBehavior {
  *   after the second behavior, counterclockwise.
  *
  * @param words The label and the parameters of the sensor binding.
- * @param tree The whole keymap file, where a label finds its node.
+ * @param source The keymap file, where a label finds its node, and the files
+ *   that it includes.
  * @returns The clockwise binding and the counterclockwise binding.
  * @throws If the label names no sensor behavior, if the sensor binding holds
  *   the wrong count of parameters, or if the behavior does not hold one binding
  *   for each direction.
  */
-function rotation(words: readonly string[], tree: Devicetree): string[] {
+function rotation(words: readonly string[], source: KeymapSource): string[] {
   const [label, ...parameters] = words;
   const expectParameters = (count: number, what: string): void => {
     if (parameters.length !== count) {
@@ -2081,7 +2278,7 @@ function rotation(words: readonly string[], tree: Devicetree): string[] {
     return ENCODER_DIRECTIONS.map(() => TRANSPARENT);
   }
 
-  const behavior = sensorBehaviorOf(label, tree);
+  const behavior = sensorBehaviorOf(label, source);
   expectParameters(behavior.parameters, `a ${behavior.compatible}`);
   if (behavior.bindings.length !== ENCODER_DIRECTIONS.length) {
     throw new Error(
@@ -2110,12 +2307,14 @@ function rotation(words: readonly string[], tree: Devicetree): string[] {
  * skips a layer whose sensor binding has no behavior.
  *
  * @param layer The layer node.
- * @param tree The whole keymap file, where a label finds its node.
+ * @param source The keymap file, where a label finds its node, and the files
+ *   that it includes.
  * @returns 4 bindings, in the order of `ENCODER_NAMES`.
  * @throws If the property does not hold one binding for each encoder, or if a
- *   sensor binding does not resolve.
+ *   sensor binding does not resolve. If another block, in the keymap file or in
+ *   an included file, can change a sensor behavior.
  */
-function layerEncoders(layer: DevicetreeNode, tree: Devicetree): string[] {
+function layerEncoders(layer: DevicetreeNode, source: KeymapSource): string[] {
   const property = layer.properties.find((p) => p.name === SENSOR_BINDINGS);
   if (property === undefined) return ENCODER_NAMES.map(() => TRANSPARENT);
   const sensors = zmkBindingWords(property);
@@ -2125,7 +2324,7 @@ function layerEncoders(layer: DevicetreeNode, tree: Devicetree): string[] {
         `and the Sofle has ${SOFLE_ENCODERS} encoders, left first`,
     );
   }
-  return sensors.flatMap((binding) => rotation(binding, tree));
+  return sensors.flatMap((binding) => rotation(binding, source));
 }
 
 /** One step that turns a layer of a keymap on. */
@@ -2285,24 +2484,27 @@ interface ConditionalLayer {
  * one layer that it turns on. `resolveCells` reads each property.
  *
  * The reader merges no blocks, so another block that can change the node or a
- * conditional layer stops the run. A missed conditional layer can give a false
- * route, because a conditional layer can turn its then-layer off. `refuseMerges`
- * gives the forms of such a block.
+ * conditional layer stops the run. The block can stand in the keymap file or in
+ * a file that it includes in quotes. A missed conditional layer can give a
+ * false route, because a conditional layer can turn its then-layer off.
+ * `refuseMerges` gives the forms of such a block. The node itself must stand in
+ * the keymap file, because the reader does not read it in another file.
  *
- * @param tree The whole keymap file.
+ * @param source The keymap file and the files that it includes.
  * @param layerOf Gives the index of the layer that a cell names.
  * @returns Each conditional layer, in file order. None when no node carries
  *   the conditional layers.
  * @throws If two nodes carry the conditional layers, because the run must not
- *   pick one. If the node is in a reference override, or if another block can
- *   change the node or a node under it, because the reader merges no blocks.
+ *   pick one. If the node stands in an included file. If the node is in a
+ *   reference override, or if another block can change the node or a node
+ *   under it, because the reader merges no blocks.
  *   If a conditional layer holds no `if-layers` or no `then-layer`, a value
  *   that is not a cell array, no if-layer, or a count of then-layers other than
  *   1. If `layerOf` throws.
  */
-function readConditionalLayers(tree: Devicetree, layerOf: IndexResolver): ConditionalLayer[] {
+function readConditionalLayers(source: KeymapSource, layerOf: IndexResolver): ConditionalLayer[] {
   const holder = soleNode(
-    tree,
+    source,
     CONDITIONAL_LAYERS,
     { node: "conditional layers", child: "conditional layer" },
     "a keymap holds one, and the run must not pick one",
@@ -2342,22 +2544,25 @@ function readConditionalLayers(tree: Devicetree, layerOf: IndexResolver): Condit
  * can only hide a route, never make one.
  *
  * The reader merges no blocks, so another block that can change the node or a
- * combo stops the run. A missed combo can give a false route. `refuseMerges`
- * gives the forms of such a block.
+ * combo stops the run. The block can stand in the keymap file or in a file that
+ * it includes in quotes. A missed combo can give a false route. `refuseMerges`
+ * gives the forms of such a block. The node itself must stand in the keymap
+ * file, because the reader does not read it in another file.
  *
- * @param tree The whole keymap file.
+ * @param source The keymap file and the files that it includes.
  * @param positionOf Gives the index of the key position that a cell names.
  * @returns The position of each combo of one position. None when no node
  *   carries the combos.
  * @throws If two nodes carry the combos, because the run must not pick one. If
- *   the node is in a reference override, or if another block can change the
- *   node or a node under it, because the reader merges no blocks. If a combo
+ *   the node stands in an included file. If the node is in a reference
+ *   override, or if another block can change the node or a node under it,
+ *   because the reader merges no blocks. If a combo
  *   holds no `key-positions`, a value that is not a cell array, or no
  *   position. If `positionOf` throws, also for a combo of two positions.
  */
-function readComboPositions(tree: Devicetree, positionOf: IndexResolver): Set<number> {
+function readComboPositions(source: KeymapSource, positionOf: IndexResolver): Set<number> {
   const holder = soleNode(
-    tree,
+    source,
     COMBOS,
     { node: "combos", child: "combo" },
     "a keymap holds one, and the run must not pick one",
@@ -2739,7 +2944,7 @@ function searchStateKey(state: SearchState): string {
  * that no key reaches. So an argument that it cannot resolve stops the run
  * wherever it stands.
  *
- * @param keymap The keymap that `readKeymapTree` read.
+ * @param keymap The keymap that `readKeymapTree` read, with its files.
  * @param target The name of the layer to reach.
  * @param names The name of each binding position, for the route.
  * @returns The last step of the route. It is the layer key of the last press
@@ -2777,8 +2982,8 @@ function routeTo(keymap: KeymapTree, target: string, names: readonly string[]): 
       };
     }),
   );
-  const conditionals = readConditionalLayers(keymap.tree, layerOf);
-  const comboPositions = readComboPositions(keymap.tree, indexResolver(keymap.tree.defines, "position", names));
+  const conditionals = readConditionalLayers(keymap, layerOf);
+  const comboPositions = readComboPositions(keymap, indexResolver(keymap.tree.defines, "position", names));
   const rules: LayerRules = {
     names: layerNames,
     conditionals,
@@ -2878,23 +3083,29 @@ export interface SofleKeymap {
  * `routeTo` gives the rules.
  *
  * @param source The whole text of `sofle.keymap`, comments and all.
+ * @param place Where the keymap file stands. A reader of a real keymap file
+ *   must give it, so that a block in a file that the keymap includes in quotes
+ *   stops the run too. Without it, the reader sees the source alone, and only
+ *   a test of one file does that.
  * @returns The bindings and the encoder directions of each layer, and the last
  *   step of the route that turns `ADJ` on.
  * @throws If the layers are not the 4 layers this keyboard has, with 60
  *   bindings each, if the file is not devicetree that the reader can read, if
- *   another block can change the keymap, a layer, a sensor behavior, the
- *   conditional layers, or the combos, or if an encoder of a layer does not
+ *   another block, in the keymap file or in an included file, can change the
+ *   keymap, a layer, a sensor behavior, the conditional layers, or the combos,
+ *   if the conditional layers or the combos stand in an included file, if an
+ *   included file cannot be read, or if an encoder of a layer does not
  *   resolve. Each error about one layer names it. If the route search cannot
  *   resolve a layer argument or read a conditional layer or a combo, if the
  *   conditional layers never settle, or if the search does not finish. No
  *   route is no error: it gives an undefined `adjRoute`.
  */
-export function parseSofleKeymap(source: string): SofleKeymap {
-  const keymap = readKeymapTree(source, SOFLE_LAYERS, SOFLE_KEYS);
+export function parseSofleKeymap(source: string, place?: KeymapPlace): SofleKeymap {
+  const keymap = readKeymapTree(source, SOFLE_LAYERS, SOFLE_KEYS, place);
   const encoders: Record<string, string[]> = {};
   for (const layer of keymap.layers) {
     encoders[layer.name] = withContext(
-      () => layerEncoders(layer, keymap.tree),
+      () => layerEncoders(layer, keymap),
       (message) => `layer ${layer.name}: ${message}`,
     );
   }
@@ -3027,6 +3238,861 @@ export function compareAdj(corne: readonly string[], sofle: readonly string[]): 
   return { compared: POSITION_NAMES.length, mismatches };
 }
 
+// ---------------------------------------------------------------------------
+// The home row mods against the tap-hold settings of the wired Sofle
+// ---------------------------------------------------------------------------
+
+/**
+ * The part of a keyboard that a key position belongs to.
+ *
+ * Each thumb key is a side of its own. A home row key of either hand takes
+ * every thumb key as a trigger, so a thumb belongs to neither hand here.
+ *
+ * The firmware of the wired Sofle must agree. Its `keyboard.json` gives each
+ * thumb the hand `*`, and `wiredHandDifferences` compares it.
+ */
+type Side = "left" | "right" | "thumb";
+const LEFT_SIDE: Side = "left";
+const RIGHT_SIDE: Side = "right";
+const THUMB_SIDE: Side = "thumb";
+
+/**
+ * The Vial matrix column of the encoder push in the thumb row of each half:
+ * `[4, 5]` on the left half and `[9, 5]` on the right half. `SOFLE_MATRIX_ORDER`
+ * puts them at position 42 and position 43. An encoder push is no thumb key,
+ * so it belongs to its hand, as timmattison/keyboards#11 decides.
+ */
+const ENCODER_PUSH_COLUMN = SOFLE_COLUMNS - 1;
+
+/**
+ * Give the side of one Vial matrix cell of the Sofle.
+ *
+ * @param cell The `[row, column]` of the cell. Rows 0 to 4 are the left half,
+ *   and rows 5 to 9 are the right half.
+ * @returns `thumb` for a key of the thumb row other than the encoder push,
+ *   else the hand of the half.
+ */
+function cellSide([row, column]: readonly [number, number]): Side {
+  if (row % SOFLE_ROWS === THUMB_ROW && column !== ENCODER_PUSH_COLUMN) return THUMB_SIDE;
+  return row < SOFLE_ROWS ? LEFT_SIDE : RIGHT_SIDE;
+}
+
+/** The side of each wireless Sofle position, in position order. */
+const SOFLE_SIDES: readonly Side[] = SOFLE_MATRIX_ORDER.map(cellSide);
+
+/**
+ * The side of each Corne position, in position order. Each Corne position is a
+ * Sofle position too, so the side comes from the same table.
+ */
+const CORNE_SIDES: readonly Side[] = SOFLE_SHARED_POSITIONS.map((position) => SOFLE_SIDES[position]);
+
+/** A QMK mod-tap keycode, such as `LCTL_T(KC_A)`. */
+const MOD_TAP_CODE = /^[A-Z]+_T\(/;
+
+/**
+ * The label of each hold-tap behavior that a QMK mod-tap maps to. The labels
+ * come from `TRANSLATIONS`, so a new node of a mod-tap cannot go unchecked.
+ */
+const HOME_ROW_LABELS: readonly string[] = [
+  ...new Set(
+    Object.entries(TRANSLATIONS)
+      .filter(([code]) => MOD_TAP_CODE.test(code))
+      .map(([, binding]) => binding.split(" ")[0]),
+  ),
+].sort();
+
+/** The block of a Vial export that holds the QMK settings, by Vial number. */
+const SETTINGS_BLOCK = "settings";
+
+/**
+ * The Vial numbers of the five QMK settings that decide when a home row key
+ * gives its modifier. Source: the `protos` table of
+ * `vial-qmk/quantum/qmk_settings.c`, and `vial-qmk/quantum/action_tapping.c`
+ * for what each one does. Setting 22 is the Permissive Hold bit of
+ * `tapping_v2`, setting 26 is its Chordal Hold bit, and setting 27 is
+ * `flow_tap_term`. Settings 23 and 24 are the Hold On Other Key Press and
+ * Retro Tapping switches (lines 71 and 72 of the table). Hold On Other Key
+ * Press decides on the press of the next key, before the release that
+ * Permissive Hold waits for. So it wins when both are on.
+ */
+const PERMISSIVE_HOLD_SETTING = "22";
+const HOLD_ON_OTHER_KEY_PRESS_SETTING = "23";
+const RETRO_TAPPING_SETTING = "24";
+const CHORDAL_HOLD_SETTING = "26";
+const FLOW_TAP_SETTING = "27";
+
+/** The name of each setting, for the messages. */
+const SETTING_NAMES: Readonly<Record<string, string>> = {
+  [PERMISSIVE_HOLD_SETTING]: "Permissive Hold",
+  [HOLD_ON_OTHER_KEY_PRESS_SETTING]: "Hold On Other Key Press",
+  [RETRO_TAPPING_SETTING]: "Retro Tapping",
+  [CHORDAL_HOLD_SETTING]: "Chordal Hold",
+  [FLOW_TAP_SETTING]: "Flow Tap",
+};
+
+/** The value of a switch of the Vial settings that is on. 0 is off. */
+const SWITCH_ON = 1;
+
+/**
+ * The tap-hold settings of the wired Sofle that the home row mods of both
+ * wireless keyboards must agree with.
+ */
+export interface TapHoldSettings {
+  /** A key that goes down and comes up under a mod-tap makes a hold. */
+  readonly permissiveHold: boolean;
+  /** A key that goes down under a mod-tap makes a hold at once. It wins over Permissive Hold. */
+  readonly holdOnOtherKeyPress: boolean;
+  /** A mod-tap that is held alone, with no other key, still makes a tap on release. */
+  readonly retroTapping: boolean;
+  /** Only a key of the other hand makes that hold. */
+  readonly chordalHold: boolean;
+  /** A mod-tap that comes sooner than this after a key is a tap. 0 is off. */
+  readonly flowTapMs: number;
+}
+
+/** The name of a setting and its Vial number, such as `Flow Tap (Vial setting 27)`. */
+function settingText(setting: string): string {
+  return `${SETTING_NAMES[setting]} (Vial setting ${setting})`;
+}
+
+/**
+ * Read one setting of the `settings` block as a whole number.
+ *
+ * @param settings The `settings` block.
+ * @param setting The Vial number of the setting, as the block writes it.
+ * @returns The value.
+ * @throws If the block does not hold the setting, or if the value is not a
+ *   whole number of 0 or more. A missing setting must not read as off.
+ */
+function settingValue(settings: JsonObject, setting: string): number {
+  const value = settings[setting];
+  if (value === undefined) {
+    throw new Error(
+      `the ${SETTINGS_BLOCK} block of the export holds no ${settingText(setting)} — ` +
+        "a missing setting must not read as off",
+    );
+  }
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw new Error(`${settingText(setting)} is ${JSON.stringify(value)}, not a whole number of 0 or more`);
+  }
+  return value;
+}
+
+/**
+ * Read one switch of the `settings` block.
+ *
+ * @param settings The `settings` block.
+ * @param setting The Vial number of the switch.
+ * @returns True when the switch is on.
+ * @throws If the block does not hold the switch, or if its value is not 0 or 1.
+ */
+function settingSwitch(settings: JsonObject, setting: string): boolean {
+  const value = settingValue(settings, setting);
+  if (value !== 0 && value !== SWITCH_ON) throw new Error(`${settingText(setting)} is ${value}, not 0 or 1`);
+  return value === SWITCH_ON;
+}
+
+/**
+ * Read the tap-hold settings of a Vial export.
+ *
+ * The milliseconds of the tapping term and of the quick tap term stay out.
+ * QMK and ZMK count those times in different ways, so the values do not
+ * translate. The on and off state of each rule does.
+ *
+ * @param exported The parsed `.vil` file.
+ * @returns Permissive Hold, Hold On Other Key Press, Retro Tapping, Chordal
+ *   Hold, and the Flow Tap term.
+ * @throws If the export holds no `settings` block, if the block is not an
+ *   object, or if one of the five settings is missing or not valid.
+ */
+export function tapHoldSettings(exported: unknown): TapHoldSettings {
+  if (!isJsonObject(exported)) {
+    throw new Error(`expected the Vial export to be a JSON object, got ${jsonKind(exported)}`);
+  }
+  const settings = exported[SETTINGS_BLOCK];
+  if (settings === undefined) {
+    throw new Error(`the export holds no ${SETTINGS_BLOCK} block, so nobody knows its tap-hold settings`);
+  }
+  if (!isJsonObject(settings)) {
+    throw new Error(`expected the ${SETTINGS_BLOCK} block of the Vial export to be a JSON object, got ${jsonKind(settings)}`);
+  }
+  return {
+    permissiveHold: settingSwitch(settings, PERMISSIVE_HOLD_SETTING),
+    holdOnOtherKeyPress: settingSwitch(settings, HOLD_ON_OTHER_KEY_PRESS_SETTING),
+    retroTapping: settingSwitch(settings, RETRO_TAPPING_SETTING),
+    chordalHold: settingSwitch(settings, CHORDAL_HOLD_SETTING),
+    flowTapMs: settingValue(settings, FLOW_TAP_SETTING),
+  };
+}
+
+/** The `compatible` of a ZMK hold-tap behavior. */
+const HOLD_TAP_COMPATIBLE = "zmk,behavior-hold-tap";
+
+/** The properties of a hold-tap node that the comparison reads. */
+const FLAVOR_PROPERTY = "flavor";
+const TRIGGER_POSITIONS_PROPERTY = "hold-trigger-key-positions";
+const TRIGGER_ON_RELEASE_PROPERTY = "hold-trigger-on-release";
+const RETRO_TAP_PROPERTY = "retro-tap";
+
+/** The three flavors that the switches of the wired Sofle can give. */
+const HOLD_PREFERRED_FLAVOR = "hold-preferred";
+const BALANCED_FLAVOR = "balanced";
+const TAP_PREFERRED_FLAVOR = "tap-preferred";
+
+/**
+ * The flavor of a hold-tap node that names none. Source: the binding
+ * `zmk,behavior-hold-tap.yaml` of ZMK `5b51501`.
+ */
+const DEFAULT_FLAVOR = HOLD_PREFERRED_FLAVOR;
+
+/**
+ * The two properties that give a hold-tap node an idle rule. ZMK reads the
+ * deprecated `global-quick-tap` as `require-prior-idle-ms` with the value of
+ * `quick-tap-ms` (`behavior_hold_tap.c` of ZMK `5b51501`).
+ */
+const IDLE_PROPERTIES = ["global-quick-tap", "require-prior-idle-ms"] as const;
+
+/** One home row mod node of a wireless keymap, as far as the comparison reads it. */
+export interface HomeRowNode {
+  /** The label, such as `hml`. */
+  readonly label: string;
+  /** The file and the line of the node, for the report. */
+  readonly where: string;
+  /** The flavor, or the default of ZMK when the node names none. */
+  readonly flavor: string;
+  /** Each property of `IDLE_PROPERTIES` that the node holds. */
+  readonly idle: readonly string[];
+  /** The trigger positions, with each `#define` spread, or undefined if none. */
+  readonly triggers: readonly number[] | undefined;
+  /** True when the node holds `hold-trigger-on-release`. */
+  readonly onRelease: boolean;
+  /** True when the node holds `retro-tap`. */
+  readonly retroTap: boolean;
+}
+
+/** One devicetree file that the reader read, with its path. */
+interface ReadFile {
+  readonly path: string;
+  readonly tree: Devicetree;
+}
+
+/**
+ * Read each file that a file includes in quotes, at any depth.
+ *
+ * The preprocessor looks for a quoted file beside the file that includes it,
+ * so this function does the same. A file that two files include is read once.
+ *
+ * @param first The file that the walk starts from, already read.
+ * @param read Reads a file. The tests pass their own.
+ * @returns The first file, then each included file in the order found.
+ * @throws If an included file cannot be read, or if it is not devicetree that
+ *   the reader can read. The message names the file.
+ */
+function readIncludes(first: ReadFile, read: (path: string) => string): ReadFile[] {
+  const files: ReadFile[] = [];
+  const pending: string[] = [];
+  const seen = new Set<string>();
+  const visit = (file: ReadFile): void => {
+    seen.add(file.path);
+    files.push(file);
+    pending.push(...file.tree.includes.map((name) => join(dirname(file.path), name)));
+  };
+  visit(first);
+  for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
+    if (seen.has(next)) continue;
+    const path = next;
+    visit({ path, tree: readFileTree(path, read) });
+  }
+  return files;
+}
+
+/**
+ * Read one devicetree file.
+ *
+ * @param path The file.
+ * @param read Reads a file. The tests pass their own.
+ * @returns The tree of the file.
+ * @throws If the file cannot be read, or if it is not devicetree that the
+ *   reader can read. The message names the file.
+ */
+function readFileTree(path: string, read: (path: string) => string): Devicetree {
+  return withContext(
+    () => readDevicetree(read(path)),
+    (message) => `${path}: ${message}`,
+  );
+}
+
+/**
+ * Read a keymap, and each file that it includes in quotes, at any depth.
+ * `readIncludes` gives the rules.
+ *
+ * @param path The keymap.
+ * @param read Reads a file. The tests pass their own.
+ * @returns The keymap first, then each included file in the order found.
+ * @throws If a file cannot be read, or if it is not devicetree that the reader
+ *   can read. The message names the file.
+ */
+function readWithIncludes(path: string, read: (path: string) => string): ReadFile[] {
+  return readIncludes({ path, tree: readFileTree(path, read) }, read);
+}
+
+/**
+ * Turn one cell of a trigger list into key positions.
+ *
+ * A cell is a number, or the name of an object-like `#define` of its file
+ * whose value is numbers or such names. Both wireless keyboards name their
+ * lists, for example `#define HRM_THUMBS 50 51 52`.
+ *
+ * @param cell One cell of the property.
+ * @param defines Each `#define` of the file that holds the node.
+ * @param names The names that the expansion passed through, outermost first.
+ * @returns The positions, in the order that the cell gives them.
+ * @throws If a name has no `#define`, if a `#define` is empty, or if a
+ *   `#define` names itself, directly or through other names.
+ */
+function cellPositions(cell: string, defines: ReadonlyMap<string, string>, names: readonly string[] = []): number[] {
+  if (CELL_NUMBER.test(cell)) return [Number(cell)];
+  const value = defines.get(cell);
+  if (value === undefined) throw new Error(`the cell ${cell} is not a number, and no #define of its file gives it one`);
+  if (names.includes(cell)) throw new Error(`#define ${names[0]} names itself: ${[...names, cell].join(", ")}`);
+  if (value === "") throw new Error(`#define ${cell} is empty, so it gives no position`);
+  return value.split(WHITESPACE_RUN).flatMap((word) => cellPositions(word, defines, [...names, cell]));
+}
+
+/**
+ * Read the trigger positions of a hold-tap node.
+ *
+ * @param property The `hold-trigger-key-positions` property.
+ * @param defines Each `#define` of the file that holds the node.
+ * @returns The positions, in file order.
+ * @throws If a value is not a cell array, or if a cell gives no position.
+ */
+function triggerPositions(property: DevicetreeProperty, defines: ReadonlyMap<string, string>): number[] {
+  return property.values.flatMap((value) => {
+    if (value.kind !== CELLS) throw new Error(`${property.name} holds ${VALUE_NAMES[value.kind]}, not a cell array`);
+    return value.cells.flatMap((cell) => cellPositions(cell, defines));
+  });
+}
+
+/**
+ * Read the text of a property that holds one string, such as `flavor`.
+ *
+ * @param property The property.
+ * @returns The text of the string.
+ * @throws If the property does not hold exactly one string.
+ */
+function oneString(property: DevicetreeProperty): string {
+  const [value, ...more] = property.values;
+  if (value === undefined || value.kind !== STRING || more.length > 0) {
+    throw new Error(`${property.name} is not one string`);
+  }
+  return value.text;
+}
+
+/**
+ * Read one home row mod node.
+ *
+ * @param label The label of the node.
+ * @param node The node.
+ * @param defines Each `#define` of the file that holds the node.
+ * @param where The file and the line of the node.
+ * @returns What the comparison reads of the node.
+ * @throws If the node is not a hold-tap, or if a property that the comparison
+ *   reads is not in the form that ZMK reads.
+ */
+function readHomeRowNode(
+  label: string,
+  node: DevicetreeNode,
+  defines: ReadonlyMap<string, string>,
+  where: string,
+): HomeRowNode {
+  if (!carriesCompatible(node, HOLD_TAP_COMPATIBLE)) {
+    throw new Error(`the node is not a ${HOLD_TAP_COMPATIBLE} behavior`);
+  }
+  const named = (name: string): DevicetreeProperty | undefined => node.properties.find((p) => p.name === name);
+  const flavor = named(FLAVOR_PROPERTY);
+  const triggers = named(TRIGGER_POSITIONS_PROPERTY);
+  return {
+    label,
+    where,
+    flavor: flavor === undefined ? DEFAULT_FLAVOR : oneString(flavor),
+    idle: IDLE_PROPERTIES.filter((name) => named(name) !== undefined),
+    triggers: triggers === undefined ? undefined : triggerPositions(triggers, defines),
+    onRelease: named(TRIGGER_ON_RELEASE_PROPERTY) !== undefined,
+    retroTap: named(RETRO_TAP_PROPERTY) !== undefined,
+  };
+}
+
+/**
+ * Read the home row mod nodes of a wireless keymap: one node for each label of
+ * `HOME_ROW_LABELS`.
+ *
+ * Both wireless keyboards keep the nodes in `config/homerow-mods.dtsi`, which
+ * the keymap includes in quotes. So the reader looks through the keymap and
+ * through each file that it includes in quotes, at any depth.
+ *
+ * @param keymapPath The keymap.
+ * @param read Reads a file. The tests pass their own.
+ * @returns One node for each label, in the order of `HOME_ROW_LABELS`.
+ * @throws If a file cannot be read, if no node or more than one node carries
+ *   a label, if a block of any file that the reader read changes a node from
+ *   outside it (`refuseMerges` gives the forms), or if a node is not a
+ *   hold-tap that the reader can read. A node that nobody read is a comparison
+ *   that nobody made.
+ */
+export function homeRowNodes(keymapPath: string, read: (path: string) => string): HomeRowNode[] {
+  const files = readWithIncludes(keymapPath, read);
+  return HOME_ROW_LABELS.map((label) => {
+    // The first check gives a short message for the most common form. The
+    // check of `refuseMerges`, below, covers every other form in every file.
+    for (const file of files) {
+      const override = file.tree.blocks.find((block) => block.name === `${REFERENCE}${label}`);
+      if (override !== undefined) {
+        throw new Error(`${file.path} line ${override.line}: a block changes ${label} from outside its node, ${NO_MERGE}`);
+      }
+    }
+    const found = files.flatMap((file) =>
+      [...eachPlacedNode(file.tree.blocks)].filter((placed) => placed.node.label === label).map((placed) => ({ file, placed })),
+    );
+    if (found.length === 0) {
+      throw new Error(
+        `no node carries the label ${label} in ${files.map((file) => file.path).join(", ")}, ` +
+          "so nobody can read the rules of its home row mods",
+      );
+    }
+    if (found.length > 1) {
+      const places = found.map(({ file, placed }) => `${file.path} line ${placed.node.line}`);
+      throw new Error(`the label ${label} stands on ${found.length} nodes: ${places.join(", ")}`);
+    }
+    const [{ file, placed }] = found;
+    const { node } = placed;
+    refuseMerges(file.tree, placed, { node: `home row mod ${label}` }, files);
+    const where = `${file.path} line ${node.line}`;
+    return withContext(
+      () => readHomeRowNode(label, node, file.tree.defines, where),
+      (message) => `${where}: ${label}: ${message}`,
+    );
+  });
+}
+
+/** One way in which a home row mod node does not agree with the settings. */
+export interface HomeRowDifference {
+  /** The wireless keyboard, such as `Corne`. */
+  readonly keyboard: string;
+  /** The label of the node. */
+  readonly label: string;
+  /** What differs, and the setting that it differs from. */
+  readonly text: string;
+}
+
+/**
+ * Find each position that binds a node, on any layer.
+ *
+ * @param label The label of the node.
+ * @param layers The bindings of each layer, in position order.
+ * @returns The positions, sorted.
+ */
+function boundPositions(label: string, layers: Readonly<Record<string, readonly string[]>>): number[] {
+  const positions = new Set<number>();
+  for (const bindings of Object.values(layers)) {
+    bindings.forEach((binding, position) => {
+      if (binding.split(" ")[0] === label) positions.add(position);
+    });
+  }
+  return [...positions].sort((a, b) => a - b);
+}
+
+/**
+ * Compare the trigger list of one node with the hand of its keys.
+ *
+ * The list must hold each position of the other hand and each thumb, and no
+ * position of its own hand. That is the ZMK form of Chordal Hold.
+ *
+ * @param node The node, with a trigger list.
+ * @param triggers The trigger list of the node.
+ * @param layers The bindings of each layer, in position order.
+ * @param sides The side of each position.
+ * @param names The name of each position.
+ * @returns The text of each difference.
+ */
+function triggerDifferences(
+  node: HomeRowNode,
+  triggers: readonly number[],
+  layers: Readonly<Record<string, readonly string[]>>,
+  sides: readonly Side[],
+  names: readonly string[],
+): string[] {
+  const past = triggers.filter((position) => position >= sides.length);
+  if (past.length > 0) {
+    return [`${TRIGGER_POSITIONS_PROPERTY} holds ${past.join(", ")}, past the last position ${sides.length - 1}`];
+  }
+  const bound = boundPositions(node.label, layers);
+  if (bound.length === 0) return [`no key of the keymap binds ${REFERENCE}${node.label}, so nobody knows its hand`];
+  const hands = new Set(bound.map((position) => sides[position]));
+  const [own] = hands;
+  if (hands.size > 1 || own === THUMB_SIDE) {
+    return [
+      `binds keys of more than one hand or a thumb: ${bound.map((p) => names[p]).join(", ")} — ` +
+        "each hand needs its own node",
+    ];
+  }
+  const have = new Set(triggers);
+  const ownHand = [...have].filter((position) => sides[position] === own).sort((a, b) => a - b);
+  const missing = sides.flatMap((side, position) => (side === own || have.has(position) ? [] : [position]));
+  const found: string[] = [];
+  if (ownHand.length > 0) {
+    found.push(
+      `${TRIGGER_POSITIONS_PROPERTY} holds ${ownHand.length} position(s) of its own hand: ` +
+        ownHand.map((p) => names[p]).join(", "),
+    );
+  }
+  if (missing.length > 0) {
+    found.push(
+      `${TRIGGER_POSITIONS_PROPERTY} lacks ${missing.length} position(s) of the other hand and the thumbs: ` +
+        missing.map((p) => names[p]).join(", "),
+    );
+  }
+  return found;
+}
+
+/**
+ * Compare one home row mod node with the tap-hold settings of the wired Sofle.
+ *
+ * Each rule agrees in both directions: a rule that is on in Vial must be on in
+ * the node, and a rule that is off in Vial must be off in the node. The
+ * flavor is one value, and the node must equal it, so it agrees in both
+ * directions too.
+ *
+ * - Flow Tap of 0 means no idle rule. A term above 0 means an idle rule
+ *   (timmattison/keyboards#10).
+ * - The flavor is one value. Hold On Other Key Press (Vial setting 23) on
+ *   means `hold-preferred`. Else Permissive Hold (Vial setting 22) on means
+ *   `balanced`. Else the flavor is `tap-preferred`. The flavor of the node
+ *   must equal it, so `tap-unless-interrupted`, and the ZMK default of a node
+ *   with no flavor, differ where they do not equal it
+ *   (timmattison/keyboards#11).
+ * - Retro Tapping (Vial setting 24) means `retro-tap` on the node.
+ * - Chordal Hold means `hold-trigger-key-positions` and
+ *   `hold-trigger-on-release`, with each key of the other hand and each thumb
+ *   in the list, and no key of the own hand (timmattison/keyboards#11). The
+ *   wired side of that rule is the hand of each key in the firmware. See
+ *   `wiredHandDifferences`.
+ *
+ * @returns The text of each difference.
+ */
+function nodeDifferences(
+  node: HomeRowNode,
+  layers: Readonly<Record<string, readonly string[]>>,
+  settings: TapHoldSettings,
+  sides: readonly Side[],
+  names: readonly string[],
+): string[] {
+  const found: string[] = [];
+  const flowTap = settingText(FLOW_TAP_SETTING);
+  if (settings.flowTapMs === 0) {
+    for (const name of node.idle) found.push(`holds ${name}, but ${flowTap} is 0, so the wired Sofle has no idle rule`);
+  } else if (node.idle.length === 0) {
+    found.push(`has no idle rule, but ${flowTap} is ${settings.flowTapMs} ms — add require-prior-idle-ms`);
+  }
+
+  const permissive = settingText(PERMISSIVE_HOLD_SETTING);
+  const holdOnOther = settingText(HOLD_ON_OTHER_KEY_PRESS_SETTING);
+  let needs: string;
+  let because: string;
+  if (settings.holdOnOtherKeyPress) {
+    needs = HOLD_PREFERRED_FLAVOR;
+    because = `${holdOnOther} is on`;
+  } else if (settings.permissiveHold) {
+    needs = BALANCED_FLAVOR;
+    because = `${permissive} is on and ${holdOnOther} is off`;
+  } else {
+    needs = TAP_PREFERRED_FLAVOR;
+    because = `${permissive} and ${holdOnOther} are off`;
+  }
+  if (node.flavor !== needs) found.push(`has the flavor "${node.flavor}", but ${because}, which needs "${needs}"`);
+
+  const retro = settingText(RETRO_TAPPING_SETTING);
+  if (settings.retroTapping && !node.retroTap) found.push(`has no ${RETRO_TAP_PROPERTY}, but ${retro} is on`);
+  if (!settings.retroTapping && node.retroTap) found.push(`has ${RETRO_TAP_PROPERTY}, but ${retro} is off`);
+
+  const chordal = settingText(CHORDAL_HOLD_SETTING);
+  if (settings.chordalHold) {
+    if (node.triggers === undefined) found.push(`has no ${TRIGGER_POSITIONS_PROPERTY}, but ${chordal} is on`);
+    else found.push(...triggerDifferences(node, node.triggers, layers, sides, names));
+    if (!node.onRelease) found.push(`has no ${TRIGGER_ON_RELEASE_PROPERTY}, but ${chordal} is on`);
+  } else {
+    if (node.triggers !== undefined) found.push(`has ${TRIGGER_POSITIONS_PROPERTY}, but ${chordal} is off`);
+    if (node.onRelease) found.push(`has ${TRIGGER_ON_RELEASE_PROPERTY}, but ${chordal} is off`);
+  }
+  return found;
+}
+
+/**
+ * Compare the home row mod nodes of one wireless keyboard with the tap-hold
+ * settings of the wired Sofle.
+ *
+ * @param keyboard The wireless keyboard, for the report.
+ * @param nodes The nodes of `homeRowNodes`.
+ * @param layers The bindings of each layer of the keyboard, in position order.
+ *   The positions that bind a node give the hand of the node.
+ * @param settings The settings of `tapHoldSettings`.
+ * @param sides The side of each position of the keyboard.
+ * @param names The name of each position of the keyboard, for the report.
+ * @returns Each difference, node by node.
+ */
+export function homeRowDifferences(
+  keyboard: string,
+  nodes: readonly HomeRowNode[],
+  layers: Readonly<Record<string, readonly string[]>>,
+  settings: TapHoldSettings,
+  sides: readonly Side[],
+  names: readonly string[],
+): HomeRowDifference[] {
+  return nodes.flatMap((node) =>
+    nodeDifferences(node, layers, settings, sides, names).map((text) => ({ keyboard, label: node.label, text })),
+  );
+}
+
+/** The hand that QMK gives a key for Chordal Hold: left, right, or both (`*`). */
+export type Hand = "L" | "R" | "*";
+
+const LEFT_HAND: Hand = "L";
+const RIGHT_HAND: Hand = "R";
+const EITHER_HAND: Hand = "*";
+
+/** The `keyboard.json` property that holds the layouts, and the one of a key's hand. */
+const LAYOUTS_PROPERTY = "layouts";
+const LAYOUT_LIST_PROPERTY = "layout";
+const MATRIX_PROPERTY = "matrix";
+const HAND_PROPERTY = "hand";
+
+/** The name of the keyboard in the report lines about the firmware of the wired Sofle. */
+const WIRED_SOFLE = `wired ${SOFLE}`;
+
+/** Say whether a value is a hand that QMK knows. */
+function isHand(value: unknown): value is Hand {
+  return value === LEFT_HAND || value === RIGHT_HAND || value === EITHER_HAND;
+}
+
+/** Say whether a value is a matrix cell: two whole numbers of 0 or more. */
+function isCell(value: unknown): value is readonly [number, number] {
+  return (
+    isList(value) &&
+    value.length === 2 &&
+    value.every((part) => typeof part === "number" && Number.isInteger(part) && part >= 0)
+  );
+}
+
+/**
+ * Read the hand of each wireless Sofle position from the `keyboard.json` of the
+ * wired Sofle firmware.
+ *
+ * With Chordal Hold on, QMK reads the hand of each key from the `hand` field of
+ * the key in `keyboard.json`. A key with no `hand` gets a guess from its
+ * geometry. QMK reads only the first layout of `layouts`
+ * (`_gen_chordal_hold_layout`), so this reader does the same. The reader
+ * gives each hand at the position of its matrix cell, through
+ * `SOFLE_MATRIX_ORDER`, not at its index in the file.
+ *
+ * @param keyboardJson The parsed `keyboard.json`.
+ * @returns The hand of each position, in position order. A key with no `hand`
+ *   gives `undefined`.
+ * @throws If the file is not a JSON object, if it holds no layout, if a key is
+ *   not an object or has no matrix of two whole numbers, if the cells of the
+ *   layout are not the 60 cells of `SOFLE_MATRIX_ORDER`, or if a `hand` is
+ *   not `L`, `R`, or `*`.
+ */
+export function wiredHands(keyboardJson: unknown): readonly (Hand | undefined)[] {
+  if (!isJsonObject(keyboardJson)) {
+    throw new Error(`expected keyboard.json of the wired ${SOFLE} to be a JSON object, got ${jsonKind(keyboardJson)}`);
+  }
+  const layouts = keyboardJson[LAYOUTS_PROPERTY];
+  if (layouts === undefined) {
+    throw new Error(`the file holds no ${LAYOUTS_PROPERTY}, so nobody knows the hand of a key`);
+  }
+  if (!isJsonObject(layouts)) {
+    throw new Error(`expected ${LAYOUTS_PROPERTY} to be a JSON object, got ${jsonKind(layouts)}`);
+  }
+  const first = Object.entries(layouts)[0];
+  if (first === undefined) throw new Error(`${LAYOUTS_PROPERTY} holds no layout`);
+  const [name, layout] = first;
+  if (!isJsonObject(layout)) {
+    throw new Error(`expected the layout ${name} to be a JSON object, got ${jsonKind(layout)}`);
+  }
+  const keys = layout[LAYOUT_LIST_PROPERTY];
+  if (!isList(keys)) throw new Error(`the layout ${name} holds no ${LAYOUT_LIST_PROPERTY} list`);
+
+  const byCell = new Map<string, Hand | undefined>();
+  const twice: string[] = [];
+  keys.forEach((key, index) => {
+    const where = `key ${index} of the layout ${name}`;
+    if (!isJsonObject(key)) throw new Error(`${where}: expected a JSON object, got ${jsonKind(key)}`);
+    const cell = key[MATRIX_PROPERTY];
+    if (!isCell(cell)) throw new Error(`${where}: ${MATRIX_PROPERTY} is not two whole numbers`);
+    const hand = key[HAND_PROPERTY];
+    if (hand !== undefined && !isHand(hand)) {
+      throw new Error(
+        `${where}: the ${HAND_PROPERTY} is ${JSON.stringify(hand)}, not ` +
+          `"${LEFT_HAND}", "${RIGHT_HAND}", or "${EITHER_HAND}"`,
+      );
+    }
+    const id = cellKey(cell);
+    if (byCell.has(id)) twice.push(id);
+    byCell.set(id, hand);
+  });
+
+  const wanted = SOFLE_MATRIX_ORDER.map(cellKey);
+  const missing = wanted.filter((id) => !byCell.has(id));
+  const extra = [...byCell.keys()].filter((id) => !wanted.includes(id));
+  if (missing.length > 0 || extra.length > 0 || twice.length > 0) {
+    const parts = [
+      missing.length > 0 ? `missing ${missing.join(", ")}` : "",
+      extra.length > 0 ? `extra ${extra.join(", ")}` : "",
+      twice.length > 0 ? `duplicate ${twice.join(", ")}` : "",
+    ].filter((part) => part !== "");
+    throw new Error(`the layout ${name} does not hold the ${SOFLE_KEYS} cells of the wireless ${SOFLE}: ${parts.join("; ")}`);
+  }
+  return wanted.map((id) => byCell.get(id));
+}
+
+/**
+ * Compare the hand of each wired key with the hand that the home row mods need.
+ *
+ * With Chordal Hold (Vial setting 26) on, QMK reads the hand of each key from
+ * the firmware. Each thumb is a trigger of both hands on the wireless
+ * keyboards, so it needs the hand `*`. Each other key needs the hand of its
+ * half. A key with no hand is a difference too: QMK then guesses the hand from
+ * the geometry, and this script does not copy that rule. With Chordal Hold
+ * off, QMK does not read the hands, so nothing differs.
+ *
+ * @param hands The hand of each position, from `wiredHands`.
+ * @param settings The settings of `tapHoldSettings`.
+ * @returns One difference for each position with a wrong or missing hand.
+ */
+export function wiredHandDifferences(
+  hands: readonly (Hand | undefined)[],
+  settings: TapHoldSettings,
+): HomeRowDifference[] {
+  if (!settings.chordalHold) return [];
+  const chordal = settingText(CHORDAL_HOLD_SETTING);
+  return hands.flatMap((hand, position) => {
+    const side = SOFLE_SIDES[position];
+    const needs = side === THUMB_SIDE ? EITHER_HAND : side === LEFT_SIDE ? LEFT_HAND : RIGHT_HAND;
+    if (hand === needs) return [];
+    const cell = `(Vial cell ${cellKey(SOFLE_MATRIX_ORDER[position])})`;
+    const text =
+      hand === undefined
+        ? `${cell} has no ${HAND_PROPERTY} in keyboard.json, so QMK guesses it from the geometry, ` +
+          `but ${chordal} is on, which needs "${needs}"`
+        : `${cell} has the ${HAND_PROPERTY} "${hand}" in keyboard.json, but ${chordal} is on, and ` +
+          `${
+            side === THUMB_SIDE
+              ? "each thumb is a trigger of both hands on the wireless keyboards"
+              : `the key is on the ${side} half`
+          }, which needs "${needs}"`;
+    return [{ keyboard: WIRED_SOFLE, label: SOFLE_POSITION_NAMES[position], text }];
+  });
+}
+
+/** The `keyboard.json` of the wired Sofle firmware, and its path for the report. */
+export interface WiredFirmware {
+  readonly path: string;
+  readonly json: unknown;
+}
+
+/**
+ * The words that start each error about the `keyboard.json` of the wired
+ * Sofle.
+ */
+const WIRED_FIRMWARE_WORDS = `the wired ${SOFLE} firmware`;
+
+/** The words that start each error about the Vial export. */
+const VIAL_EXPORT_WORDS = "the Vial export";
+
+/**
+ * Read a JSON file. `JSON.parse` gives `any`. This function keeps the value as
+ * `unknown`, so that each read of it goes through a reader that checks its
+ * shape.
+ *
+ * @param path The file to read.
+ * @param read Gives the text of a file.
+ * @param what The words that start each error, such as `the Vial export`.
+ * @returns The parsed value.
+ * @throws If the file is missing or is not JSON. The message starts with the
+ *   words and the path.
+ */
+function readJson(path: string, read: (path: string) => string, what: string): unknown {
+  return withContext(
+    () => JSON.parse(read(path)) as unknown,
+    (message) => `${what} ${path}: ${message}`,
+  );
+}
+
+/** One wireless keyboard for the check of the home row mods. */
+interface HomeRowKeyboard {
+  /** The keymap file. */
+  readonly path: string;
+  /** The bindings of each layer, in position order. */
+  readonly layers: Readonly<Record<string, readonly string[]>>;
+}
+
+/** What the check of the home row mods found, for both wireless keyboards. */
+export interface HomeRowCheck {
+  readonly settings: TapHoldSettings;
+  readonly nodes: readonly (readonly [string, readonly HomeRowNode[]])[];
+  readonly differences: readonly HomeRowDifference[];
+}
+
+/**
+ * Check the home row mods of both wireless keyboards against the tap-hold
+ * settings of the wired Sofle.
+ *
+ * Each keyboard uses its own sides and its own position names. A check that
+ * used the sides of one keyboard for the other would read the wrong hand.
+ *
+ * @param exported The parsed export of the wired Sofle.
+ * @param corne The Corne keymap and its layers.
+ * @param sofle The wireless Sofle keymap and its layers.
+ * @param read Reads a file. The tests pass their own.
+ * @param wiredFirmware The parsed `keyboard.json` of the wired Sofle firmware,
+ *   and its path for the messages. With Chordal Hold on, each hand in it must
+ *   agree with the sides of the wireless Sofle.
+ * @returns The settings, the nodes of each keyboard, and each difference. The
+ *   differences of the wired hands come last.
+ * @throws If the export holds no valid tap-hold settings, if the nodes of a
+ *   keyboard cannot be read, or if the `keyboard.json` cannot be used. The
+ *   message names the keyboard or the file.
+ */
+export function checkHomeRowMods(
+  exported: unknown,
+  corne: HomeRowKeyboard,
+  sofle: HomeRowKeyboard,
+  read: (path: string) => string,
+  wiredFirmware: WiredFirmware,
+): HomeRowCheck {
+  const settings = tapHoldSettings(exported);
+  const keyboards = [
+    { name: CORNE, keyboard: corne, sides: CORNE_SIDES, names: POSITION_NAMES },
+    { name: SOFLE, keyboard: sofle, sides: SOFLE_SIDES, names: SOFLE_POSITION_NAMES },
+  ];
+  const checked = keyboards.map(({ name, keyboard, sides, names }) => {
+    const nodes = withContext(
+      () => homeRowNodes(keyboard.path, read),
+      (message) => `the wireless ${name} home row mods: ${message}`,
+    );
+    return { name, nodes, differences: homeRowDifferences(name, nodes, keyboard.layers, settings, sides, names) };
+  });
+  const hands = withContext(
+    () => wiredHands(wiredFirmware.json),
+    (message) => `${WIRED_FIRMWARE_WORDS} ${wiredFirmware.path}: ${message}`,
+  );
+  return {
+    settings,
+    nodes: checked.map(({ name, nodes }) => [name, nodes] as const),
+    differences: [...checked.flatMap(({ differences }) => differences), ...wiredHandDifferences(hands, settings)],
+  };
+}
+
 /** Every argument that names a mode or an option starts with these two marks. */
 const OPTION_PREFIX = "--";
 
@@ -3067,8 +4133,10 @@ const USAGE = [
   `use ${CHECK_MODE}, ${PRINT_MODE}, or ${SELF_TEST_MODE}, ` +
     `with ${ROOT_OPTION} DIR, ${KEYMAP_OPTION} FILE, and ${SOFLE_KEYMAP_OPTION} FILE as you need`,
   `exit ${EXIT_MATCH}: both wireless keymaps match the wired keymap, the two ${ADJ_LAYER} layers match, ` +
-    `and a route reaches the ${SOFLE} ${ADJ_LAYER}. ` +
-    `exit ${EXIT_DIFFER}: a comparison differs, or no route reaches ${ADJ_LAYER}. ` +
+    `a route reaches the ${SOFLE} ${ADJ_LAYER}, each home row mod node agrees with each setting, ` +
+    `and each wired hand is right for Chordal Hold. ` +
+    `exit ${EXIT_DIFFER}: a comparison differs, no route reaches ${ADJ_LAYER}, ` +
+    `a home row mod node differs from a setting, or a wired hand is wrong. ` +
     `exit ${EXIT_BROKEN}: the script could not answer.`,
   `set ${STACK_VARIABLE} to see the stack of a failure.`,
 ].join("\n");
@@ -3573,7 +4641,8 @@ function selfTest(): void {
   assert.equal(translate("KC_F12"), "kp F12", "function keycode");
   assert.equal(translate("KC_SLASH"), "kp FSLH", "a keycode that ZMK spells differently");
   assert.equal(translate("LSFT(KC_LBRACKET)"), "kp LBRC", "a shifted keycode");
-  assert.equal(translate("LCTL_T(KC_A)"), "hm LCTRL A", "a home row mod");
+  assert.equal(translate("LCTL_T(KC_A)"), "hml LCTRL A", "a home row mod of the left hand");
+  assert.equal(translate("RSFT_T(KC_J)"), "hmr RIGHT_SHIFT J", "a home row mod of the right hand");
   assert.equal(translate("KC_TRNS"), TRANSPARENT, "transparent");
   assert.equal(translate("MO(2)"), "mo 1", "a layer key, renumbered onto NAV");
   assert.equal(translate("MO(3)"), "mo 2", "a layer key, renumbered onto SYM");
@@ -4656,7 +5725,7 @@ function selfTest(): void {
   // positions prove that the mirror of the export comes back in order.
   const sofleForms: readonly (readonly [string, string, string, string])[] = [
     ["a plain key", "KC_TAB", "kp TAB", "kp ENTER"],
-    ["a home row mod", "LCTL_T(KC_A)", "hm LCTRL A", "kp A"],
+    ["a home row mod", "LCTL_T(KC_A)", "hml LCTRL A", "kp A"],
     ["a mouse click", "KC_BTN1", "mkp LCLK", "mkp RCLK"],
     ["a layer key", "MO(2)", "mo 1", "mo 2"],
     ["a key the wireless Sofle dropped", "KC_HOME", "kp HOME", TRANSPARENT],
@@ -6039,6 +7108,814 @@ function selfTest(): void {
     "another file was the program and this one was imported, so do not run",
   );
 
+  // -------------------------------------------------------------------------
+  // The home row mods against the tap-hold settings of the wired Sofle
+  // (timmattison/keyboards#10 and #11).
+  // -------------------------------------------------------------------------
+
+  // The five settings come from the `settings` block, by their Vial numbers.
+  const exportWith = (settings: Record<string, unknown>): unknown => ({ settings });
+  const allOn = { "22": 1, "23": 0, "24": 0, "26": 1, "27": 0 };
+  assert.deepEqual(
+    tapHoldSettings(exportWith({ ...allOn, "7": 250, "25": 200 })),
+    { permissiveHold: true, holdOnOtherKeyPress: false, retroTapping: false, chordalHold: true, flowTapMs: 0 },
+    "Permissive Hold and Chordal Hold on, and no Flow Tap",
+  );
+  assert.deepEqual(
+    tapHoldSettings(exportWith({ "22": 0, "23": 0, "24": 0, "26": 0, "27": 150 })),
+    { permissiveHold: false, holdOnOtherKeyPress: false, retroTapping: false, chordalHold: false, flowTapMs: 150 },
+    "the switches off, and a Flow Tap term",
+  );
+  assert.deepEqual(
+    tapHoldSettings(exportWith({ "22": 0, "23": 1, "24": 1, "26": 0, "27": 0 })),
+    { permissiveHold: false, holdOnOtherKeyPress: true, retroTapping: true, chordalHold: false, flowTapMs: 0 },
+    "Hold On Other Key Press and Retro Tapping on",
+  );
+
+  // MUTATION: a missing or strange setting must stop the run, never read as off.
+  const without = (settings: Record<string, unknown>, setting: string): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(settings).filter(([key]) => key !== setting));
+  const badSettings: readonly (readonly [string, unknown, RegExp])[] = [
+    ["no settings block", { layout: [] }, /holds no settings block/],
+    [
+      "a settings block that is not an object",
+      { settings: [] },
+      /expected the settings block of the Vial export to be a JSON object, got array/,
+    ],
+    ["no Permissive Hold", exportWith(without(allOn, "22")), /no Permissive Hold \(Vial setting 22\)/],
+    ["no Hold On Other Key Press", exportWith(without(allOn, "23")), /no Hold On Other Key Press \(Vial setting 23\)/],
+    ["no Retro Tapping", exportWith(without(allOn, "24")), /no Retro Tapping \(Vial setting 24\)/],
+    ["no Chordal Hold", exportWith(without(allOn, "26")), /no Chordal Hold \(Vial setting 26\)/],
+    ["no Flow Tap", exportWith(without(allOn, "27")), /no Flow Tap \(Vial setting 27\)/],
+    ["a Flow Tap term that is text", exportWith({ ...allOn, "27": "0" }), /Vial setting 27\) is "0"/],
+    ["a negative Flow Tap term", exportWith({ ...allOn, "27": -1 }), /Vial setting 27\) is -1/],
+    ["a switch that is not 0 or 1", exportWith({ ...allOn, "22": 2 }), /Vial setting 22\) is 2, not 0 or 1/],
+    ["a Hold On Other Key Press that is not 0 or 1", exportWith({ ...allOn, "23": 2 }), /Vial setting 23\) is 2, not 0 or 1/],
+    ["a Retro Tapping that is not 0 or 1", exportWith({ ...allOn, "24": 2 }), /Vial setting 24\) is 2, not 0 or 1/],
+  ];
+  for (const [what, exported, message] of badSettings) {
+    assert.throws(() => tapHoldSettings(exported), message, `${what} stops the run`);
+  }
+
+  // The reader names each quoted include, in file order, so a caller can read
+  // the file. A system include names a file of ZMK or Zephyr, which no
+  // keyboard repository holds.
+  assert.deepEqual(
+    readDevicetree(
+      '#include <behaviors.dtsi>\n#include "homerow-mods.dtsi"\n#include<c.h>\n#  include  "sub/x.dtsi"  \n/ { };',
+    ).includes,
+    ["homerow-mods.dtsi", "sub/x.dtsi"],
+    "each quoted include, and no system include",
+  );
+  assert.throws(
+    () => readDevicetree("/ { };\n#include HOME_ROW_MODS\n"),
+    /devicetree line 2: the reader cannot read #include HOME_ROW_MODS/,
+    "an include that names no file stops the read",
+  );
+
+  // The hand of each position comes from the Vial matrix cell of the
+  // position. Each thumb key is a side of its own, because a home row key of
+  // either hand takes every thumb as a trigger. The encoder pushes belong to
+  // their hands.
+  const sideCounts = (sides: readonly Side[]): number[] =>
+    [LEFT_SIDE, RIGHT_SIDE, THUMB_SIDE].map((side) => sides.filter((s) => s === side).length);
+  assert.deepEqual(sideCounts(SOFLE_SIDES), [25, 25, 10], "the Sofle has 25 keys on each hand and 10 thumbs");
+  assert.deepEqual([SOFLE_SIDES[42], SOFLE_SIDES[43]], [LEFT_SIDE, RIGHT_SIDE], "each encoder push is on its hand");
+  assert.deepEqual(SOFLE_SIDES.slice(50), Array(10).fill(THUMB_SIDE), "positions 50 to 59 are the Sofle thumbs");
+  assert.deepEqual(
+    SOFLE_SIDES.slice(24, 36),
+    [...Array(6).fill(LEFT_SIDE), ...Array(6).fill(RIGHT_SIDE)],
+    "the Sofle home row splits in the middle",
+  );
+  assert.deepEqual(sideCounts(CORNE_SIDES), [18, 18, 6], "the Corne has 18 keys on each hand and 6 thumbs");
+  assert.deepEqual(CORNE_SIDES.slice(36), Array(6).fill(THUMB_SIDE), "positions 36 to 41 are the Corne thumbs");
+  assert.deepEqual(
+    CORNE_SIDES.slice(12, 24),
+    [...Array(6).fill(LEFT_SIDE), ...Array(6).fill(RIGHT_SIDE)],
+    "the Corne home row splits in the middle",
+  );
+
+  // The labels of the home row mods come from the translations of the QMK
+  // mod-taps, so a new mod-tap node cannot go unchecked.
+  assert.deepEqual(HOME_ROW_LABELS, ["hml", "hmr"], "each mod-tap maps to hml or hmr");
+
+  // The reader of the home row mods: a keymap that includes a file of nodes,
+  // as both wireless keyboards do.
+  const holdTap = (label: string, body: string): string =>
+    `        ${label}: ${label}_node {\n` +
+    '            compatible = "zmk,behavior-hold-tap";\n' +
+    "            #binding-cells = <2>;\n" +
+    "            bindings = <&kp>, <&kp>;\n" +
+    `${body}\n` +
+    "        };\n";
+  const goodLeft =
+    '            flavor = "balanced";\n' +
+    "            quick-tap-ms = <180>;\n" +
+    "            hold-trigger-key-positions = <RIGHT_HAND THUMBS>;\n" +
+    "            hold-trigger-on-release;";
+  const goodRight = goodLeft.replace("RIGHT_HAND", "LEFT_HAND");
+  const nodesFile = (left = goodLeft, right = goodRight, extra = ""): string =>
+    "#define LEFT_HAND 0 1 2\n#define RIGHT_HAND 3 4 5\n#define THUMBS 6 7\n" +
+    `/ {\n    behaviors {\n${holdTap("hml", left)}${holdTap("hmr", right)}    };\n};\n${extra}`;
+  const keymapFile = (include = '#include "nodes.dtsi"', body = ""): string =>
+    `#include <behaviors.dtsi>\n${include}\n/ {\n    keymap {\n        compatible = "zmk,keymap";\n    };\n${body}};\n`;
+  const fakeRead =
+    (files: Readonly<Record<string, string>>) =>
+    (path: string): string => {
+      const text = files[path];
+      if (text === undefined) throw new Error(`ENOENT: no such file, open '${path}'`);
+      return text;
+    };
+  const KEYMAP_FIXTURE = "/kb/config/board.keymap";
+  const NODES_FIXTURE = "/kb/config/nodes.dtsi";
+  const readNodes = (files: Readonly<Record<string, string>>): HomeRowNode[] =>
+    homeRowNodes(KEYMAP_FIXTURE, fakeRead(files));
+
+  const [left, right] = readNodes({ [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile() });
+  assert.deepEqual(
+    left,
+    {
+      label: "hml",
+      where: `${NODES_FIXTURE} line 6`,
+      flavor: "balanced",
+      idle: [],
+      triggers: [3, 4, 5, 6, 7],
+      onRelease: true,
+      retroTap: false,
+    },
+    "the left node, with each #define of its file spread into positions",
+  );
+  assert.deepEqual(right.triggers, [0, 1, 2, 6, 7], "the right node");
+
+  const [retroLeft] = readNodes({
+    [KEYMAP_FIXTURE]: keymapFile(),
+    [NODES_FIXTURE]: nodesFile(`${goodLeft}\n            retro-tap;`),
+  });
+  assert.equal(retroLeft.retroTap, true, "a node with retro-tap");
+  assert.equal(left.retroTap, false, "a node without retro-tap");
+
+  const plainLeft = '            flavor = "tap-preferred";\n            quick-tap-ms = <180>;\n            global-quick-tap;';
+  const [oldLeft] = readNodes({ [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile(plainLeft) });
+  assert.deepEqual(
+    [oldLeft.flavor, oldLeft.idle, oldLeft.triggers, oldLeft.onRelease],
+    ["tap-preferred", ["global-quick-tap"], undefined, false],
+    "a node of the old kind: tap-preferred, an idle rule, and no trigger positions",
+  );
+  const [noFlavor] = readNodes({
+    [KEYMAP_FIXTURE]: keymapFile(),
+    [NODES_FIXTURE]: nodesFile("            require-prior-idle-ms = <150>;"),
+  });
+  assert.deepEqual(
+    [noFlavor.flavor, noFlavor.idle],
+    ["hold-preferred", ["require-prior-idle-ms"]],
+    "a node with no flavor has the default of ZMK, and require-prior-idle-ms is an idle rule",
+  );
+
+  // The nodes can stand in the keymap itself, and an include can include
+  // another file.
+  const inlineKeymap =
+    "#define LEFT_HAND 0 1 2\n#define RIGHT_HAND 3 4 5\n#define THUMBS 6 7\n" +
+    `/ {\n    behaviors {\n${holdTap("hml", goodLeft)}${holdTap("hmr", goodRight)}    };\n` +
+    '    keymap {\n        compatible = "zmk,keymap";\n    };\n};\n';
+  assert.deepEqual(
+    readNodes({ [KEYMAP_FIXTURE]: inlineKeymap }).map((node) => node.where),
+    [`${KEYMAP_FIXTURE} line 6`, `${KEYMAP_FIXTURE} line 15`],
+    "nodes in the keymap itself",
+  );
+  assert.deepEqual(
+    readNodes({
+      [KEYMAP_FIXTURE]: keymapFile('#include "outer.dtsi"'),
+      "/kb/config/outer.dtsi": '#include "inner/nodes.dtsi"\n',
+      "/kb/config/inner/nodes.dtsi": nodesFile(),
+    }).map((node) => node.where),
+    ["/kb/config/inner/nodes.dtsi line 6", "/kb/config/inner/nodes.dtsi line 15"],
+    "an include of an include, beside the file that includes it",
+  );
+
+  // MUTATION: each node that the script cannot read in full stops the run. A
+  // node that nobody read is a comparison that nobody made.
+  const badNodes: readonly (readonly [string, Readonly<Record<string, string>>, RegExp])[] = [
+    ["a missing node", { [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile().replace(/hmr/g, "hmx") }, /no node carries the label hmr/],
+    [
+      "a label on two nodes",
+      { [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile(goodLeft, goodRight, `/ {\n${holdTap("hml", goodLeft)}};\n`) },
+      /the label hml stands on 2 nodes/,
+    ],
+    [
+      "a block that changes a node from outside it",
+      { [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile(goodLeft, goodRight, '&hml {\n    flavor = "tap-preferred";\n};\n') },
+      /changes hml from outside its node/,
+    ],
+    [
+      "a second root block at the path of a node, in the same file",
+      {
+        [KEYMAP_FIXTURE]: keymapFile(),
+        [NODES_FIXTURE]: nodesFile(goodLeft, goodRight, '/ {\n    behaviors {\n        hml_node {\n            flavor = "tap-preferred";\n        };\n    };\n};\n'),
+      },
+      /\/kb\/config\/nodes\.dtsi line 26: another root block holds the home row mod hml node \/behaviors\/hml_node/,
+    ],
+    [
+      "a second root block at the path of a node, in the keymap",
+      {
+        [KEYMAP_FIXTURE]: keymapFile(
+          '#include "nodes.dtsi"',
+          '};\n/ {\n    behaviors {\n        hml_node {\n            flavor = "tap-preferred";\n        };\n    };\n',
+        ),
+        [NODES_FIXTURE]: nodesFile(),
+      },
+      /\/kb\/config\/board\.keymap line 8: another root block holds the home row mod hml node \/behaviors\/hml_node/,
+    ],
+    [
+      "an override of a label of a node that holds a node",
+      {
+        [KEYMAP_FIXTURE]: keymapFile(),
+        [NODES_FIXTURE]: nodesFile(goodLeft, goodRight, '&beh {\n    hml_node {\n        flavor = "tap-preferred";\n    };\n};\n').replace(
+          "    behaviors {",
+          "    beh: behaviors {",
+        ),
+      },
+      /\/kb\/config\/nodes\.dtsi line 26: an override of &beh changes a node that holds the home row mod hml/,
+    ],
+    [
+      "a node inside an override block",
+      {
+        [KEYMAP_FIXTURE]: keymapFile(),
+        [NODES_FIXTURE]: nodesFile().replace("/ {\n    behaviors {", "&other {\n    behaviors {"),
+      },
+      /\/kb\/config\/nodes\.dtsi line 4: the home row mod hml node is in the override &other/,
+    ],
+    [
+      "a node that is not a hold-tap",
+      {
+        [KEYMAP_FIXTURE]: keymapFile(),
+        // The first compatible of the file is the one of hml.
+        [NODES_FIXTURE]: nodesFile().replace('"zmk,behavior-hold-tap"', '"zmk,behavior-mod-morph"'),
+      },
+      /hml: the node is not a zmk,behavior-hold-tap behavior/,
+    ],
+    [
+      "a position that no #define gives",
+      { [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile().replace("#define THUMBS 6 7\n", "") },
+      /the cell THUMBS is not a number, and no #define of its file gives it one/,
+    ],
+    [
+      "a #define that names itself",
+      { [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile().replace("#define THUMBS 6 7", "#define THUMBS 6 MORE\n#define MORE THUMBS") },
+      /#define THUMBS names itself: THUMBS, MORE, THUMBS/,
+    ],
+    ["a flavor that is not a string", { [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile(goodLeft.replace('"balanced"', "<1>")) }, /hml: flavor is not one string/],
+    ["an include that is missing", { [KEYMAP_FIXTURE]: keymapFile() }, /\/kb\/config\/nodes\.dtsi: ENOENT/],
+  ];
+  for (const [what, files, message] of badNodes) {
+    assert.throws(() => readNodes(files), message, `${what} stops the run`);
+  }
+
+  // The comparison. The fixture is a Corne base layer with the home row mods
+  // where the Corne has them, and nodes that agree with every setting on.
+  const corneBase = (): string[] => {
+    const layer = Array<string>(SHARED_PER_LAYER).fill("kp X");
+    ["hml LCTRL A", "hml LEFT_ALT S", "hml LEFT_GUI D", "hml LEFT_SHIFT F"].forEach((b, i) => (layer[13 + i] = b));
+    ["hmr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr RIGHT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (layer[19 + i] = b));
+    return layer;
+  };
+  const triggersFor = (own: Side): number[] =>
+    CORNE_SIDES.flatMap((side, position) => (side === own ? [] : [position]));
+  const nodeFor = (label: string, own: Side, change: Partial<HomeRowNode> = {}): HomeRowNode => ({
+    label,
+    where: `fixture ${label}`,
+    flavor: "balanced",
+    idle: [],
+    triggers: triggersFor(own),
+    onRelease: true,
+    retroTap: false,
+    ...change,
+  });
+  const ON: TapHoldSettings = {
+    permissiveHold: true,
+    holdOnOtherKeyPress: false,
+    retroTapping: false,
+    chordalHold: true,
+    flowTapMs: 0,
+  };
+  const differencesOf = (
+    left: Partial<HomeRowNode> = {},
+    settings: TapHoldSettings = ON,
+    layer: readonly string[] = corneBase(),
+    right: Partial<HomeRowNode> = {},
+  ): string[] =>
+    homeRowDifferences(
+      CORNE,
+      [nodeFor("hml", LEFT_SIDE, left), nodeFor("hmr", RIGHT_SIDE, right)],
+      { DEF: layer, NAV: blankLayer() },
+      settings,
+      CORNE_SIDES,
+      POSITION_NAMES,
+    ).map((d) => `${d.keyboard} ${d.label}: ${d.text}`);
+
+  assert.deepEqual(differencesOf(), [], "nodes that agree with every setting");
+  const oldKind: Partial<HomeRowNode> = { flavor: "tap-preferred", triggers: undefined, onRelease: false };
+  assert.deepEqual(
+    differencesOf(oldKind, { ...ON, permissiveHold: false, chordalHold: false }, corneBase(), oldKind),
+    [],
+    "nodes of the old kind agree with the settings of the old wired Sofle",
+  );
+  const idleRule: Partial<HomeRowNode> = { idle: ["require-prior-idle-ms"] };
+  assert.deepEqual(
+    differencesOf(idleRule, { ...ON, flowTapMs: 150 }, corneBase(), idleRule),
+    [],
+    "an idle rule agrees with a Flow Tap term",
+  );
+
+  // MUTATION: one fixture for each way to break each rule. Each one must name
+  // the node and what to change.
+  const broken: readonly (readonly [string, Partial<HomeRowNode>, TapHoldSettings, RegExp])[] = [
+    // timmattison/keyboards#10: Flow Tap and the idle rule.
+    ["global-quick-tap with no Flow Tap", { idle: ["global-quick-tap"] }, ON, /^Corne hml: holds global-quick-tap, but Flow Tap \(Vial setting 27\) is 0/],
+    ["require-prior-idle-ms with no Flow Tap", { idle: ["require-prior-idle-ms"] }, ON, /^Corne hml: holds require-prior-idle-ms, but Flow Tap \(Vial setting 27\) is 0/],
+    ["no idle rule with a Flow Tap term", {}, { ...ON, flowTapMs: 150 }, /^Corne hml: has no idle rule, but Flow Tap \(Vial setting 27\) is 150 ms/],
+    // timmattison/keyboards#11: Permissive Hold and the flavor.
+    ["no balanced flavor with Permissive Hold on", { flavor: "tap-preferred" }, ON, /^Corne hml: has the flavor "tap-preferred", but Permissive Hold \(Vial setting 22\) is on/],
+    [
+      "the balanced flavor with Permissive Hold and Hold On Other Key Press off",
+      {},
+      { ...ON, permissiveHold: false },
+      /^Corne hml: has the flavor "balanced", but Permissive Hold \(Vial setting 22\) and Hold On Other Key Press \(Vial setting 23\) are off, which needs "tap-preferred"$/,
+    ],
+    // Retro Tapping and the retro-tap property.
+    ["no retro-tap with Retro Tapping on", {}, { ...ON, retroTapping: true }, /^Corne hml: has no retro-tap, but Retro Tapping \(Vial setting 24\) is on$/],
+    ["retro-tap with Retro Tapping off", { retroTap: true }, ON, /^Corne hml: has retro-tap, but Retro Tapping \(Vial setting 24\) is off$/],
+    // timmattison/keyboards#11: Chordal Hold and the trigger positions.
+    ["no trigger list with Chordal Hold on", { triggers: undefined }, ON, /^Corne hml: has no hold-trigger-key-positions, but Chordal Hold \(Vial setting 26\) is on/],
+    ["no hold-trigger-on-release with Chordal Hold on", { onRelease: false }, ON, /^Corne hml: has no hold-trigger-on-release, but Chordal Hold \(Vial setting 26\) is on/],
+    ["a trigger list with Chordal Hold off", { onRelease: false }, { ...ON, chordalHold: false }, /^Corne hml: has hold-trigger-key-positions, but Chordal Hold \(Vial setting 26\) is off/],
+    ["hold-trigger-on-release with Chordal Hold off", { triggers: undefined }, { ...ON, chordalHold: false }, /^Corne hml: has hold-trigger-on-release, but Chordal Hold \(Vial setting 26\) is off/],
+    ["a trigger of the same hand", { triggers: [...triggersFor(LEFT_SIDE), 14] }, ON, /^Corne hml: hold-trigger-key-positions holds 1 position\(s\) of its own hand: home S$/],
+    ["a missing trigger of the other hand", { triggers: triggersFor(LEFT_SIDE).filter((p) => p !== 30) }, ON, /^Corne hml: hold-trigger-key-positions lacks 1 position\(s\) of the other hand and the thumbs: low N$/],
+    ["a missing thumb", { triggers: triggersFor(LEFT_SIDE).filter((p) => p !== 40) }, ON, /^Corne hml: hold-trigger-key-positions lacks 1 position\(s\) of the other hand and the thumbs: thumb R2$/],
+    ["a position past the last one", { triggers: [...triggersFor(LEFT_SIDE), 42] }, ON, /^Corne hml: hold-trigger-key-positions holds 42, past the last position 41$/],
+  ];
+  for (const [what, change, settings, message] of broken) {
+    // hmr stays the same, so a change of the settings can make it differ too.
+    // Each fixture breaks hml, so only the lines of hml count.
+    const found = differencesOf(change, settings).filter((d) => d.startsWith("Corne hml"));
+    assert.equal(found.length, 1, `${what}: one difference, got ${inspect(found)}`);
+    assert.match(found[0], message, `${what}: the difference names the node and the rule`);
+  }
+
+  // The flavor follows the switches in one order: hold-preferred when Hold On
+  // Other Key Press is on, else balanced when Permissive Hold is on, else
+  // tap-preferred. Each flavor must equal it, so ZMK default of a node with no
+  // flavor (hold-preferred) and tap-unless-interrupted differ where they do not.
+  const flavorLines = (flavor: string, permissiveHold: boolean, holdOnOtherKeyPress: boolean): string[] =>
+    differencesOf({ flavor }, { ...ON, permissiveHold, holdOnOtherKeyPress }).filter(
+      (d) => d.startsWith("Corne hml") && d.includes("has the flavor"),
+    );
+  const flavorTable: readonly (readonly [string, boolean, boolean, string, boolean])[] = [
+    // [what, 22, 23, node flavor, differs]
+    ["Hold On Other Key Press on: balanced", true, true, "balanced", true],
+    ["Hold On Other Key Press on: hold-preferred", true, true, "hold-preferred", false],
+    ["Hold On Other Key Press on, Permissive Hold off: hold-preferred", false, true, "hold-preferred", false],
+    ["Hold On Other Key Press on, Permissive Hold off: balanced", false, true, "balanced", true],
+    ["both off: balanced", false, false, "balanced", true],
+    ["both off: hold-preferred", false, false, "hold-preferred", true],
+    ["both off: tap-unless-interrupted", false, false, "tap-unless-interrupted", true],
+    ["both off: tap-preferred", false, false, "tap-preferred", false],
+    ["Permissive Hold on: balanced", true, false, "balanced", false],
+    ["Permissive Hold on: hold-preferred", true, false, "hold-preferred", true],
+    ["Permissive Hold on: tap-unless-interrupted", true, false, "tap-unless-interrupted", true],
+    ["Permissive Hold on: tap-preferred", true, false, "tap-preferred", true],
+  ];
+  for (const [what, permissive, holdOnOther, flavor, differs] of flavorTable) {
+    assert.equal(flavorLines(flavor, permissive, holdOnOther).length, differs ? 1 : 0, what);
+  }
+  assert.match(
+    flavorLines("balanced", false, true)[0],
+    /^Corne hml: has the flavor "balanced", but Hold On Other Key Press \(Vial setting 23\) is on, which needs "hold-preferred"$/,
+    "the message of Hold On Other Key Press on",
+  );
+  assert.match(
+    flavorLines("tap-preferred", true, false)[0],
+    /^Corne hml: has the flavor "tap-preferred", but Permissive Hold \(Vial setting 22\) is on and Hold On Other Key Press \(Vial setting 23\) is off, which needs "balanced"$/,
+    "the message of Permissive Hold on alone",
+  );
+  assert.deepEqual(
+    differencesOf({ retroTap: true }, { ...ON, retroTapping: true }, corneBase(), { retroTap: true }),
+    [],
+    "a node with retro-tap agrees with Retro Tapping on",
+  );
+
+  // MUTATION: a node that binds keys of both hands has no own hand, so its
+  // trigger list cannot be right. A node that no key binds has no hand either.
+  const bothHands = corneBase();
+  bothHands[19] = "hml RIGHT_SHIFT J";
+  assert.deepEqual(
+    differencesOf({}, ON, bothHands).filter((d) => d.startsWith("Corne hml")),
+    ["Corne hml: binds keys of more than one hand or a thumb: home A, home S, home D, home F, home J — each hand needs its own node"],
+    "a node on both hands",
+  );
+  const unbound = corneBase().map((b) => (b.startsWith("hml ") ? "kp X" : b));
+  assert.deepEqual(
+    differencesOf({}, ON, unbound),
+    ["Corne hml: no key of the keymap binds &hml, so nobody knows its hand"],
+    "a node that no key binds",
+  );
+
+  // The paths of the fake files of the home row mod checks.
+  const CORNE_KEYMAP_FIXTURE = "/c/config/corne.keymap";
+  const CORNE_NODES_FIXTURE = "/c/config/nodes.dtsi";
+  const SOFLE_KEYMAP_FIXTURE = "/s/config/sofle.keymap";
+  const SOFLE_NODES_FIXTURE = "/s/config/nodes.dtsi";
+  const WIRED_JSON_FIXTURE = "/w/keyboard.json";
+  // Both keyboards together: the export gives the settings, and each keymap
+  // gives its nodes. The Sofle fixture holds the trigger lists of the Corne,
+  // which are wrong on the Sofle. So only the Sofle differs, and a check that
+  // used the sides of one keyboard for the other would fail here.
+  const listOf = (sides: readonly Side[], wanted: Side): string =>
+    sides.flatMap((side, position) => (side === wanted ? [String(position)] : [])).join(" ");
+  const corneNodes =
+    `#define LEFT_HAND ${listOf(CORNE_SIDES, LEFT_SIDE)}\n#define RIGHT_HAND ${listOf(CORNE_SIDES, RIGHT_SIDE)}\n` +
+    `#define THUMBS ${listOf(CORNE_SIDES, THUMB_SIDE)}\n` +
+    `/ {\n    behaviors {\n${holdTap("hml", goodLeft)}${holdTap("hmr", goodRight)}    };\n};\n`;
+  const sofleBase = Array<string>(SOFLE_KEYS).fill("kp X");
+  // The keymap argument of each keyboard, and the four fake files of both.
+  const corneKeyboard = () => ({ path: CORNE_KEYMAP_FIXTURE, layers: { DEF: corneBase() } });
+  const sofleKeyboard = () => ({ path: SOFLE_KEYMAP_FIXTURE, layers: { DEF: sofleBase } });
+  const bothKeyboardFiles = (): Record<string, string> => ({
+    [CORNE_KEYMAP_FIXTURE]: keymapFile(),
+    [CORNE_NODES_FIXTURE]: corneNodes,
+    [SOFLE_KEYMAP_FIXTURE]: keymapFile(),
+    [SOFLE_NODES_FIXTURE]: corneNodes,
+  });
+  ["hml LCTRL A", "hml LEFT_ALT S", "hml LEFT_GUI D", "hml LEFT_SHIFT F"].forEach((b, i) => (sofleBase[25 + i] = b));
+  ["hmr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr RIGHT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (sofleBase[31 + i] = b));
+  // The hand of each wired key, as the firmware source gives it. Each key has
+  // the hand that its side needs: `*` for a thumb, else `L` or `R`.
+  const handFor = (side: Side): string => (side === THUMB_SIDE ? "*" : side === LEFT_SIDE ? "L" : "R");
+  const goodKeys = (): Record<string, unknown>[] =>
+    SOFLE_MATRIX_ORDER.map(([row, column], i) => ({ matrix: [row, column], x: i, y: 0, hand: handFor(SOFLE_SIDES[i]) }));
+  const keyboardJsonOf = (keys: unknown, name = "LAYOUT"): unknown => ({ layouts: { [name]: { layout: keys } } });
+  const withHand = (position: number, hand: unknown): unknown => {
+    const keys = goodKeys();
+    if (hand === undefined) delete keys[position].hand;
+    else keys[position].hand = hand;
+    return keyboardJsonOf(keys);
+  };
+  const wiredFirmware: WiredFirmware = { path: WIRED_JSON_FIXTURE, json: keyboardJsonOf(goodKeys()) };
+  const both = checkHomeRowMods(
+    exportWith(allOn),
+    corneKeyboard(),
+    sofleKeyboard(),
+    fakeRead(bothKeyboardFiles()),
+    wiredFirmware,
+  );
+  assert.deepEqual(both.settings, ON, "the settings of the export");
+  assert.deepEqual(
+    both.nodes.map(([keyboard, nodes]) => [keyboard, nodes.map((node) => node.label)]),
+    [[CORNE, ["hml", "hmr"]], [SOFLE, ["hml", "hmr"]]],
+    "the nodes of each keyboard",
+  );
+  assert.deepEqual(
+    both.differences.map((d) => `${d.keyboard} ${d.label}: ${d.text.split(":")[0]}`),
+    [
+      "Sofle hml: hold-trigger-key-positions holds 6 position(s) of its own hand",
+      "Sofle hml: hold-trigger-key-positions lacks 17 position(s) of the other hand and the thumbs",
+      "Sofle hmr: hold-trigger-key-positions lacks 11 position(s) of the other hand and the thumbs",
+    ],
+    "the Corne lists agree on the Corne and differ on the Sofle",
+  );
+  assert.throws(
+    () =>
+      checkHomeRowMods(
+        exportWith(allOn),
+        corneKeyboard(),
+        sofleKeyboard(),
+        fakeRead({ [CORNE_KEYMAP_FIXTURE]: keymapFile(), [CORNE_NODES_FIXTURE]: corneNodes }),
+        wiredFirmware,
+      ),
+    /the wireless Sofle home row mods: \/s\/config\/sofle\.keymap: ENOENT/,
+    "a keymap that cannot be read stops the run, and the message names the keyboard",
+  );
+
+  // The wired Sofle firmware. With Chordal Hold on, QMK reads the hand of each
+  // key from `keyboard.json`. Each thumb must be `*`, because a thumb is a
+  // trigger of both hands on the wireless keyboards.
+  const WIRED = `wired ${SOFLE}`;
+  const wiredLines = (json: unknown, settings: TapHoldSettings = ON): string[] =>
+    wiredHandDifferences(wiredHands(json), settings).map((d) => `${d.keyboard} ${d.label}: ${d.text}`);
+  const hands = wiredHands(keyboardJsonOf(goodKeys()));
+  assert.equal(hands.length, SOFLE_KEYS, "one hand for each Sofle position");
+  assert.deepEqual(
+    [hands.filter((h) => h === "*").length, hands.filter((h) => h === "L").length, hands.filter((h) => h === "R").length],
+    [10, 25, 25],
+    "10 thumbs, and 25 keys on each hand",
+  );
+  assert.deepEqual(hands.slice(50), Array(10).fill("*"), "positions 50 to 59 are the thumbs");
+  assert.deepEqual([hands[42], hands[43]], ["L", "R"], "each encoder push is on its hand");
+  const reversed = goodKeys().reverse();
+  assert.deepEqual(
+    wiredHands(keyboardJsonOf(reversed)),
+    hands,
+    "the hand follows the matrix cell of the key, not the order of the file",
+  );
+  assert.equal(wiredHands(withHand(10, undefined))[10], undefined, "a key with no hand reads as no hand");
+  assert.deepEqual(
+    wiredHands({ layouts: { LAYOUT: { layout: goodKeys() }, OTHER: { layout: [] } } }),
+    hands,
+    "only the first layout counts",
+  );
+
+  // MUTATION: one fixture for each form of a file that the reader cannot use.
+  const keysWith = (change: (keys: Record<string, unknown>[]) => unknown): unknown => {
+    const keys = goodKeys();
+    return keyboardJsonOf(change(keys) ?? keys);
+  };
+  const badFirmware: readonly (readonly [string, unknown, RegExp])[] = [
+    ["a list", [], /expected keyboard\.json of the wired Sofle to be a JSON object, got array/],
+    ["null", null, /to be a JSON object, got null/],
+    ["no layouts", {}, /holds no layouts, so nobody knows the hand of a key/],
+    ["layouts that are a list", { layouts: [] }, /expected layouts to be a JSON object, got array/],
+    ["layouts with no layout", { layouts: {} }, /layouts holds no layout/],
+    ["a first layout that is a list", { layouts: { LAYOUT: [] } }, /expected the layout LAYOUT to be a JSON object, got array/],
+    ["a first layout with no layout list", { layouts: { LAYOUT: {} } }, /the layout LAYOUT holds no layout list/],
+    ["a layout list that is text", keyboardJsonOf("x"), /the layout LAYOUT holds no layout list/],
+    ["a first layout that is wrong, and a good second one", { layouts: { BAD: { layout: [] }, LAYOUT: { layout: goodKeys() } } }, /the layout BAD does not hold the 60 cells[\s\S]*missing 0,0/],
+    ["a key that is text", keysWith((keys) => keys.map((key, i) => (i === 3 ? "x" : key))), /key 3 of the layout LAYOUT: expected a JSON object, got string/],
+    ["a key with no matrix", keysWith((keys) => void delete keys[3].matrix), /key 3 of the layout LAYOUT: matrix is not two whole numbers/],
+    ["a matrix of one number", keysWith((keys) => void (keys[3].matrix = [1])), /key 3 of the layout LAYOUT: matrix is not two whole numbers/],
+    ["a matrix of a fraction", keysWith((keys) => void (keys[3].matrix = [1.5, 2])), /key 3 of the layout LAYOUT: matrix is not two whole numbers/],
+    ["a matrix of text", keysWith((keys) => void (keys[3].matrix = ["1", 2])), /key 3 of the layout LAYOUT: matrix is not two whole numbers/],
+    ["a missing cell", keysWith((keys) => keys.slice(1)), /does not hold the 60 cells of the wireless Sofle: missing 0,0$/],
+    ["an extra cell", keysWith((keys) => [...keys, { matrix: [10, 0], hand: "L" }]), /does not hold the 60 cells of the wireless Sofle: extra 10,0$/],
+    ["a cell twice", keysWith((keys) => void (keys[1].matrix = [0, 0])), /does not hold the 60 cells of the wireless Sofle: missing 0,1; duplicate 0,0$/],
+    ["a hand of text", withHand(5, "X"), /key 5 of the layout LAYOUT: the hand is "X", not "L", "R", or "\*"/],
+    ["a hand in lower case", withHand(5, "l"), /key 5 of the layout LAYOUT: the hand is "l"/],
+    ["a hand that is a number", withHand(5, 1), /key 5 of the layout LAYOUT: the hand is 1/],
+    ["a hand that is null", withHand(5, null), /key 5 of the layout LAYOUT: the hand is null/],
+  ];
+  for (const [what, json, message] of badFirmware) {
+    assert.throws(() => wiredHands(json), message, `${what} stops the run`);
+  }
+
+  // The comparison. With Chordal Hold on, each position needs the hand of its
+  // side. With Chordal Hold off, QMK does not read the table.
+  assert.deepEqual(wiredLines(keyboardJsonOf(goodKeys())), [], "hands that agree with Chordal Hold on");
+  const thumbName = SOFLE_POSITION_NAMES[53];
+  assert.deepEqual(
+    wiredLines(withHand(53, "L")),
+    [
+      `${WIRED} ${thumbName}: (Vial cell 4,3) has the hand "L" in keyboard.json, but Chordal Hold (Vial setting 26) is on, ` +
+        'and each thumb is a trigger of both hands on the wireless keyboards, which needs "*"',
+    ],
+    "a thumb of the left hand",
+  );
+  assert.equal(wiredLines(withHand(58, "R")).length, 1, "a thumb of the right hand");
+  assert.match(
+    wiredLines(withHand(0, "R")).join("\n"),
+    new RegExp(`^${WIRED} ${SOFLE_POSITION_NAMES[0]}: \\(Vial cell 0,0\\) has the hand "R" in keyboard\\.json, but Chordal Hold \\(Vial setting 26\\) is on, and the key is on the left half, which needs "L"$`),
+    "a left key with the hand R",
+  );
+  assert.equal(wiredLines(withHand(43, "L")).length, 1, "the right encoder push with the hand L");
+  assert.equal(wiredLines(withHand(42, "*")).length, 1, "the left encoder push with the hand *");
+  assert.match(
+    wiredLines(withHand(10, undefined)).join("\n"),
+    /^wired Sofle .*: \(Vial cell 5,1\) has no hand in keyboard\.json, so QMK guesses it from the geometry, but Chordal Hold \(Vial setting 26\) is on, which needs "R"$/,
+    "a key with no hand",
+  );
+  assert.equal(
+    wiredLines(keyboardJsonOf(goodKeys().map((key) => ({ matrix: key.matrix })))).length,
+    SOFLE_KEYS,
+    "no hand on any key, as in vial-qmk today: one difference for each position",
+  );
+  const OFF: TapHoldSettings = { ...ON, chordalHold: false };
+  assert.deepEqual(wiredLines(withHand(53, "L"), OFF), [], "a wrong hand is no difference with Chordal Hold off");
+  assert.deepEqual(wiredLines(withHand(10, undefined), OFF), [], "a missing hand is no difference with Chordal Hold off");
+
+  // Both checks together: the wired differences come after the node differences.
+  const withWiredThumb = checkHomeRowMods(
+    exportWith(allOn),
+    corneKeyboard(),
+    sofleKeyboard(),
+    fakeRead(bothKeyboardFiles()),
+    { path: WIRED_JSON_FIXTURE, json: withHand(53, "L") },
+  );
+  assert.equal(withWiredThumb.differences.length, both.differences.length + 1, "one more difference");
+  assert.match(
+    withWiredThumb.differences[withWiredThumb.differences.length - 1].text,
+    /^\(Vial cell 4,3\) has the hand "L"/,
+    "the wired difference comes last",
+  );
+  assert.equal(withWiredThumb.differences[withWiredThumb.differences.length - 1].keyboard, WIRED, "it names the wired Sofle");
+  assert.throws(
+    () =>
+      checkHomeRowMods(
+        exportWith(allOn),
+        corneKeyboard(),
+        sofleKeyboard(),
+        fakeRead(bothKeyboardFiles()),
+        { path: WIRED_JSON_FIXTURE, json: {} },
+      ),
+    /the wired Sofle firmware \/w\/keyboard\.json: the file holds no layouts/,
+    "a keyboard.json that the reader cannot use stops the run, and the message names the file",
+  );
+
+  // The two JSON files of the run: a read error, or text that is not JSON, must
+  // name the file, because the run parses two files.
+  const JSON_EXPORT_PATH = "/v/sofle.vil";
+  const jsonFiles = fakeRead({
+    [WIRED_JSON_FIXTURE]: "{",
+    [JSON_EXPORT_PATH]: "[",
+    "/v/good.vil": '{"layout": [1, 2]}',
+  });
+  assert.throws(
+    () => readJson(WIRED_JSON_FIXTURE, jsonFiles, WIRED_FIRMWARE_WORDS),
+    (error: unknown) =>
+      error instanceof Error &&
+      /^the wired Sofle firmware \/w\/keyboard\.json: .+/.test(error.message) &&
+      error.message !== (error.cause as Error).message,
+    "text that is not JSON: the message starts with the words and the path of keyboard.json",
+  );
+  assert.throws(
+    () => readJson(JSON_EXPORT_PATH, jsonFiles, VIAL_EXPORT_WORDS),
+    /^Error: the Vial export \/v\/sofle\.vil: .+/,
+    "text that is not JSON: the message starts with the words and the path of the export",
+  );
+  assert.throws(
+    () => readJson("/v/none.vil", jsonFiles, VIAL_EXPORT_WORDS),
+    /^Error: the Vial export \/v\/none\.vil: ENOENT/,
+    "a missing file: the message starts with the words and the path",
+  );
+  assert.deepEqual(
+    readJson("/v/good.vil", jsonFiles, VIAL_EXPORT_WORDS),
+    { layout: [1, 2] },
+    "valid JSON gives the parsed value",
+  );
+
+  // MUTATION: the devicetree compiler merges the blocks of every file that the
+  // keymap includes, also the blocks of the keymap, the conditional layers, the
+  // combos, and the sensor behaviors. A reader that reads the keymap file alone
+  // misses such a block, and the check compares a keymap that the firmware does
+  // not hold. One fixture for each node kind, with the block in an included
+  // file.
+  const INCLUDER_PATH = "/kb/include/board.keymap";
+  const INCLUDED_PATH = "/kb/include/extra.dtsi";
+  const INCLUDE_EXTRA = '#include "extra.dtsi"\n';
+  // The text as a pattern, with each LINE token for any line number.
+  const literal = (text: string): RegExp =>
+    new RegExp(text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replaceAll("LINE", "\\d+"));
+  const NOT_MERGED = "and the reader merges no blocks, so it cannot read the result";
+  const KEEPS_ONLY = "the reader reads it only in the keymap file";
+  const placeOf = (keymap: string, extra: string | null) => ({
+    path: INCLUDER_PATH,
+    read: fakeRead(extra === null ? { [INCLUDER_PATH]: keymap } : { [INCLUDER_PATH]: keymap, [INCLUDED_PATH]: extra }),
+  });
+  const sofleWith = (keymap: string, extra: string | null): SofleKeymap =>
+    parseSofleKeymap(keymap, placeOf(keymap, extra));
+  const corneWith = (keymap: string, extra: string | null): Record<string, string[]> =>
+    parseKeymap(keymap, placeOf(keymap, extra));
+  const expectRefusal = (what: string, run: () => unknown, message: RegExp): void => {
+    assert.throws(run, message, `${what} stops the run`);
+  };
+
+  const includeZFirst = sofleLayer({ 0: "kp Z" });
+  const includeConditional = conditionalBlock(conditionalLayer("1 2", "3"), "adj: adj_layer");
+  const includeCombo = comboBlock(`${KEY_POSITIONS} = <5 6>; ${BINDINGS} = <&kp A>;`);
+  const includeScroll = (n: string): string =>
+    n === "DEF" ? `${sofleLayer()}\n${volumeAndScroll}` : sofleLayer();
+  const includeKnob = (sensor: string) => (n: string): string =>
+    n === "DEF" ? `${sofleLayer()}\n${sensor}` : sofleLayer();
+  const includeVolume = "sensor-bindings = <&inc_dec_cp C_VOL_UP C_VOL_DN &trans>;";
+  const includedRefusals: readonly (readonly [string, () => unknown, RegExp])[] = [
+    [
+      "a second root block in an included file that changes a layer of the wireless Sofle",
+      () => sofleWith(INCLUDE_EXTRA + labeledSofleKeymap(), `/ { keymap { DEF { ${includeZFirst} }; }; };\n`),
+      literal(`${INCLUDED_PATH} line 1: another root block holds the keymap node /keymap, ${NOT_MERGED}`),
+    ],
+    [
+      "a second root block in an included file that changes a layer of the Corne",
+      () =>
+        corneWith(
+          keymapWithLayers(() => transparentBindings(), INCLUDE_EXTRA),
+          `/ { keymap { NAV { ${transparentBindings()} }; }; };\n`,
+        ),
+      literal(`${INCLUDED_PATH} line 1: another root block holds the keymap node /keymap, ${NOT_MERGED}`),
+    ],
+    [
+      "an override in an included file that changes a conditional layer",
+      () => sofleWith(sofleKeymap(undefined, INCLUDE_EXTRA, includeConditional), `&adj { ${THEN_LAYER} = <2>; };\n`),
+      literal(`${INCLUDED_PATH} line 1: an override of &adj changes the conditional layer adj_layer, ${NOT_MERGED}`),
+    ],
+    [
+      "a second root block in an included file that changes the combos",
+      () =>
+        sofleWith(
+          sofleKeymap(undefined, INCLUDE_EXTRA, includeCombo),
+          `/ { combos { combo_a { ${KEY_POSITIONS} = <1>; }; }; };\n`,
+        ),
+      literal(`${INCLUDED_PATH} line 1: another root block holds the combos node /combos, ${NOT_MERGED}`),
+    ],
+    [
+      "an override in an included file that changes a sensor behavior of the keymap",
+      () =>
+        sofleWith(
+          sofleKeymap(includeScroll, INCLUDE_EXTRA + scroll()),
+          "&scroll { bindings = <&msc SCRL_DOWN>, <&msc SCRL_UP>; };\n",
+        ),
+      literal(`${INCLUDED_PATH} line 1: an override of &scroll changes the behavior scroll, ${NOT_MERGED}`),
+    ],
+    [
+      "a second root block in an included file that changes a sensor behavior of the keymap",
+      () =>
+        sofleWith(
+          sofleKeymap(includeScroll, INCLUDE_EXTRA + scroll()),
+          "/ { behaviors { scroll_behavior { bindings = <&msc SCRL_DOWN>, <&msc SCRL_UP>; }; }; };\n",
+        ),
+      literal(
+        `${INCLUDED_PATH} line 1: another root block holds the behavior scroll node /behaviors/scroll_behavior, ${NOT_MERGED}`,
+      ),
+    ],
+    [
+      "an override in an included file that changes a sensor behavior that ZMK builds in",
+      () =>
+        sofleWith(
+          sofleKeymap(includeKnob(includeVolume), INCLUDE_EXTRA),
+          "&inc_dec_cp { bindings = <&kp>, <&mkp>; };\n",
+        ),
+      literal(`${INCLUDED_PATH} line 1: an override of &inc_dec_cp changes the ZMK behavior inc_dec_kp, ${NOT_MERGED}`),
+    ],
+    [
+      "a combos node that stands only in an included file",
+      () => sofleWith(sofleKeymap(undefined, INCLUDE_EXTRA), comboBlock(`${KEY_POSITIONS} = <5>;`)),
+      literal(`${INCLUDED_PATH} line 2: the combos node stands in a file that the keymap includes, and ${KEEPS_ONLY}`),
+    ],
+    [
+      "a conditional layers node that stands only in an included file",
+      () => sofleWith(sofleKeymap(undefined, INCLUDE_EXTRA), conditionalBlock(conditionalLayer("1 2", "3"))),
+      literal(
+        `${INCLUDED_PATH} line 2: the conditional layers node stands in a file that the keymap includes, and ${KEEPS_ONLY}`,
+      ),
+    ],
+    [
+      "a combos node in the keymap and another one in an included file",
+      () =>
+        sofleWith(
+          sofleKeymap(undefined, INCLUDE_EXTRA, comboBlock(`${KEY_POSITIONS} = <5>;`)),
+          comboBlock(`${KEY_POSITIONS} = <6>;`, "combo_b", "more_combos"),
+        ),
+      literal(
+        `2 nodes carry compatible = "zmk,combos", on ${INCLUDER_PATH} line LINE and ${INCLUDED_PATH} line 2 — ` +
+          "a keymap holds one, and the run must not pick one",
+      ),
+    ],
+    [
+      "conditional layers in the keymap and more of them in an included file",
+      () =>
+        sofleWith(
+          sofleKeymap(undefined, INCLUDE_EXTRA, conditionalBlock(conditionalLayer("1 2", "3"))),
+          conditionalBlock(conditionalLayer("1 2", "3"), "adj_layer", "more_layers"),
+        ),
+      literal(`2 nodes carry compatible = "zmk,conditional-layers", on ${INCLUDER_PATH} line LINE and ${INCLUDED_PATH} line 2`),
+    ],
+    [
+      "an included file that cannot be read",
+      () => sofleWith(sofleKeymap(undefined, INCLUDE_EXTRA), null),
+      literal(`${INCLUDED_PATH}: ENOENT`),
+    ],
+    [
+      "an included file that is not devicetree the reader can read",
+      () => corneWith(keymapWithLayers(() => transparentBindings(), INCLUDE_EXTRA), "#ifdef X\n"),
+      literal(`${INCLUDED_PATH}: `),
+    ],
+    // With no quoted include, a message keeps the form that names the line only.
+    [
+      "a second root block in the keymap file, read with a place and no include",
+      () => sofleWith(labeledSofleKeymap(`/ { keymap { DEF { ${includeZFirst} }; }; };\n`), null),
+      /devicetree line \d+: another root block holds the keymap node \/keymap,/,
+    ],
+    [
+      "two combos nodes in the keymap file, read with a place and no include",
+      () =>
+        sofleWith(
+          sofleKeymap(undefined, "", includeCombo + comboBlock(`${KEY_POSITIONS} = <6>;`, "combo_b", "more_combos")),
+          null,
+        ),
+      /2 nodes carry compatible = "zmk,combos", on lines \d+ and \d+ — /,
+    ],
+  ];
+  for (const [what, run, message] of includedRefusals) expectRefusal(what, run, message);
+
+  // An included file with no node that the reader reads changes nothing.
+  const unrelatedFile = behaviorBlock("other", quoted(SENSOR_ROTATE), "<&msc SCRL_UP>, <&msc SCRL_DOWN>");
+  assert.deepEqual(
+    sofleWith(sofleKeymap(undefined, INCLUDE_EXTRA), unrelatedFile),
+    parseSofleKeymap(sofleKeymap()),
+    "an included file of unrelated nodes leaves the wireless Sofle layers as they are",
+  );
+  assert.deepEqual(
+    corneWith(keymapWithLayers(() => transparentBindings(), INCLUDE_EXTRA), unrelatedFile),
+    parseKeymap(keymapWithLayers(() => transparentBindings())),
+    "an included file of unrelated nodes leaves the Corne layers as they are",
+  );
+
   console.log("self-test: all assertions passed");
 }
 
@@ -6247,39 +8124,99 @@ function reportAdj(
 }
 
 /**
+ * The line that heads the part of the report about the home row mods and the
+ * tap-hold settings of the wired Sofle.
+ */
+const HOME_ROW_HEADING = `--- home row mods against the Vial settings of the wired ${SOFLE} ---`;
+
+/** The width of the label of a node in a report line. */
+const LABEL_WIDTH = 4;
+
+/** The word for a switch of the Vial settings. */
+function onOff(on: boolean): string {
+  return on ? "on" : "off";
+}
+
+/**
+ * Print what the check of the home row mods found, under its own heading.
+ *
+ * The five settings, the file of the wired hands, and the place of each node
+ * stand on stdout. Each difference stands on stderr, with the keyboard and the
+ * label of its node or key, so a reader can tell it from a difference of the
+ * keymaps.
+ *
+ * @param exportPath The Vial export.
+ * @param firmwarePath The `keyboard.json` of the wired Sofle firmware.
+ * @param check What `checkHomeRowMods` found.
+ * @returns True when each node of both keyboards and each wired hand agree
+ *   with each setting.
+ */
+function reportHomeRow(exportPath: string, firmwarePath: string, check: HomeRowCheck): boolean {
+  const { settings } = check;
+  console.log(`\n${HOME_ROW_HEADING}`);
+  console.log(`wired: ${exportPath}`);
+  console.log(`wired hands: ${firmwarePath}`);
+  console.log(
+    `${settingText(PERMISSIVE_HOLD_SETTING)} ${onOff(settings.permissiveHold)}, ` +
+      `${settingText(HOLD_ON_OTHER_KEY_PRESS_SETTING)} ${onOff(settings.holdOnOtherKeyPress)}, ` +
+      `${settingText(RETRO_TAPPING_SETTING)} ${onOff(settings.retroTapping)}, ` +
+      `${settingText(CHORDAL_HOLD_SETTING)} ${onOff(settings.chordalHold)}, ` +
+      `${settingText(FLOW_TAP_SETTING)} ${settings.flowTapMs} ms`,
+  );
+  for (const [keyboard, nodes] of check.nodes) {
+    for (const node of nodes) console.log(`${keyboard} ${node.label.padEnd(LABEL_WIDTH)} ${node.where}`);
+  }
+  if (check.differences.length === 0) {
+    console.log("the home row mods of both wireless keyboards and the wired hands agree with every setting");
+    return true;
+  }
+  console.error(
+    `\n${check.differences.length} difference(s) between the home row mods or the wired hands and the Vial settings:`,
+  );
+  for (const d of check.differences) console.error(`   ${d.keyboard} ${d.label.padEnd(LABEL_WIDTH)} ${d.text}`);
+  return false;
+}
+
+/**
  * Read the three keymaps and compare each wireless keymap with the wired one.
  * Then compare the Sofle `ADJ` layer with the Corne `ADJ` layer, and look for
- * a route to the Sofle `ADJ`.
+ * a route to the Sofle `ADJ`. Last, check the home row mods of both wireless
+ * keyboards against the tap-hold settings of the export, and the hand of each
+ * key in the `keyboard.json` of the wired Sofle firmware under `root`.
  *
  * The run reads and compares everything before it prints a line. So a keymap
  * that it cannot read or understand stops the run with one line and no half
  * report.
  *
- * @param root The directory that holds `vial/`.
+ * @param root The directory that holds `vial/` and `vial-qmk/`.
  * @param keymapPath The `corne.keymap` file to compare against.
  * @param sofleKeymapPath The `sofle.keymap` file of the wireless Sofle.
  * @param print True to name every wireless-only binding that the comparison
  *   keeps.
  * @returns `EXIT_MATCH` when both wireless keymaps agree with the wired keymap
  *   at every compared position, the two `ADJ` layers agree at every shared
- *   position, and a route reaches the Sofle `ADJ`. `EXIT_DIFFER` when any
- *   position differs, or when no route reaches the Sofle `ADJ`.
+ *   position, a route reaches the Sofle `ADJ`, and the home row mods agree
+ *   with the tap-hold settings, and each wired hand is right for Chordal Hold.
+ *   `EXIT_DIFFER` when any position differs, when no route reaches the Sofle
+ *   `ADJ`, when a home row mod node differs from a setting, or when a wired
+ *   hand is wrong.
  * @throws If the comparison cannot be made: a directory with no export of this
- *   keyboard, a keymap of another shape, a keycode with no translation. The
- *   caller turns any of these into `EXIT_BROKEN`, which is never `EXIT_DIFFER`:
- *   a broken script must not read as parted keymaps.
+ *   keyboard, a keymap of another shape, a keycode with no translation, an
+ *   export with no valid tap-hold settings, a home row mod node that the
+ *   reader cannot find or read, or a `keyboard.json` that is missing or that
+ *   the reader cannot use. The caller turns any of these into `EXIT_BROKEN`,
+ *   which is never `EXIT_DIFFER`: a broken script must not read as parted
+ *   keymaps.
  */
 function run(root: string, keymapPath: string, sofleKeymapPath: string, print: boolean): number {
   const read = (path: string): string => readFileSync(path, "utf8");
   const exportPath = sofleExport(join(root, VIAL_DIR), read);
-  // `JSON.parse` gives `any`. Keep it as `unknown`, so that each read of the
-  // export goes through a reader that checks its shape.
-  const exported: unknown = JSON.parse(read(exportPath));
+  const exported = readJson(exportPath, read, VIAL_EXPORT_WORDS);
   const layout = vialBlock(exported, LAYOUT_BLOCK);
   const encoderLayout = vialBlock(exported, ENCODER_LAYOUT_BLOCK);
-  const keymap = parseKeymap(read(keymapPath));
+  const keymap = parseKeymap(read(keymapPath), { path: keymapPath, read });
   const sofle = withContext(
-    () => parseSofleKeymap(read(sofleKeymapPath)),
+    () => parseSofleKeymap(read(sofleKeymapPath), { path: sofleKeymapPath, read }),
     (message) => `the wireless ${SOFLE} keymap: ${message}`,
   );
 
@@ -6306,11 +8243,24 @@ function run(root: string, keymapPath: string, sofleKeymapPath: string, print: b
     ),
   }));
   const adj = compareAdj(keymap[ADJ_LAYER], sofle.layers[ADJ_LAYER]);
+  const wiredFirmwarePath = join(root, WIRED_KEYBOARD_JSON_PATH);
+  const wiredFirmware: WiredFirmware = {
+    path: wiredFirmwarePath,
+    json: readJson(wiredFirmwarePath, read, WIRED_FIRMWARE_WORDS),
+  };
+  const homeRow = checkHomeRowMods(
+    exported,
+    { path: keymapPath, layers: keymap },
+    { path: sofleKeymapPath, layers: sofle.layers },
+    read,
+    wiredFirmware,
+  );
 
   const corneMatches = reportCorne(exportPath, keymapPath, corneResults, print);
   const sofleMatches = reportSofle(exportPath, sofleKeymapPath, sofleResults, print);
   const adjMatches = reportAdj(keymapPath, sofleKeymapPath, adj, sofle.adjRoute);
-  return corneMatches && sofleMatches && adjMatches ? EXIT_MATCH : EXIT_DIFFER;
+  const homeRowMatches = reportHomeRow(exportPath, wiredFirmwarePath, homeRow);
+  return corneMatches && sofleMatches && adjMatches && homeRowMatches ? EXIT_MATCH : EXIT_DIFFER;
 }
 
 /**

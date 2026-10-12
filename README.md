@@ -278,10 +278,13 @@ that it finds is real. The search can miss a route, such as a layer key in the
 bindings of a combo, and then the check fails loudly. No route is a difference,
 because the Bluetooth keys are then out of reach.
 
-Three repositories hold the parts of that rule, and none of them can see the
+Three repositories hold the keymaps of that rule, and none of them can see the
 others. This script reads all three and reports every position where they part.
-A fix lands in `vial/`, `zmk-config-corne/`, or `zmk-config-sofle/`, never
-here. This script only names the positions.
+It reads a fourth repository, `vial-qmk/`, for the hand of each key of the wired
+Sofle, in `vial-qmk/keyboards/sofle/rev1/keyboard.json`. A fix of a keymap lands
+in `vial/`, `zmk-config-corne/`, or `zmk-config-sofle/`. A fix of a wired hand
+lands in `vial-qmk/`. A fix never lands here, because this script only names the
+positions, the nodes, and the keys that differ.
 
 The Corne comparison is green. It compares 126 positions and keeps 21
 wireless-only keys.
@@ -330,26 +333,55 @@ Run a command that gives no `--root` from `~/code/keyboards`:
 | `./scripts/keymap-parity.ts --check --root ~/code/keyboards --keymap PATH` | Compare one Corne keymap file, before it merges |
 | `./scripts/keymap-parity.ts --check --root ~/code/keyboards --sofle-keymap PATH` | Compare one wireless Sofle keymap file, before it merges |
 
-`--root` names the directory that holds `vial/`, `zmk-config-corne/`, and
-`zmk-config-sofle/`. It defaults to the parent directory of the script. The
-child repositories are gitignored, so git puts none of them in a worktree of
-this repository. Give `--root ~/code/keyboards` on each run from a worktree.
+`--root` names the directory that holds `vial/`, `zmk-config-corne/`,
+`zmk-config-sofle/`, and `vial-qmk/`. It defaults to the parent directory of
+the script. The child repositories are gitignored, so git puts none of them in
+a worktree of this repository. Give `--root ~/code/keyboards` on each run from
+a worktree.
 `--keymap` changes the Corne keymap alone, and `--sofle-keymap` changes the
 wireless Sofle keymap alone. Neither one removes the need for `--root`.
 
-The script compares the keymap only. It reads no timing value. The wired Sofle
-timing lives in the `settings` and `tap_dance` blocks of the export. The Corne
-timing lives in the `hm` behavior and in `corne.conf`. The two firmwares write
-timing in forms that no comparison can line up, so the script leaves timing
-alone.
+### The rules of the home row mods
+
+I keep the keyboards the same in their settings too, as far as each firmware
+lets me. [`CLAUDE.md`](CLAUDE.md#keep-the-keyboards-in-sync) gives that rule.
+So the script also checks the rules of the home row mods
+(timmattison/keyboards#10 and #11). The wired Sofle keeps its rules in the
+`settings` block of the export. Each wireless keyboard keeps them in the `hml`
+and `hmr` nodes of `config/homerow-mods.dtsi`, which its keymap includes.
+
+| Vial setting | The wireless nodes must have |
+| --- | --- |
+| 23, Hold On Other Key Press, on | `flavor = "hold-preferred"`, which is also the ZMK default of a node with no flavor |
+| 22, Permissive Hold, on, with 23 off | `flavor = "balanced"` |
+| 22 and 23, both off | `flavor = "tap-preferred"` |
+| 24, Retro Tapping, on | `retro-tap` |
+| 26, Chordal Hold, on | `hold-trigger-key-positions` with each key of the other hand and each thumb, and no key of the own hand, and `hold-trigger-on-release`. The wired firmware must give each thumb the hand `*`, and each other key the hand of its half, in `vial-qmk/keyboards/sofle/rev1/keyboard.json` |
+| 27, Flow Tap, 0 | No `global-quick-tap` and no `require-prior-idle-ms` |
+
+Each rule agrees in both directions. A setting that is off in Vial must be off
+in each node too. The hands of the wired firmware are the exception. QMK reads
+them only when Chordal Hold is on, so the script compares them only then. A key
+with no hand is a difference too, because QMK then guesses the hand from the
+geometry. The flavor is one value that the two switches 22 and 23 give,
+and the flavor of the node must equal it. So `tap-unless-interrupted` never
+agrees. QMK decides Hold On Other Key Press on the press of the next key,
+before the release that Permissive Hold waits for. So setting 23 wins when
+both are on. The script compares no millisecond value, such as the
+tapping term. QMK and ZMK count those times in different ways, so the values
+do not translate. The on and off state of each rule does.
+
+The home row check is red until the wired Sofle has Permissive Hold and
+Chordal Hold on, and the firmware with the hand `*` on each thumb. The old
+firmware gives no hand to any key. [`TODO.md`](TODO.md) gives the steps.
 
 The exit code is the answer, and each code means one thing. The comparisons of
 the wireless Sofle did not change the meaning of a code:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Each comparison matches, and a route reaches the Sofle `ADJ`. |
-| 1 | A comparison differs, or no route reaches the Sofle `ADJ`. The positions stand on stderr. |
+| 0 | Each comparison matches, a route reaches the Sofle `ADJ`, each home row mod node agrees with each setting, and each wired hand is right for Chordal Hold. |
+| 1 | A comparison differs, no route reaches the Sofle `ADJ`, a home row mod node differs from a setting, or a wired hand is wrong. The positions, the nodes, and the keys stand on stderr. |
 | 2 | The script could not answer. Bad usage, bad input, or a file it cannot read. |
 
 A caller must be able to tell 1 from 2. Parted keymaps are a keyboard to fix, and
@@ -364,11 +396,18 @@ The script fails closed. Each of these stops the run with exit code 2:
 - A block that changes the keymap, the conditional layers, the combos, or a
   sensor behavior of an encoder from outside the block that holds it, such as
   `&label { ... };` on a layer or a second `/ { keymap { ... }; };`. The
-  devicetree compiler merges the blocks, but the reader does not, so it cannot
-  read the result. Such a node inside a `&label { ... };` block stops the run
-  too. A sensor behavior that ZMK builds in, such as `inc_dec_kp`, has its node
-  in ZMK. An override of any of its labels, such as `&inc_dec_cp { ... };`, or
-  a root block at the path of its node stops the run too.
+  block can stand in the keymap file or in a file that it includes in quotes.
+  The devicetree compiler merges the blocks, but the reader does not, so it
+  cannot read the result. Such a node inside a `&label { ... };` block stops
+  the run too. A sensor behavior that ZMK builds in, such as `inc_dec_kp`, has
+  its node in ZMK. An override of any of its labels, such as
+  `&inc_dec_cp { ... };`, or a root block at the path of its node stops the
+  run too.
+- A keymap, conditional layers, or combos node that stands in a file that the
+  keymap includes in quotes. The reader reads these nodes only in the keymap
+  file, so a node in an included file is a node that nobody reads.
+- A file that the keymap includes in quotes, at any depth, that the script
+  cannot read.
 - A keymap whose layer names are not the ones that the script expects. The
   vendor keymap of the wireless Sofle is one.
 - A Corne layer without 42 bindings, or a wireless Sofle layer without 60.
@@ -385,6 +424,21 @@ The script fails closed. Each of these stops the run with exit code 2:
 - An export whose `uid` is not the Sofle's.
 - A Sofle export whose name does not start with its ISO date.
 - A wired keymap that reaches a layer the script does not know.
+- An export with no `settings` block, or with no Vial setting 22, 23, 24, 26,
+  or 27, or with a value that is not a whole number. A missing setting must not
+  read as off.
+- A home row mod node that the script cannot find or read: no node with the
+  label `hml` or `hmr` in the keymap or in a file that it includes in quotes,
+  a label on two nodes, a node that is not a hold-tap, a block such as
+  `&hml { ... };` that changes a node from outside it, a second root block
+  `/ { behaviors { ... }; };` at the path of a node, in the keymap or in an
+  included file, an override of a node that holds it, or a trigger position
+  that no `#define` gives.
+- A `keyboard.json` of the wired Sofle firmware that the script cannot read:
+  a missing file, a file that is not JSON, no `layouts`, a first layout that
+  does not hold the 60 cells of the Sofle once each, a key with no matrix of
+  two whole numbers, or a `hand` that is not `L`, `R`, or `*`.
+- An `#include` that names no file in quotes or in angle brackets.
 - An option that carries no value, such as `--root` with nothing after it.
 - An argument that the script does not read: an unknown option, a second mode,
   a word that follows no option, or an option that stands twice. A misspelled
