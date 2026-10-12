@@ -12,3 +12,5 @@ with the source `by hand` later, when a person runs `--already-flashed`.
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-10-09 | left | `sofle_left` | `2026-10-09-8b50040` | `8b50040aa00a0e1c7464482b67ef2607b2f70e53` | `db5460b1392185a007edcc1f81cd63a64055d3f76475c49ac78e45cfe63e18b0` | by hand |
 | 2026-10-09 | right | `sofle_right` | `2026-10-09-8b50040` | `8b50040aa00a0e1c7464482b67ef2607b2f70e53` | `95ca3e1d44d85026b0597d7b789f382400ec27331c41cff93e6899f42aab393a` | by hand |
+| 2026-10-12T22:23:21Z | left | `sofle_left` | `2026-10-12-0e6bfa6` | `0e6bfa69bffd73eb72961ec74449107f1b8a294c` | `db5460b1392185a007edcc1f81cd63a64055d3f76475c49ac78e45cfe63e18b0` | tool |
+| 2026-10-12T22:23:56Z | right | `sofle_right` | `2026-10-12-0e6bfa6` | `0e6bfa69bffd73eb72961ec74449107f1b8a294c` | `6b33a3731d782690eb85f313baad6c95b2e847e1de0095733ca7abf879848cb9` | tool |
