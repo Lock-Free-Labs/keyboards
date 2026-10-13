@@ -1644,6 +1644,11 @@ function selfTest(): void {
       assert.equal(done.lines.filter((line) => line.includes(`→ ${shortRef(fork.third)}`)).length, 4, "a line for each change");
       assert.ok(done.lines.some((line) => line.includes(fork.third)), "the summary names the full hash");
       assert.ok(done.lines.some((line) => /flash both halves/i.test(line)), "the next steps name the flash of both halves");
+      assert.ok(
+        done.lines.some((line) => line.includes("./scripts/flash.ts both") && /left half first/.test(line)),
+        "the next steps name the command that flashes both halves of the Sofle, and its order",
+      );
+      assert.ok(!done.lines.some((line) => /right half[^.]*first/i.test(line)), "the next steps give no right-first order");
       assert.notDeepEqual([filesOf(ahead.corneDir), filesOf(ahead.sofleDir)], before, "the files changed");
       assert.equal(check(ahead.options).code, EXIT_DONE, "the check passes after the bump");
       fixtureGit(ahead.corneDir, ["commit", "-q", "-a", "-m", "bump"]);
