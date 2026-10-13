@@ -604,8 +604,9 @@ pushes nothing, and changes no comment. After a bump:
 1. Commit and push each repository that changed.
 2. Get a green build of each one. The `zmk-tests` job of `zmk-config-corne`
    runs the real ZMK tests of the home row mods on the new pin.
-3. Flash both halves of each keyboard from one build, the right half of the
-   Sofle first.
+3. Flash both halves of each keyboard from one build. For the wireless Sofle,
+   run `./scripts/flash.ts both` in `zmk-config-sofle`, which flashes the left
+   half first.
 
 The script refuses each of these. It then changes no file in either
 repository:
