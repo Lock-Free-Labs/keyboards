@@ -108,7 +108,8 @@ remote points to the vendor. Thus a vendor fix can merge in.
   `firmware/flash-log.md` (timmattison/keyboards#24).
   `./scripts/flash.ts --status` shows the last row of each half in that log.
   `./scripts/flash.ts --identify` reads the firmware back from a half in the
-  bootloader, and names the build that the half runs (timmattison/keyboards#27).
+  bootloader, and names the build in `firmware/` that the half runs
+  (timmattison/keyboards#27).
 - The keymap is `config/sofle.keymap`. The options are `config/sofle.conf`.
 
 The right half is the central half (timmattison/keyboards#15). It holds the
