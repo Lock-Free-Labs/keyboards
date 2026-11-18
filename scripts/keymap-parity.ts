@@ -203,7 +203,9 @@
  * Give `--keymap` or `--sofle-keymap` the path in a worktree to check a keymap
  * before it merges.
  */
-import { readFileSync, readdirSync, realpathSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
@@ -3348,6 +3350,20 @@ const SETTING_NAMES: Readonly<Record<string, string>> = {
  */
 const WIRED_PERMISSIVE_HOLD_MOD_TAPS: readonly string[] = ["LSFT_T", "RSFT_T"];
 
+/** The define of the wired keymap that limits Permissive Hold to Shift. */
+const SHIFT_ONLY_FLAG = "PERMISSIVE_HOLD_SHIFT_ONLY";
+
+export function preprocessorDefines(path: string): string {
+  void path;
+  return "";
+}
+
+export function definesMacro(defines: string, name: string): boolean {
+  void defines;
+  void name;
+  return false;
+}
+
 /**
  * The QMK mod-tap kinds that map to one home row mod node, such as `LSFT_T`
  * for `hsl`.
@@ -4047,6 +4063,8 @@ export function wiredHandDifferences(
 export interface WiredFirmware {
   readonly path: string;
   readonly json: unknown;
+  readonly configPath: string;
+  readonly permissiveHoldShiftOnly: boolean;
 }
 
 /**
@@ -7492,12 +7510,14 @@ function selfTest(): void {
     flowTapMs: 0,
   };
   // `left` changes hml, `right` changes hmr, and `shift` changes hsl and hsr.
+  // `shiftOnly` says whether the wired keymap defines PERMISSIVE_HOLD_SHIFT_ONLY.
   const differencesOf = (
     left: Partial<HomeRowNode> = {},
     settings: TapHoldSettings = ON,
     layer: readonly string[] = corneBase(),
     right: Partial<HomeRowNode> = {},
     shift: Partial<HomeRowNode> = {},
+    shiftOnly = true,
   ): string[] =>
     homeRowDifferences(
       CORNE,
@@ -7511,9 +7531,72 @@ function selfTest(): void {
       settings,
       CORNE_SIDES,
       POSITION_NAMES,
+      shiftOnly,
     ).map((d) => `${d.keyboard} ${d.label}: ${d.text}`);
 
   assert.deepEqual(differencesOf(), [], "nodes that agree with every setting");
+
+  // The flag of the wired firmware (issue timmattison/keyboards#35). With
+  // PERMISSIVE_HOLD_SHIFT_ONLY, only the Shift nodes get Permissive Hold. With
+  // no flag, the wired Sofle gives Permissive Hold to each key, so each node
+  // needs balanced.
+  const allBalanced: Partial<HomeRowNode> = { flavor: "balanced" };
+  assert.deepEqual(
+    differencesOf(allBalanced, ON, corneBase(), allBalanced, allBalanced, true).map((d) => d.split(":")[0]),
+    ["Corne hml", "Corne hmr"],
+    "the flag, and each node balanced: Control, Alt, and GUI differ",
+  );
+  assert.deepEqual(
+    differencesOf(allBalanced, ON, corneBase(), allBalanced, allBalanced, false),
+    [],
+    "no flag, and each node balanced: each node agrees",
+  );
+  assert.deepEqual(
+    differencesOf({}, ON, corneBase(), {}, {}, false),
+    ["hml", "hmr"].map(
+      (label) =>
+        `Corne ${label}: has the flavor "tap-preferred", but Permissive Hold (Vial setting 22) is on and ` +
+        'Hold On Other Key Press (Vial setting 23) is off, which needs "balanced"',
+    ),
+    "no flag, and a tap-preferred node: the wired Sofle gives Permissive Hold to each key",
+  );
+  assert.deepEqual(
+    differencesOf(allBalanced, { ...ON, permissiveHold: false }, corneBase(), allBalanced, allBalanced, true).map(
+      (d) => d.split(":")[0],
+    ),
+    ["Corne hml", "Corne hsl", "Corne hsr", "Corne hmr"],
+    "Permissive Hold off, with the flag: each node needs tap-preferred",
+  );
+
+  // The reader of the flag asks the C preprocessor, so a define in a comment
+  // or under `#if 0` does not count, and a missing file stops the run.
+  const flagDir = mkdtempSync(join(tmpdir(), `keymap-parity-flag-${process.pid}-`));
+  try {
+    const configWith = (name: string, text: string): string => {
+      const path = join(flagDir, name);
+      writeFileSync(path, text);
+      return path;
+    };
+    const flagCases: readonly (readonly [string, string, boolean])[] = [
+      ["the define", `#pragma once\n#define ${SHIFT_ONLY_FLAG}\n`, true],
+      ["no define", "#pragma once\n#define OTHER_FLAG\n", false],
+      ["a define in a comment", `#pragma once\n// #define ${SHIFT_ONLY_FLAG}\n`, false],
+      ["a define under #if 0", `#pragma once\n#if 0\n#define ${SHIFT_ONLY_FLAG}\n#endif\n`, false],
+      ["a define that a later #undef removes", `#define ${SHIFT_ONLY_FLAG}\n#undef ${SHIFT_ONLY_FLAG}\n`, false],
+      ["a longer name that starts with the flag", `#define ${SHIFT_ONLY_FLAG}_NOT\n`, false],
+    ];
+    flagCases.forEach(([what, text, wanted], index) => {
+      const path = configWith(`config-${index}.h`, text);
+      assert.equal(definesMacro(preprocessorDefines(path), SHIFT_ONLY_FLAG), wanted, `the reader of the flag: ${what}`);
+    });
+    assert.throws(
+      () => preprocessorDefines(join(flagDir, "missing.h")),
+      /missing\.h does not exist, so nobody knows whether PERMISSIVE_HOLD_SHIFT_ONLY is defined/,
+      "a missing config.h stops the run",
+    );
+  } finally {
+    rmSync(flagDir, { recursive: true, force: true });
+  }
   const oldKind: Partial<HomeRowNode> = { flavor: "tap-preferred", triggers: undefined, onRelease: false };
   assert.deepEqual(
     differencesOf(oldKind, { ...ON, permissiveHold: false, chordalHold: false }, corneBase(), oldKind, oldKind),
@@ -7541,7 +7624,7 @@ function selfTest(): void {
       "the balanced flavor on Control, Alt, and GUI with Permissive Hold on",
       { flavor: "balanced" },
       ON,
-      /^Corne hml: has the flavor "balanced", but the wired Sofle gives Permissive Hold \(Vial setting 22\) to its Shift mod-taps only, and Hold On Other Key Press \(Vial setting 23\) is off, which needs "tap-preferred"$/,
+      /^Corne hml: has the flavor "balanced", but the wired Sofle defines PERMISSIVE_HOLD_SHIFT_ONLY, so it gives Permissive Hold \(Vial setting 22\) to its Shift mod-taps only, and Hold On Other Key Press \(Vial setting 23\) is off, which needs "tap-preferred"$/,
     ],
     [
       "the balanced flavor with Permissive Hold and Hold On Other Key Press off",
@@ -7630,7 +7713,7 @@ function selfTest(): void {
   );
   assert.match(
     flavorLines("hml", "balanced", true, false)[0],
-    /^Corne hml: has the flavor "balanced", but the wired Sofle gives Permissive Hold \(Vial setting 22\) to its Shift mod-taps only, and Hold On Other Key Press \(Vial setting 23\) is off, which needs "tap-preferred"$/,
+    /^Corne hml: has the flavor "balanced", but the wired Sofle defines PERMISSIVE_HOLD_SHIFT_ONLY, so it gives Permissive Hold \(Vial setting 22\) to its Shift mod-taps only, and Hold On Other Key Press \(Vial setting 23\) is off, which needs "tap-preferred"$/,
     "the message of Permissive Hold on alone, on Control, Alt, and GUI",
   );
   assert.deepEqual(
@@ -7661,6 +7744,7 @@ function selfTest(): void {
   const SOFLE_KEYMAP_FIXTURE = "/s/config/sofle.keymap";
   const SOFLE_NODES_FIXTURE = "/s/config/nodes.dtsi";
   const WIRED_JSON_FIXTURE = "/w/keyboard.json";
+  const WIRED_CONFIG_FIXTURE = "/w/config.h";
   // Both keyboards together: the export gives the settings, and each keymap
   // gives its nodes. The Sofle fixture holds the trigger lists of the Corne,
   // which are wrong on the Sofle. So only the Sofle differs, and a check that
@@ -7695,7 +7779,12 @@ function selfTest(): void {
     else keys[position].hand = hand;
     return keyboardJsonOf(keys);
   };
-  const wiredFirmware: WiredFirmware = { path: WIRED_JSON_FIXTURE, json: keyboardJsonOf(goodKeys()) };
+  const wiredFirmware: WiredFirmware = {
+    path: WIRED_JSON_FIXTURE,
+    json: keyboardJsonOf(goodKeys()),
+    configPath: WIRED_CONFIG_FIXTURE,
+    permissiveHoldShiftOnly: true,
+  };
   const both = checkHomeRowMods(
     exportWith(allOn),
     corneKeyboard(),
@@ -7834,7 +7923,7 @@ function selfTest(): void {
     corneKeyboard(),
     sofleKeyboard(),
     fakeRead(bothKeyboardFiles()),
-    { path: WIRED_JSON_FIXTURE, json: withHand(53, "L") },
+    { ...wiredFirmware, json: withHand(53, "L") },
   );
   assert.equal(withWiredThumb.differences.length, both.differences.length + 1, "one more difference");
   assert.match(
@@ -7850,7 +7939,7 @@ function selfTest(): void {
         corneKeyboard(),
         sofleKeyboard(),
         fakeRead(bothKeyboardFiles()),
-        { path: WIRED_JSON_FIXTURE, json: {} },
+        { ...wiredFirmware, json: {} },
       ),
     /the wired Sofle firmware \/w\/keyboard\.json: the file holds no layouts/,
     "a keyboard.json that the reader cannot use stops the run, and the message names the file",
