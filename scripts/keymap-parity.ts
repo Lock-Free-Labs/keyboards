@@ -71,19 +71,22 @@
  * The script also checks the rules of the home row mods, because I keep the
  * keyboards the same in their settings too, as far as the firmwares let me.
  * The wired Sofle keeps its rules in the `settings` block of the export. Each
- * wireless keyboard keeps them in the `hml` and `hmr` hold-tap nodes of
- * `config/homerow-mods.dtsi`, which its keymap includes. The reader names each
- * quoted `#include`, so the script reads that file too. Each rule must agree
- * in both directions (timmattison/keyboards#10 and #11):
+ * wireless keyboard keeps them in the `hml`, `hsl`, `hsr`, and `hmr` hold-tap
+ * nodes of `config/homerow-mods.dtsi`, which its keymap includes. `hsl` and
+ * `hsr` hold Shift, and `hml` and `hmr` hold Control, Alt, and GUI. The reader
+ * names each quoted `#include`, so the script reads that file too. Each rule
+ * must agree in both directions (timmattison/keyboards#10 and #11):
  *
  * - Flow Tap, Vial setting 27, of 0 means no idle rule: no `global-quick-tap`
  *   and no `require-prior-idle-ms` on any node. A term above 0 means one of
  *   the two on each node.
  * - The flavor follows two switches. Hold On Other Key Press, Vial setting 23,
  *   on means `hold-preferred`. Else Permissive Hold, Vial setting 22, on means
- *   `balanced`. Else the flavor is `tap-preferred`. The flavor of the node
- *   must equal it, and a node with no flavor has the ZMK default
- *   `hold-preferred`.
+ *   `balanced` for the Shift nodes, because the firmware of the wired Sofle
+ *   gives Permissive Hold to its Shift mod-taps only
+ *   (`WIRED_PERMISSIVE_HOLD_MOD_TAPS`). Else the flavor is `tap-preferred`.
+ *   The flavor of the node must equal it, and a node with no flavor has the
+ *   ZMK default `hold-preferred`.
  * - Retro Tapping, Vial setting 24, means `retro-tap` on each node.
  * - Chordal Hold, Vial setting 26, means `hold-trigger-key-positions` and
  *   `hold-trigger-on-release` on each node. Each trigger list must hold each
@@ -489,14 +492,15 @@ const TRANSLATIONS: Record<string, string> = {
   KC_KP_PLUS: "kp PLUS",
   KC_KP_EQUAL: "kp EQUAL",
   // The home row mods. QMK writes the modifier into the keycode. ZMK writes it
-  // into a hold-tap behavior, which carries the timing: `hml` for the keys of
-  // the left hand and `hmr` for the keys of the right hand. Each hand has its
-  // own node, because each node takes one list of trigger positions.
+  // into a hold-tap behavior, which carries the timing. Each node takes one
+  // list of trigger positions and one flavor, so each hand has two nodes:
+  // `hml` and `hmr` for Control, Alt, and GUI, and `hsl` and `hsr` for Shift.
+  // Only Shift gets Permissive Hold (`WIRED_PERMISSIVE_HOLD_MOD_TAPS`).
   "LCTL_T(KC_A)": "hml LCTRL A",
   "LALT_T(KC_S)": "hml LEFT_ALT S",
   "LGUI_T(KC_D)": "hml LEFT_GUI D",
-  "LSFT_T(KC_F)": "hml LEFT_SHIFT F",
-  "RSFT_T(KC_J)": "hmr RIGHT_SHIFT J",
+  "LSFT_T(KC_F)": "hsl LEFT_SHIFT F",
+  "RSFT_T(KC_J)": "hsr RIGHT_SHIFT J",
   "RGUI_T(KC_K)": "hmr RIGHT_GUI K",
   "RALT_T(KC_L)": "hmr RIGHT_ALT L",
   "RCTL_T(KC_SCOLON)": "hmr RCTRL SEMI",
@@ -3330,6 +3334,47 @@ const SETTING_NAMES: Readonly<Record<string, string>> = {
   [FLOW_TAP_SETTING]: "Flow Tap",
 };
 
+/**
+ * The QMK mod-taps that get Permissive Hold in the firmware of the wired
+ * Sofle: Shift alone, of either hand. Vial holds one Permissive Hold switch for
+ * the whole keyboard. `permissive_hold_key` in
+ * `vial-qmk/keyboards/sofle/keymaps/bertotrackpad/permissive_hold.h` takes it
+ * away from each other mod-tap, and `vial-qmk/test-sofle-permissive-hold.sh`
+ * tests that function. Thus a fast "sm" types "sm" on all three keyboards,
+ * and a fast J+1 still types "!".
+ *
+ * The script cannot read that C function, so this list repeats its rule. When
+ * the function changes, change this list too.
+ */
+const WIRED_PERMISSIVE_HOLD_MOD_TAPS: readonly string[] = ["LSFT_T", "RSFT_T"];
+
+/**
+ * The QMK mod-tap kinds that map to one home row mod node, such as `LSFT_T`
+ * for `hsl`.
+ *
+ * @param label The label of the node.
+ * @param translations The QMK translations. The tests pass their own.
+ * @returns The kind of each mod-tap that `translations` maps to the label.
+ */
+function modTapKinds(label: string, translations: Readonly<Record<string, string>> = TRANSLATIONS): string[] {
+  return Object.entries(translations)
+    .filter(([code, binding]) => MOD_TAP_CODE.test(code) && binding.split(" ")[0] === label)
+    .map(([code]) => code.slice(0, code.indexOf("(")));
+}
+
+/**
+ * Say whether the firmware of the wired Sofle gives Permissive Hold to the keys
+ * of one home row mod node. The self-test proves that the mod-taps of each
+ * node all get it or all do not, because one node has one flavor.
+ *
+ * @param label The label of the node, such as `hsl`.
+ * @returns True when each mod-tap that maps to the node gets Permissive Hold.
+ */
+function wiredPermissiveHold(label: string): boolean {
+  const kinds = modTapKinds(label);
+  return kinds.length > 0 && kinds.every((kind) => WIRED_PERMISSIVE_HOLD_MOD_TAPS.includes(kind));
+}
+
 /** The value of a switch of the Vial settings that is on. 0 is off. */
 const SWITCH_ON = 1;
 
@@ -3767,10 +3812,11 @@ function triggerDifferences(
  *   (timmattison/keyboards#10).
  * - The flavor is one value. Hold On Other Key Press (Vial setting 23) on
  *   means `hold-preferred`. Else Permissive Hold (Vial setting 22) on means
- *   `balanced`. Else the flavor is `tap-preferred`. The flavor of the node
- *   must equal it, so `tap-unless-interrupted`, and the ZMK default of a node
- *   with no flavor, differ where they do not equal it
- *   (timmattison/keyboards#11).
+ *   `balanced` for a node whose keys get Permissive Hold on the wired Sofle:
+ *   the Shift nodes (`wiredPermissiveHold`). Else the flavor is
+ *   `tap-preferred`. The flavor of the node must equal it, so
+ *   `tap-unless-interrupted`, and the ZMK default of a node with no flavor,
+ *   differ where they do not equal it (timmattison/keyboards#11).
  * - Retro Tapping (Vial setting 24) means `retro-tap` on the node.
  * - Chordal Hold means `hold-trigger-key-positions` and
  *   `hold-trigger-on-release`, with each key of the other hand and each thumb
@@ -3802,9 +3848,12 @@ function nodeDifferences(
   if (settings.holdOnOtherKeyPress) {
     needs = HOLD_PREFERRED_FLAVOR;
     because = `${holdOnOther} is on`;
-  } else if (settings.permissiveHold) {
+  } else if (settings.permissiveHold && wiredPermissiveHold(node.label)) {
     needs = BALANCED_FLAVOR;
     because = `${permissive} is on and ${holdOnOther} is off`;
+  } else if (settings.permissiveHold) {
+    needs = TAP_PREFERRED_FLAVOR;
+    because = `the wired ${SOFLE} gives ${permissive} to its Shift mod-taps only, and ${holdOnOther} is off`;
   } else {
     needs = TAP_PREFERRED_FLAVOR;
     because = `${permissive} and ${holdOnOther} are off`;
@@ -7199,7 +7248,26 @@ function selfTest(): void {
 
   // The labels of the home row mods come from the translations of the QMK
   // mod-taps, so a new mod-tap node cannot go unchecked.
-  assert.deepEqual(HOME_ROW_LABELS, ["hml", "hsl", "hsr", "hmr"], "each mod-tap maps to hml, hsl, hsr, or hmr");
+  assert.deepEqual(HOME_ROW_LABELS, ["hml", "hmr", "hsl", "hsr"], "each mod-tap maps to hml, hmr, hsl, or hsr");
+
+  // One node has one flavor, so the mod-taps of a node must all get Permissive
+  // Hold on the wired Sofle, or all not get it. Else no flavor agrees.
+  const oneRule = (kinds: readonly string[]): boolean => {
+    const gets = kinds.filter((kind) => WIRED_PERMISSIVE_HOLD_MOD_TAPS.includes(kind));
+    return gets.length === 0 || gets.length === kinds.length;
+  };
+  for (const label of HOME_ROW_LABELS) {
+    assert.ok(oneRule(modTapKinds(label)), `the mod-taps of ${label} all get Permissive Hold, or none does: ${modTapKinds(label).join(", ")}`);
+  }
+  assert.deepEqual(
+    HOME_ROW_LABELS.map((label) => [label, wiredPermissiveHold(label)]),
+    [["hml", false], ["hmr", false], ["hsl", true], ["hsr", true]],
+    "only the Shift nodes get Permissive Hold",
+  );
+  // MUTATION: a node that holds Shift and Control breaks the rule above.
+  const mixedKinds = modTapKinds("hml", { "LCTL_T(KC_A)": "hml LCTRL A", "LSFT_T(KC_F)": "hml LEFT_SHIFT F", KC_A: "kp A" });
+  assert.deepEqual(mixedKinds, ["LCTL_T", "LSFT_T"], "the kinds of a node that holds Shift and Control");
+  assert.equal(oneRule(mixedKinds), false, "a node that holds Shift and Control has no one rule");
 
   // The reader of the home row mods: a keymap that includes a file of nodes,
   // as both wireless keyboards do.
@@ -7224,7 +7292,7 @@ function selfTest(): void {
   const shiftNodes = holdTap("hsl", goodLeftShift) + holdTap("hsr", goodRightShift);
   const nodesFile = (left = goodLeft, right = goodRight, extra = ""): string =>
     "#define LEFT_HAND 0 1 2\n#define RIGHT_HAND 3 4 5\n#define THUMBS 6 7\n" +
-    `/ {\n    behaviors {\n${holdTap("hml", left)}${shiftNodes}${holdTap("hmr", right)}    };\n};\n${extra}`;
+    `/ {\n    behaviors {\n${holdTap("hml", left)}${holdTap("hmr", right)}${shiftNodes}    };\n};\n${extra}`;
   const keymapFile = (include = '#include "nodes.dtsi"', body = ""): string =>
     `#include <behaviors.dtsi>\n${include}\n/ {\n    keymap {\n        compatible = "zmk,keymap";\n    };\n${body}};\n`;
   const fakeRead =
@@ -7239,7 +7307,7 @@ function selfTest(): void {
   const readNodes = (files: Readonly<Record<string, string>>): HomeRowNode[] =>
     homeRowNodes(KEYMAP_FIXTURE, fakeRead(files));
 
-  const [left, leftShift, rightShift, right] = readNodes({ [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile() });
+  const [left, right, leftShift, rightShift] = readNodes({ [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile() });
   assert.deepEqual(
     left,
     {
@@ -7255,15 +7323,15 @@ function selfTest(): void {
   );
   assert.deepEqual(
     [leftShift.label, leftShift.where, leftShift.flavor, leftShift.triggers],
-    ["hsl", `${NODES_FIXTURE} line 15`, "balanced", [3, 4, 5, 6, 7]],
+    ["hsl", `${NODES_FIXTURE} line 24`, "balanced", [3, 4, 5, 6, 7]],
     "the Shift node of the left hand",
   );
   assert.deepEqual(
     [rightShift.label, rightShift.where, rightShift.flavor, rightShift.triggers],
-    ["hsr", `${NODES_FIXTURE} line 24`, "balanced", [0, 1, 2, 6, 7]],
+    ["hsr", `${NODES_FIXTURE} line 33`, "balanced", [0, 1, 2, 6, 7]],
     "the Shift node of the right hand",
   );
-  assert.deepEqual([right.label, right.where, right.triggers], ["hmr", `${NODES_FIXTURE} line 33`, [0, 1, 2, 6, 7]], "the right node");
+  assert.deepEqual([right.label, right.where, right.triggers], ["hmr", `${NODES_FIXTURE} line 15`, [0, 1, 2, 6, 7]], "the right node");
 
   const [retroLeft] = readNodes({
     [KEYMAP_FIXTURE]: keymapFile(),
@@ -7293,7 +7361,7 @@ function selfTest(): void {
   // another file.
   const inlineKeymap =
     "#define LEFT_HAND 0 1 2\n#define RIGHT_HAND 3 4 5\n#define THUMBS 6 7\n" +
-    `/ {\n    behaviors {\n${holdTap("hml", goodLeft)}${shiftNodes}${holdTap("hmr", goodRight)}    };\n` +
+    `/ {\n    behaviors {\n${holdTap("hml", goodLeft)}${holdTap("hmr", goodRight)}${shiftNodes}    };\n` +
     '    keymap {\n        compatible = "zmk,keymap";\n    };\n};\n';
   assert.deepEqual(
     readNodes({ [KEYMAP_FIXTURE]: inlineKeymap }).map((node) => node.where),
@@ -7602,7 +7670,7 @@ function selfTest(): void {
   const corneNodes =
     `#define LEFT_HAND ${listOf(CORNE_SIDES, LEFT_SIDE)}\n#define RIGHT_HAND ${listOf(CORNE_SIDES, RIGHT_SIDE)}\n` +
     `#define THUMBS ${listOf(CORNE_SIDES, THUMB_SIDE)}\n` +
-    `/ {\n    behaviors {\n${holdTap("hml", goodLeft)}${shiftNodes}${holdTap("hmr", goodRight)}    };\n};\n`;
+    `/ {\n    behaviors {\n${holdTap("hml", goodLeft)}${holdTap("hmr", goodRight)}${shiftNodes}    };\n};\n`;
   const sofleBase = Array<string>(SOFLE_KEYS).fill("kp X");
   // The keymap argument of each keyboard, and the four fake files of both.
   const corneKeyboard = () => ({ path: CORNE_KEYMAP_FIXTURE, layers: { DEF: corneBase() } });
@@ -7638,7 +7706,7 @@ function selfTest(): void {
   assert.deepEqual(both.settings, ON, "the settings of the export");
   assert.deepEqual(
     both.nodes.map(([keyboard, nodes]) => [keyboard, nodes.map((node) => node.label)]),
-    [[CORNE, ["hml", "hsl", "hsr", "hmr"]], [SOFLE, ["hml", "hsl", "hsr", "hmr"]]],
+    [[CORNE, ["hml", "hmr", "hsl", "hsr"]], [SOFLE, ["hml", "hmr", "hsl", "hsr"]]],
     "the nodes of each keyboard",
   );
   assert.deepEqual(
@@ -7646,10 +7714,10 @@ function selfTest(): void {
     [
       "Sofle hml: hold-trigger-key-positions holds 6 position(s) of its own hand",
       "Sofle hml: hold-trigger-key-positions lacks 17 position(s) of the other hand and the thumbs",
+      "Sofle hmr: hold-trigger-key-positions lacks 11 position(s) of the other hand and the thumbs",
       "Sofle hsl: hold-trigger-key-positions holds 6 position(s) of its own hand",
       "Sofle hsl: hold-trigger-key-positions lacks 17 position(s) of the other hand and the thumbs",
       "Sofle hsr: hold-trigger-key-positions lacks 11 position(s) of the other hand and the thumbs",
-      "Sofle hmr: hold-trigger-key-positions lacks 11 position(s) of the other hand and the thumbs",
     ],
     "the Corne lists agree on the Corne and differ on the Sofle",
   );
