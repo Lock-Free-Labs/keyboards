@@ -4642,7 +4642,9 @@ function selfTest(): void {
   assert.equal(translate("KC_SLASH"), "kp FSLH", "a keycode that ZMK spells differently");
   assert.equal(translate("LSFT(KC_LBRACKET)"), "kp LBRC", "a shifted keycode");
   assert.equal(translate("LCTL_T(KC_A)"), "hml LCTRL A", "a home row mod of the left hand");
-  assert.equal(translate("RSFT_T(KC_J)"), "hmr RIGHT_SHIFT J", "a home row mod of the right hand");
+  assert.equal(translate("RGUI_T(KC_K)"), "hmr RIGHT_GUI K", "a home row mod of the right hand");
+  assert.equal(translate("LSFT_T(KC_F)"), "hsl LEFT_SHIFT F", "the Shift home row mod of the left hand");
+  assert.equal(translate("RSFT_T(KC_J)"), "hsr RIGHT_SHIFT J", "the Shift home row mod of the right hand");
   assert.equal(translate("KC_TRNS"), TRANSPARENT, "transparent");
   assert.equal(translate("MO(2)"), "mo 1", "a layer key, renumbered onto NAV");
   assert.equal(translate("MO(3)"), "mo 2", "a layer key, renumbered onto SYM");
@@ -7197,7 +7199,7 @@ function selfTest(): void {
 
   // The labels of the home row mods come from the translations of the QMK
   // mod-taps, so a new mod-tap node cannot go unchecked.
-  assert.deepEqual(HOME_ROW_LABELS, ["hml", "hmr"], "each mod-tap maps to hml or hmr");
+  assert.deepEqual(HOME_ROW_LABELS, ["hml", "hsl", "hsr", "hmr"], "each mod-tap maps to hml, hsl, hsr, or hmr");
 
   // The reader of the home row mods: a keymap that includes a file of nodes,
   // as both wireless keyboards do.
@@ -7208,15 +7210,21 @@ function selfTest(): void {
     "            bindings = <&kp>, <&kp>;\n" +
     `${body}\n` +
     "        };\n";
+  // The nodes that agree with every setting on: Control, Alt, and GUI get no
+  // Permissive Hold on the wired Sofle, so `hml` and `hmr` are tap-preferred.
+  // Shift gets it, so `hsl` and `hsr` are balanced.
   const goodLeft =
-    '            flavor = "balanced";\n' +
+    '            flavor = "tap-preferred";\n' +
     "            quick-tap-ms = <180>;\n" +
     "            hold-trigger-key-positions = <RIGHT_HAND THUMBS>;\n" +
     "            hold-trigger-on-release;";
   const goodRight = goodLeft.replace("RIGHT_HAND", "LEFT_HAND");
+  const goodLeftShift = goodLeft.replace('"tap-preferred"', '"balanced"');
+  const goodRightShift = goodRight.replace('"tap-preferred"', '"balanced"');
+  const shiftNodes = holdTap("hsl", goodLeftShift) + holdTap("hsr", goodRightShift);
   const nodesFile = (left = goodLeft, right = goodRight, extra = ""): string =>
     "#define LEFT_HAND 0 1 2\n#define RIGHT_HAND 3 4 5\n#define THUMBS 6 7\n" +
-    `/ {\n    behaviors {\n${holdTap("hml", left)}${holdTap("hmr", right)}    };\n};\n${extra}`;
+    `/ {\n    behaviors {\n${holdTap("hml", left)}${shiftNodes}${holdTap("hmr", right)}    };\n};\n${extra}`;
   const keymapFile = (include = '#include "nodes.dtsi"', body = ""): string =>
     `#include <behaviors.dtsi>\n${include}\n/ {\n    keymap {\n        compatible = "zmk,keymap";\n    };\n${body}};\n`;
   const fakeRead =
@@ -7231,13 +7239,13 @@ function selfTest(): void {
   const readNodes = (files: Readonly<Record<string, string>>): HomeRowNode[] =>
     homeRowNodes(KEYMAP_FIXTURE, fakeRead(files));
 
-  const [left, right] = readNodes({ [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile() });
+  const [left, leftShift, rightShift, right] = readNodes({ [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile() });
   assert.deepEqual(
     left,
     {
       label: "hml",
       where: `${NODES_FIXTURE} line 6`,
-      flavor: "balanced",
+      flavor: "tap-preferred",
       idle: [],
       triggers: [3, 4, 5, 6, 7],
       onRelease: true,
@@ -7245,7 +7253,17 @@ function selfTest(): void {
     },
     "the left node, with each #define of its file spread into positions",
   );
-  assert.deepEqual(right.triggers, [0, 1, 2, 6, 7], "the right node");
+  assert.deepEqual(
+    [leftShift.label, leftShift.where, leftShift.flavor, leftShift.triggers],
+    ["hsl", `${NODES_FIXTURE} line 15`, "balanced", [3, 4, 5, 6, 7]],
+    "the Shift node of the left hand",
+  );
+  assert.deepEqual(
+    [rightShift.label, rightShift.where, rightShift.flavor, rightShift.triggers],
+    ["hsr", `${NODES_FIXTURE} line 24`, "balanced", [0, 1, 2, 6, 7]],
+    "the Shift node of the right hand",
+  );
+  assert.deepEqual([right.label, right.where, right.triggers], ["hmr", `${NODES_FIXTURE} line 33`, [0, 1, 2, 6, 7]], "the right node");
 
   const [retroLeft] = readNodes({
     [KEYMAP_FIXTURE]: keymapFile(),
@@ -7275,11 +7293,11 @@ function selfTest(): void {
   // another file.
   const inlineKeymap =
     "#define LEFT_HAND 0 1 2\n#define RIGHT_HAND 3 4 5\n#define THUMBS 6 7\n" +
-    `/ {\n    behaviors {\n${holdTap("hml", goodLeft)}${holdTap("hmr", goodRight)}    };\n` +
+    `/ {\n    behaviors {\n${holdTap("hml", goodLeft)}${shiftNodes}${holdTap("hmr", goodRight)}    };\n` +
     '    keymap {\n        compatible = "zmk,keymap";\n    };\n};\n';
   assert.deepEqual(
     readNodes({ [KEYMAP_FIXTURE]: inlineKeymap }).map((node) => node.where),
-    [`${KEYMAP_FIXTURE} line 6`, `${KEYMAP_FIXTURE} line 15`],
+    [`${KEYMAP_FIXTURE} line 6`, `${KEYMAP_FIXTURE} line 15`, `${KEYMAP_FIXTURE} line 24`, `${KEYMAP_FIXTURE} line 33`],
     "nodes in the keymap itself",
   );
   assert.deepEqual(
@@ -7288,7 +7306,7 @@ function selfTest(): void {
       "/kb/config/outer.dtsi": '#include "inner/nodes.dtsi"\n',
       "/kb/config/inner/nodes.dtsi": nodesFile(),
     }).map((node) => node.where),
-    ["/kb/config/inner/nodes.dtsi line 6", "/kb/config/inner/nodes.dtsi line 15"],
+    [6, 15, 24, 33].map((line) => `/kb/config/inner/nodes.dtsi line ${line}`),
     "an include of an include, beside the file that includes it",
   );
 
@@ -7312,7 +7330,7 @@ function selfTest(): void {
         [KEYMAP_FIXTURE]: keymapFile(),
         [NODES_FIXTURE]: nodesFile(goodLeft, goodRight, '/ {\n    behaviors {\n        hml_node {\n            flavor = "tap-preferred";\n        };\n    };\n};\n'),
       },
-      /\/kb\/config\/nodes\.dtsi line 26: another root block holds the home row mod hml node \/behaviors\/hml_node/,
+      /\/kb\/config\/nodes\.dtsi line 44: another root block holds the home row mod hml node \/behaviors\/hml_node/,
     ],
     [
       "a second root block at the path of a node, in the keymap",
@@ -7334,7 +7352,7 @@ function selfTest(): void {
           "    beh: behaviors {",
         ),
       },
-      /\/kb\/config\/nodes\.dtsi line 26: an override of &beh changes a node that holds the home row mod hml/,
+      /\/kb\/config\/nodes\.dtsi line 44: an override of &beh changes a node that holds the home row mod hml/,
     ],
     [
       "a node inside an override block",
@@ -7363,7 +7381,7 @@ function selfTest(): void {
       { [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile().replace("#define THUMBS 6 7", "#define THUMBS 6 MORE\n#define MORE THUMBS") },
       /#define THUMBS names itself: THUMBS, MORE, THUMBS/,
     ],
-    ["a flavor that is not a string", { [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile(goodLeft.replace('"balanced"', "<1>")) }, /hml: flavor is not one string/],
+    ["a flavor that is not a string", { [KEYMAP_FIXTURE]: keymapFile(), [NODES_FIXTURE]: nodesFile(goodLeft.replace('"tap-preferred"', "<1>")) }, /hml: flavor is not one string/],
     ["an include that is missing", { [KEYMAP_FIXTURE]: keymapFile() }, /\/kb\/config\/nodes\.dtsi: ENOENT/],
   ];
   for (const [what, files, message] of badNodes) {
@@ -7374,16 +7392,24 @@ function selfTest(): void {
   // where the Corne has them, and nodes that agree with every setting on.
   const corneBase = (): string[] => {
     const layer = Array<string>(SHARED_PER_LAYER).fill("kp X");
-    ["hml LCTRL A", "hml LEFT_ALT S", "hml LEFT_GUI D", "hml LEFT_SHIFT F"].forEach((b, i) => (layer[13 + i] = b));
-    ["hmr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr RIGHT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (layer[19 + i] = b));
+    ["hml LCTRL A", "hml LEFT_ALT S", "hml LEFT_GUI D", "hsl LEFT_SHIFT F"].forEach((b, i) => (layer[13 + i] = b));
+    ["hsr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr RIGHT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (layer[19 + i] = b));
     return layer;
   };
   const triggersFor = (own: Side): number[] =>
     CORNE_SIDES.flatMap((side, position) => (side === own ? [] : [position]));
+  // The flavor of each node that agrees with every setting on. The wired Sofle
+  // gives Permissive Hold to its Shift mod-taps only.
+  const FLAVOR_WITH_ALL_ON: Readonly<Record<string, string>> = {
+    hml: "tap-preferred",
+    hsl: "balanced",
+    hsr: "balanced",
+    hmr: "tap-preferred",
+  };
   const nodeFor = (label: string, own: Side, change: Partial<HomeRowNode> = {}): HomeRowNode => ({
     label,
     where: `fixture ${label}`,
-    flavor: "balanced",
+    flavor: FLAVOR_WITH_ALL_ON[label],
     idle: [],
     triggers: triggersFor(own),
     onRelease: true,
@@ -7397,15 +7423,22 @@ function selfTest(): void {
     chordalHold: true,
     flowTapMs: 0,
   };
+  // `left` changes hml, `right` changes hmr, and `shift` changes hsl and hsr.
   const differencesOf = (
     left: Partial<HomeRowNode> = {},
     settings: TapHoldSettings = ON,
     layer: readonly string[] = corneBase(),
     right: Partial<HomeRowNode> = {},
+    shift: Partial<HomeRowNode> = {},
   ): string[] =>
     homeRowDifferences(
       CORNE,
-      [nodeFor("hml", LEFT_SIDE, left), nodeFor("hmr", RIGHT_SIDE, right)],
+      [
+        nodeFor("hml", LEFT_SIDE, left),
+        nodeFor("hsl", LEFT_SIDE, shift),
+        nodeFor("hsr", RIGHT_SIDE, shift),
+        nodeFor("hmr", RIGHT_SIDE, right),
+      ],
       { DEF: layer, NAV: blankLayer() },
       settings,
       CORNE_SIDES,
@@ -7415,13 +7448,13 @@ function selfTest(): void {
   assert.deepEqual(differencesOf(), [], "nodes that agree with every setting");
   const oldKind: Partial<HomeRowNode> = { flavor: "tap-preferred", triggers: undefined, onRelease: false };
   assert.deepEqual(
-    differencesOf(oldKind, { ...ON, permissiveHold: false, chordalHold: false }, corneBase(), oldKind),
+    differencesOf(oldKind, { ...ON, permissiveHold: false, chordalHold: false }, corneBase(), oldKind, oldKind),
     [],
     "nodes of the old kind agree with the settings of the old wired Sofle",
   );
   const idleRule: Partial<HomeRowNode> = { idle: ["require-prior-idle-ms"] };
   assert.deepEqual(
-    differencesOf(idleRule, { ...ON, flowTapMs: 150 }, corneBase(), idleRule),
+    differencesOf(idleRule, { ...ON, flowTapMs: 150 }, corneBase(), idleRule, idleRule),
     [],
     "an idle rule agrees with a Flow Tap term",
   );
@@ -7433,11 +7466,18 @@ function selfTest(): void {
     ["global-quick-tap with no Flow Tap", { idle: ["global-quick-tap"] }, ON, /^Corne hml: holds global-quick-tap, but Flow Tap \(Vial setting 27\) is 0/],
     ["require-prior-idle-ms with no Flow Tap", { idle: ["require-prior-idle-ms"] }, ON, /^Corne hml: holds require-prior-idle-ms, but Flow Tap \(Vial setting 27\) is 0/],
     ["no idle rule with a Flow Tap term", {}, { ...ON, flowTapMs: 150 }, /^Corne hml: has no idle rule, but Flow Tap \(Vial setting 27\) is 150 ms/],
-    // timmattison/keyboards#11: Permissive Hold and the flavor.
-    ["no balanced flavor with Permissive Hold on", { flavor: "tap-preferred" }, ON, /^Corne hml: has the flavor "tap-preferred", but Permissive Hold \(Vial setting 22\) is on/],
+    // timmattison/keyboards#11: Permissive Hold and the flavor. The wired Sofle
+    // gives Permissive Hold to its Shift mod-taps only, so hml needs
+    // tap-preferred also with Permissive Hold on.
+    [
+      "the balanced flavor on Control, Alt, and GUI with Permissive Hold on",
+      { flavor: "balanced" },
+      ON,
+      /^Corne hml: has the flavor "balanced", but the wired Sofle gives Permissive Hold \(Vial setting 22\) to its Shift mod-taps only, and Hold On Other Key Press \(Vial setting 23\) is off, which needs "tap-preferred"$/,
+    ],
     [
       "the balanced flavor with Permissive Hold and Hold On Other Key Press off",
-      {},
+      { flavor: "balanced" },
       { ...ON, permissiveHold: false },
       /^Corne hml: has the flavor "balanced", but Permissive Hold \(Vial setting 22\) and Hold On Other Key Press \(Vial setting 23\) are off, which needs "tap-preferred"$/,
     ],
@@ -7462,44 +7502,71 @@ function selfTest(): void {
     assert.match(found[0], message, `${what}: the difference names the node and the rule`);
   }
 
+  // MUTATION: the Shift nodes keep Permissive Hold, so they need balanced.
+  assert.deepEqual(
+    differencesOf({}, ON, corneBase(), {}, { flavor: "tap-preferred" }),
+    ["hsl", "hsr"].map(
+      (label) =>
+        `Corne ${label}: has the flavor "tap-preferred", but Permissive Hold (Vial setting 22) is on and ` +
+        'Hold On Other Key Press (Vial setting 23) is off, which needs "balanced"',
+    ),
+    "a Shift node with no balanced flavor while Permissive Hold is on",
+  );
+
   // The flavor follows the switches in one order: hold-preferred when Hold On
-  // Other Key Press is on, else balanced when Permissive Hold is on, else
-  // tap-preferred. Each flavor must equal it, so ZMK default of a node with no
-  // flavor (hold-preferred) and tap-unless-interrupted differ where they do not.
-  const flavorLines = (flavor: string, permissiveHold: boolean, holdOnOtherKeyPress: boolean): string[] =>
-    differencesOf({ flavor }, { ...ON, permissiveHold, holdOnOtherKeyPress }).filter(
-      (d) => d.startsWith("Corne hml") && d.includes("has the flavor"),
-    );
-  const flavorTable: readonly (readonly [string, boolean, boolean, string, boolean])[] = [
-    // [what, 22, 23, node flavor, differs]
-    ["Hold On Other Key Press on: balanced", true, true, "balanced", true],
-    ["Hold On Other Key Press on: hold-preferred", true, true, "hold-preferred", false],
-    ["Hold On Other Key Press on, Permissive Hold off: hold-preferred", false, true, "hold-preferred", false],
-    ["Hold On Other Key Press on, Permissive Hold off: balanced", false, true, "balanced", true],
-    ["both off: balanced", false, false, "balanced", true],
-    ["both off: hold-preferred", false, false, "hold-preferred", true],
-    ["both off: tap-unless-interrupted", false, false, "tap-unless-interrupted", true],
-    ["both off: tap-preferred", false, false, "tap-preferred", false],
-    ["Permissive Hold on: balanced", true, false, "balanced", false],
-    ["Permissive Hold on: hold-preferred", true, false, "hold-preferred", true],
-    ["Permissive Hold on: tap-unless-interrupted", true, false, "tap-unless-interrupted", true],
-    ["Permissive Hold on: tap-preferred", true, false, "tap-preferred", true],
+  // Other Key Press is on, else balanced when Permissive Hold is on and the
+  // node is a Shift node, else tap-preferred. Each flavor must equal it, so
+  // ZMK default of a node with no flavor (hold-preferred) and
+  // tap-unless-interrupted differ where they do not.
+  const flavorLines = (label: string, flavor: string, permissiveHold: boolean, holdOnOtherKeyPress: boolean): string[] => {
+    const settings = { ...ON, permissiveHold, holdOnOtherKeyPress };
+    const lines = label === "hml" ? differencesOf({ flavor }, settings) : differencesOf({}, settings, corneBase(), {}, { flavor });
+    return lines.filter((d) => d.startsWith(`Corne ${label}`) && d.includes("has the flavor"));
+  };
+  const flavorTable: readonly (readonly [string, string, boolean, boolean, string, boolean])[] = [
+    // [what, node, 22, 23, node flavor, differs]
+    ["Hold On Other Key Press on: balanced", "hsl", true, true, "balanced", true],
+    ["Hold On Other Key Press on: hold-preferred", "hsl", true, true, "hold-preferred", false],
+    ["Hold On Other Key Press on, Permissive Hold off: hold-preferred", "hsl", false, true, "hold-preferred", false],
+    ["Hold On Other Key Press on, Permissive Hold off: balanced", "hsl", false, true, "balanced", true],
+    ["both off: balanced", "hsl", false, false, "balanced", true],
+    ["both off: hold-preferred", "hsl", false, false, "hold-preferred", true],
+    ["both off: tap-unless-interrupted", "hsl", false, false, "tap-unless-interrupted", true],
+    ["both off: tap-preferred", "hsl", false, false, "tap-preferred", false],
+    ["Permissive Hold on: balanced", "hsl", true, false, "balanced", false],
+    ["Permissive Hold on: hold-preferred", "hsl", true, false, "hold-preferred", true],
+    ["Permissive Hold on: tap-unless-interrupted", "hsl", true, false, "tap-unless-interrupted", true],
+    ["Permissive Hold on: tap-preferred", "hsl", true, false, "tap-preferred", true],
+    // Control, Alt, and GUI get no Permissive Hold on the wired Sofle.
+    ["Hold On Other Key Press on: hold-preferred on Control, Alt, and GUI", "hml", true, true, "hold-preferred", false],
+    ["Hold On Other Key Press on: tap-preferred on Control, Alt, and GUI", "hml", true, true, "tap-preferred", true],
+    ["both off: tap-preferred on Control, Alt, and GUI", "hml", false, false, "tap-preferred", false],
+    ["both off: balanced on Control, Alt, and GUI", "hml", false, false, "balanced", true],
+    ["Permissive Hold on: balanced on Control, Alt, and GUI", "hml", true, false, "balanced", true],
+    ["Permissive Hold on: hold-preferred on Control, Alt, and GUI", "hml", true, false, "hold-preferred", true],
+    ["Permissive Hold on: tap-unless-interrupted on Control, Alt, and GUI", "hml", true, false, "tap-unless-interrupted", true],
+    ["Permissive Hold on: tap-preferred on Control, Alt, and GUI", "hml", true, false, "tap-preferred", false],
   ];
-  for (const [what, permissive, holdOnOther, flavor, differs] of flavorTable) {
-    assert.equal(flavorLines(flavor, permissive, holdOnOther).length, differs ? 1 : 0, what);
+  for (const [what, label, permissive, holdOnOther, flavor, differs] of flavorTable) {
+    assert.equal(flavorLines(label, flavor, permissive, holdOnOther).length, differs ? 1 : 0, what);
   }
   assert.match(
-    flavorLines("balanced", false, true)[0],
+    flavorLines("hml", "balanced", false, true)[0],
     /^Corne hml: has the flavor "balanced", but Hold On Other Key Press \(Vial setting 23\) is on, which needs "hold-preferred"$/,
     "the message of Hold On Other Key Press on",
   );
   assert.match(
-    flavorLines("tap-preferred", true, false)[0],
-    /^Corne hml: has the flavor "tap-preferred", but Permissive Hold \(Vial setting 22\) is on and Hold On Other Key Press \(Vial setting 23\) is off, which needs "balanced"$/,
-    "the message of Permissive Hold on alone",
+    flavorLines("hsl", "tap-preferred", true, false)[0],
+    /^Corne hsl: has the flavor "tap-preferred", but Permissive Hold \(Vial setting 22\) is on and Hold On Other Key Press \(Vial setting 23\) is off, which needs "balanced"$/,
+    "the message of Permissive Hold on alone, on a Shift node",
+  );
+  assert.match(
+    flavorLines("hml", "balanced", true, false)[0],
+    /^Corne hml: has the flavor "balanced", but the wired Sofle gives Permissive Hold \(Vial setting 22\) to its Shift mod-taps only, and Hold On Other Key Press \(Vial setting 23\) is off, which needs "tap-preferred"$/,
+    "the message of Permissive Hold on alone, on Control, Alt, and GUI",
   );
   assert.deepEqual(
-    differencesOf({ retroTap: true }, { ...ON, retroTapping: true }, corneBase(), { retroTap: true }),
+    differencesOf({ retroTap: true }, { ...ON, retroTapping: true }, corneBase(), { retroTap: true }, { retroTap: true }),
     [],
     "a node with retro-tap agrees with Retro Tapping on",
   );
@@ -7510,7 +7577,7 @@ function selfTest(): void {
   bothHands[19] = "hml RIGHT_SHIFT J";
   assert.deepEqual(
     differencesOf({}, ON, bothHands).filter((d) => d.startsWith("Corne hml")),
-    ["Corne hml: binds keys of more than one hand or a thumb: home A, home S, home D, home F, home J — each hand needs its own node"],
+    ["Corne hml: binds keys of more than one hand or a thumb: home A, home S, home D, home J — each hand needs its own node"],
     "a node on both hands",
   );
   const unbound = corneBase().map((b) => (b.startsWith("hml ") ? "kp X" : b));
@@ -7535,7 +7602,7 @@ function selfTest(): void {
   const corneNodes =
     `#define LEFT_HAND ${listOf(CORNE_SIDES, LEFT_SIDE)}\n#define RIGHT_HAND ${listOf(CORNE_SIDES, RIGHT_SIDE)}\n` +
     `#define THUMBS ${listOf(CORNE_SIDES, THUMB_SIDE)}\n` +
-    `/ {\n    behaviors {\n${holdTap("hml", goodLeft)}${holdTap("hmr", goodRight)}    };\n};\n`;
+    `/ {\n    behaviors {\n${holdTap("hml", goodLeft)}${shiftNodes}${holdTap("hmr", goodRight)}    };\n};\n`;
   const sofleBase = Array<string>(SOFLE_KEYS).fill("kp X");
   // The keymap argument of each keyboard, and the four fake files of both.
   const corneKeyboard = () => ({ path: CORNE_KEYMAP_FIXTURE, layers: { DEF: corneBase() } });
@@ -7546,8 +7613,8 @@ function selfTest(): void {
     [SOFLE_KEYMAP_FIXTURE]: keymapFile(),
     [SOFLE_NODES_FIXTURE]: corneNodes,
   });
-  ["hml LCTRL A", "hml LEFT_ALT S", "hml LEFT_GUI D", "hml LEFT_SHIFT F"].forEach((b, i) => (sofleBase[25 + i] = b));
-  ["hmr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr RIGHT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (sofleBase[31 + i] = b));
+  ["hml LCTRL A", "hml LEFT_ALT S", "hml LEFT_GUI D", "hsl LEFT_SHIFT F"].forEach((b, i) => (sofleBase[25 + i] = b));
+  ["hsr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr RIGHT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (sofleBase[31 + i] = b));
   // The hand of each wired key, as the firmware source gives it. Each key has
   // the hand that its side needs: `*` for a thumb, else `L` or `R`.
   const handFor = (side: Side): string => (side === THUMB_SIDE ? "*" : side === LEFT_SIDE ? "L" : "R");
@@ -7571,7 +7638,7 @@ function selfTest(): void {
   assert.deepEqual(both.settings, ON, "the settings of the export");
   assert.deepEqual(
     both.nodes.map(([keyboard, nodes]) => [keyboard, nodes.map((node) => node.label)]),
-    [[CORNE, ["hml", "hmr"]], [SOFLE, ["hml", "hmr"]]],
+    [[CORNE, ["hml", "hsl", "hsr", "hmr"]], [SOFLE, ["hml", "hsl", "hsr", "hmr"]]],
     "the nodes of each keyboard",
   );
   assert.deepEqual(
@@ -7579,6 +7646,9 @@ function selfTest(): void {
     [
       "Sofle hml: hold-trigger-key-positions holds 6 position(s) of its own hand",
       "Sofle hml: hold-trigger-key-positions lacks 17 position(s) of the other hand and the thumbs",
+      "Sofle hsl: hold-trigger-key-positions holds 6 position(s) of its own hand",
+      "Sofle hsl: hold-trigger-key-positions lacks 17 position(s) of the other hand and the thumbs",
+      "Sofle hsr: hold-trigger-key-positions lacks 11 position(s) of the other hand and the thumbs",
       "Sofle hmr: hold-trigger-key-positions lacks 11 position(s) of the other hand and the thumbs",
     ],
     "the Corne lists agree on the Corne and differ on the Sofle",
