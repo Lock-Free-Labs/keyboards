@@ -351,16 +351,20 @@ So the script also checks the rules of the home row mods
 of `config/homerow-mods.dtsi`, which its keymap includes: `hml` and `hmr` for
 Control, Alt, and GUI, and `hsl` and `hsr` for Shift.
 
-Vial holds one Permissive Hold switch for the whole keyboard. The wired
-firmware gives Permissive Hold to its Shift mod-taps only (`permissive_hold.h`
-of the `bertotrackpad` keymap in `vial-qmk`). So a fast "smile" types "smile"
-on all three keyboards, and a fast `J`+`1` still types "!".
-`WIRED_PERMISSIVE_HOLD_MOD_TAPS` in the script repeats that rule.
+Vial holds one Permissive Hold switch for the whole keyboard. The
+`bertotrackpad` keymap of the wired Sofle defines `PERMISSIVE_HOLD_SHIFT_ONLY`
+in its `config.h`. Then the firmware gives the switch to its Shift mod-taps
+only (`vial-qmk/quantum/permissive_hold_shift_only.h`). So a fast "smile"
+types "smile" on all three keyboards, and a fast `J`+`1` still types "!"
+(issue timmattison/keyboards#35). The script reads the flag with the C
+preprocessor (`cc -dM -E`), so a define in a comment or under `#if 0` does not
+count. `WIRED_PERMISSIVE_HOLD_MOD_TAPS` in the script repeats which mod-taps
+the flag keeps.
 
 | Vial setting | The wireless nodes must have |
 | --- | --- |
 | 23, Hold On Other Key Press, on | `flavor = "hold-preferred"` on each node, which is also the ZMK default of a node with no flavor |
-| 22, Permissive Hold, on, with 23 off | `flavor = "balanced"` on `hsl` and `hsr`, and `flavor = "tap-preferred"` on `hml` and `hmr` |
+| 22, Permissive Hold, on, with 23 off | With `PERMISSIVE_HOLD_SHIFT_ONLY`: `flavor = "balanced"` on `hsl` and `hsr`, and `flavor = "tap-preferred"` on `hml` and `hmr`. With no flag: `flavor = "balanced"` on each node |
 | 22 and 23, both off | `flavor = "tap-preferred"` on each node |
 | 24, Retro Tapping, on | `retro-tap` |
 | 26, Chordal Hold, on | `hold-trigger-key-positions` with each key of the other hand and each thumb, and no key of the own hand, and `hold-trigger-on-release`. The wired firmware must give each thumb the hand `*`, and each other key the hand of its half, in `vial-qmk/keyboards/sofle/rev1/keyboard.json` |
@@ -447,6 +451,9 @@ The script fails closed. Each of these stops the run with exit code 2:
   a missing file, a file that is not JSON, no `layouts`, a first layout that
   does not hold the 60 cells of the Sofle once each, a key with no matrix of
   two whole numbers, or a `hand` that is not `L`, `R`, or `*`.
+- A `config.h` of the wired keymap
+  (`vial-qmk/keyboards/sofle/keymaps/bertotrackpad/config.h`) that is missing,
+  or that `cc -dM -E` cannot read. A missing file must not read as "no flag".
 - An `#include` that names no file in quotes or in angle brackets.
 - An option that carries no value, such as `--root` with nothing after it.
 - An argument that the script does not read: an unknown option, a second mode,

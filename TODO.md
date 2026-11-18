@@ -16,10 +16,13 @@ get the same rules, or the three keyboards behave differently. Until then,
 different, and exits 1.
 
 Vial holds one Permissive Hold switch for the whole keyboard. The branch
-`hrm-split-rules` of `vial-qmk` gives Permissive Hold to the Shift mod-taps
-only (`keyboards/sofle/keymaps/bertotrackpad/permissive_hold.h`).
-`./test-sofle-permissive-hold.sh` tests that rule. Without this firmware, the
-Permissive Hold switch gives Alt+M for a fast "smile". The `vial` branch also
+`issue-35` of `vial-qmk` defines `PERMISSIVE_HOLD_SHIFT_ONLY` in the
+`config.h` of the `bertotrackpad` keymap. Then the firmware gives the switch to
+the Shift mod-taps only (`quantum/permissive_hold_shift_only.h`, issue
+timmattison/keyboards#35). The QMK test
+`tests/tap_hold_configurations/permissive_hold_shift_only` tests that rule.
+Without this firmware, the Permissive Hold switch gives Alt+M for a fast
+"smile". The `vial` branch also
 gives each thumb the hand `*` for Chordal Hold, and each other key the hand of
 its half. The parity check reads that file, and it reports each wrong or
 missing hand when Chordal Hold is on.
@@ -32,10 +35,10 @@ CAUTION: DO NOT TURN ON PERMISSIVE HOLD BEFORE THE NEW FIRMWARE IS ON BOTH
 HALVES. THE OLD FIRMWARE GIVES PERMISSIVE HOLD TO EACH HOME ROW KEY, AND A
 FAST "SMILE" THEN TYPES ALT+M.
 
-1. Merge the branch `hrm-split-rules` of `vial-qmk` into `vial`.
+1. Merge the branch `issue-35` of `vial-qmk` into `vial`.
 2. In `vial-qmk`, check out `vial`, and pull.
-3. Run `./test-sofle-permissive-hold.sh` in `vial-qmk`. It must print "all
-   checks passed".
+3. Run the QMK test in `vial-qmk`. It must end with "4 tests" passed:
+   `docker run --rm -v "$PWD":/qmk_firmware -w /qmk_firmware ghcr.io/qmk/qmk_cli:latest make test:tap_hold_configurations/permissive_hold_shift_only SKIP_GIT=yes`.
 4. Build the firmware. This Mac has no ARM toolchain on 2026-11-17, so
    `./build-my-keyboard.sh sofle` stops with "arm-none-eabi-gcc: command not
    found". Build it in the QMK image instead, from the `vial-qmk` directory:
@@ -65,19 +68,20 @@ FAST "SMILE" THEN TYPES ALT+M.
 
 ## Flash the split home row mods, and do the board tests
 
-Opened 2026-10-08. Changed 2026-11-17. Open. Issues timmattison/keyboards#10
-and #11.
+Opened 2026-10-08. Changed 2026-11-17. Open. Issues timmattison/keyboards#10,
+#11, and #35.
 
 On 2026-11-17, a fast "smile" typed Alt+M on the wireless Sofle, which had the
 `balanced` rules since its flash of 2026-10-12. The wireless Corne still had
 the old `tap-preferred` rules, and it never typed Alt+M. This was the open
 decision of issue timmattison/keyboards#11. The decision: Shift keeps
 `balanced`, and Control, Alt, and GUI go back to `tap-preferred`, with no idle
-rule. Four branches named `hrm-split-rules` make that change: in
+rule. Issue timmattison/keyboards#35 gives the decisions. Four branches named
+`issue-35` make that change: in
 `zmk-config-sofle`, `zmk-config-corne`, `vial-qmk`, and this map. A keyboard
 keeps its old rules until its flash.
 
-1. Merge the four `hrm-split-rules` branches together. The parity check of
+1. Merge the four `issue-35` branches together. The parity check of
    this map needs both wireless keymaps to have the four nodes.
 2. Flash the right half of the wireless Sofle. It is the central half, and the
    ZMK pin does not move.
