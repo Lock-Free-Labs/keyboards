@@ -347,14 +347,21 @@ I keep the keyboards the same in their settings too, as far as each firmware
 lets me. [`CLAUDE.md`](CLAUDE.md#keep-the-keyboards-in-sync) gives that rule.
 So the script also checks the rules of the home row mods
 (timmattison/keyboards#10 and #11). The wired Sofle keeps its rules in the
-`settings` block of the export. Each wireless keyboard keeps them in the `hml`
-and `hmr` nodes of `config/homerow-mods.dtsi`, which its keymap includes.
+`settings` block of the export. Each wireless keyboard keeps them in four nodes
+of `config/homerow-mods.dtsi`, which its keymap includes: `hml` and `hmr` for
+Control, Alt, and GUI, and `hsl` and `hsr` for Shift.
+
+Vial holds one Permissive Hold switch for the whole keyboard. The wired
+firmware gives Permissive Hold to its Shift mod-taps only (`permissive_hold.h`
+of the `bertotrackpad` keymap in `vial-qmk`). So a fast "smile" types "smile"
+on all three keyboards, and a fast `J`+`1` still types "!".
+`WIRED_PERMISSIVE_HOLD_MOD_TAPS` in the script repeats that rule.
 
 | Vial setting | The wireless nodes must have |
 | --- | --- |
-| 23, Hold On Other Key Press, on | `flavor = "hold-preferred"`, which is also the ZMK default of a node with no flavor |
-| 22, Permissive Hold, on, with 23 off | `flavor = "balanced"` |
-| 22 and 23, both off | `flavor = "tap-preferred"` |
+| 23, Hold On Other Key Press, on | `flavor = "hold-preferred"` on each node, which is also the ZMK default of a node with no flavor |
+| 22, Permissive Hold, on, with 23 off | `flavor = "balanced"` on `hsl` and `hsr`, and `flavor = "tap-preferred"` on `hml` and `hmr` |
+| 22 and 23, both off | `flavor = "tap-preferred"` on each node |
 | 24, Retro Tapping, on | `retro-tap` |
 | 26, Chordal Hold, on | `hold-trigger-key-positions` with each key of the other hand and each thumb, and no key of the own hand, and `hold-trigger-on-release`. The wired firmware must give each thumb the hand `*`, and each other key the hand of its half, in `vial-qmk/keyboards/sofle/rev1/keyboard.json` |
 | 27, Flow Tap, 0 | No `global-quick-tap` and no `require-prior-idle-ms` |
@@ -372,8 +379,9 @@ tapping term. QMK and ZMK count those times in different ways, so the values
 do not translate. The on and off state of each rule does.
 
 The home row check is red until the wired Sofle has Permissive Hold and
-Chordal Hold on, and the firmware with the hand `*` on each thumb. The old
-firmware gives no hand to any key. [`TODO.md`](TODO.md) gives the steps.
+Chordal Hold on, and the firmware with the hand `*` on each thumb and the
+Shift-only Permissive Hold. The old firmware gives no hand to any key.
+[`TODO.md`](TODO.md) gives the steps.
 
 The exit code is the answer, and each code means one thing. The comparisons of
 the wireless Sofle did not change the meaning of a code:
@@ -428,7 +436,8 @@ The script fails closed. Each of these stops the run with exit code 2:
   or 27, or with a value that is not a whole number. A missing setting must not
   read as off.
 - A home row mod node that the script cannot find or read: no node with the
-  label `hml` or `hmr` in the keymap or in a file that it includes in quotes,
+  label `hml`, `hmr`, `hsl`, or `hsr` in the keymap or in a file that it
+  includes in quotes,
   a label on two nodes, a node that is not a hold-tap, a block such as
   `&hml { ... };` that changes a node from outside it, a second root block
   `/ { behaviors { ... }; };` at the path of a node, in the keymap or in an
