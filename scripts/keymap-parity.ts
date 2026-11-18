@@ -215,6 +215,8 @@ const VIAL_DIR = "vial";
 const KEYMAP_PATH = join("zmk-config-corne", "config", "corne.keymap");
 const SOFLE_KEYMAP_PATH = join("zmk-config-sofle", "config", "sofle.keymap");
 const WIRED_KEYBOARD_JSON_PATH = join("vial-qmk", "keyboards", "sofle", "rev1", "keyboard.json");
+// The keymap that `vial-qmk/build-my-keyboard.sh sofle` builds is bertotrackpad.
+const WIRED_KEYMAP_CONFIG_PATH = join("vial-qmk", "keyboards", "sofle", "keymaps", "bertotrackpad", "config.h");
 const VIL_SUFFIX = ".vil";
 
 /** The keyboard names that each mismatch line on stderr starts with. */
@@ -3337,31 +3339,66 @@ const SETTING_NAMES: Readonly<Record<string, string>> = {
 };
 
 /**
- * The QMK mod-taps that get Permissive Hold in the firmware of the wired
- * Sofle: Shift alone, of either hand. Vial holds one Permissive Hold switch for
- * the whole keyboard. `permissive_hold_key` in
- * `vial-qmk/keyboards/sofle/keymaps/bertotrackpad/permissive_hold.h` takes it
- * away from each other mod-tap, and `vial-qmk/test-sofle-permissive-hold.sh`
- * tests that function. Thus a fast "sm" types "sm" on all three keyboards,
- * and a fast J+1 still types "!".
+ * The QMK mod-taps that keep Permissive Hold when the wired keymap defines
+ * `SHIFT_ONLY_FLAG`: Shift alone, of either hand. Vial holds one Permissive
+ * Hold switch for the whole keyboard. With the flag, `get_permissive_hold` in
+ * `vial-qmk/quantum/qmk_settings.c` also asks `is_permissive_hold_key` of
+ * `vial-qmk/quantum/permissive_hold_shift_only.h`, which takes the switch away
+ * from each other mod-tap. The QMK test
+ * `tests/tap_hold_configurations/permissive_hold_shift_only` tests that
+ * function. Thus a fast "sm" types "sm" on all three keyboards, and a fast J+1
+ * still types "!" (issue timmattison/keyboards#35).
  *
- * The script cannot read that C function, so this list repeats its rule. When
- * the function changes, change this list too.
+ * The script reads whether the flag is defined, but it cannot read that C
+ * function, so this list repeats its rule. When the function changes, change
+ * this list too.
  */
 const WIRED_PERMISSIVE_HOLD_MOD_TAPS: readonly string[] = ["LSFT_T", "RSFT_T"];
 
 /** The define of the wired keymap that limits Permissive Hold to Shift. */
 const SHIFT_ONLY_FLAG = "PERMISSIVE_HOLD_SHIFT_ONLY";
 
+/** The C preprocessor that reads the `config.h` of the wired keymap. */
+const PREPROCESSOR = "cc";
+
+/**
+ * Ask the C preprocessor for each macro that a `config.h` defines.
+ *
+ * The preprocessor gives the answer, so nothing is matched in the text: a
+ * define in a comment, under `#if 0`, or after an `#undef` does not count.
+ * The run gives no define of the QMK build, so a define inside an `#ifdef` of
+ * a build option, such as `OLED_ENABLE`, reads as absent. `-undef` and
+ * `-nostdinc` keep the macros of the compiler and of the system out.
+ *
+ * @param path The `config.h`.
+ * @returns The output of `cc -dM -E`: one `#define` line for each macro.
+ * @throws If the file does not exist, if the preprocessor cannot run, or if
+ *   it exits with an error. A missing file must not read as "no flag".
+ */
 export function preprocessorDefines(path: string): string {
-  void path;
-  return "";
+  if (!existsSync(path)) {
+    throw new Error(`${path} does not exist, so nobody knows whether ${SHIFT_ONLY_FLAG} is defined`);
+  }
+  const run = spawnSync(PREPROCESSOR, ["-dM", "-E", "-undef", "-nostdinc", "-x", "c", path], { encoding: "utf8" });
+  if (run.error !== undefined) throw new Error(`cannot run ${PREPROCESSOR}: ${run.error.message}`);
+  if (run.status !== 0) {
+    throw new Error(`${PREPROCESSOR} -dM -E ${path} exited with ${run.status}: ${run.stderr.trim()}`);
+  }
+  return run.stdout;
 }
 
+/**
+ * Say whether the output of `cc -dM -E` defines one macro.
+ *
+ * @param defines The output of `preprocessorDefines`.
+ * @param name The name of the macro, such as `PERMISSIVE_HOLD_SHIFT_ONLY`.
+ * @returns True when a line defines exactly that name.
+ */
 export function definesMacro(defines: string, name: string): boolean {
-  void defines;
-  void name;
-  return false;
+  return defines.split("\n").some((line) => {
+    const [directive, macro] = line.trim().split(WHITESPACE_RUN);
+    return directive === "#define" && macro === name;
+  });
 }
 
 /**
@@ -3828,11 +3865,12 @@ function triggerDifferences(
  *   (timmattison/keyboards#10).
  * - The flavor is one value. Hold On Other Key Press (Vial setting 23) on
  *   means `hold-preferred`. Else Permissive Hold (Vial setting 22) on means
- *   `balanced` for a node whose keys get Permissive Hold on the wired Sofle:
- *   the Shift nodes (`wiredPermissiveHold`). Else the flavor is
- *   `tap-preferred`. The flavor of the node must equal it, so
+ *   `balanced` for a node whose keys get Permissive Hold on the wired Sofle.
+ *   With `SHIFT_ONLY_FLAG`, those are the Shift nodes only
+ *   (`wiredPermissiveHold`). With no flag, they are all nodes. Else the flavor
+ *   is `tap-preferred`. The flavor of the node must equal it, so
  *   `tap-unless-interrupted`, and the ZMK default of a node with no flavor,
- *   differ where they do not equal it (timmattison/keyboards#11).
+ *   differ where they do not equal it (timmattison/keyboards#11 and #35).
  * - Retro Tapping (Vial setting 24) means `retro-tap` on the node.
  * - Chordal Hold means `hold-trigger-key-positions` and
  *   `hold-trigger-on-release`, with each key of the other hand and each thumb
@@ -3840,6 +3878,7 @@ function triggerDifferences(
  *   wired side of that rule is the hand of each key in the firmware. See
  *   `wiredHandDifferences`.
  *
+ * @param shiftOnly True when the wired keymap defines `SHIFT_ONLY_FLAG`.
  * @returns The text of each difference.
  */
 function nodeDifferences(
@@ -3848,6 +3887,7 @@ function nodeDifferences(
   settings: TapHoldSettings,
   sides: readonly Side[],
   names: readonly string[],
+  shiftOnly: boolean,
 ): string[] {
   const found: string[] = [];
   const flowTap = settingText(FLOW_TAP_SETTING);
@@ -3864,12 +3904,14 @@ function nodeDifferences(
   if (settings.holdOnOtherKeyPress) {
     needs = HOLD_PREFERRED_FLAVOR;
     because = `${holdOnOther} is on`;
-  } else if (settings.permissiveHold && wiredPermissiveHold(node.label)) {
+  } else if (settings.permissiveHold && (!shiftOnly || wiredPermissiveHold(node.label))) {
     needs = BALANCED_FLAVOR;
     because = `${permissive} is on and ${holdOnOther} is off`;
   } else if (settings.permissiveHold) {
     needs = TAP_PREFERRED_FLAVOR;
-    because = `the wired ${SOFLE} gives ${permissive} to its Shift mod-taps only, and ${holdOnOther} is off`;
+    because =
+      `the wired ${SOFLE} defines ${SHIFT_ONLY_FLAG}, so it gives ${permissive} to its Shift mod-taps only, ` +
+      `and ${holdOnOther} is off`;
   } else {
     needs = TAP_PREFERRED_FLAVOR;
     because = `${permissive} and ${holdOnOther} are off`;
@@ -3903,6 +3945,7 @@ function nodeDifferences(
  * @param settings The settings of `tapHoldSettings`.
  * @param sides The side of each position of the keyboard.
  * @param names The name of each position of the keyboard, for the report.
+ * @param shiftOnly True when the wired keymap defines `SHIFT_ONLY_FLAG`.
  * @returns Each difference, node by node.
  */
 export function homeRowDifferences(
@@ -3912,9 +3955,10 @@ export function homeRowDifferences(
   settings: TapHoldSettings,
   sides: readonly Side[],
   names: readonly string[],
+  shiftOnly: boolean,
 ): HomeRowDifference[] {
   return nodes.flatMap((node) =>
-    nodeDifferences(node, layers, settings, sides, names).map((text) => ({ keyboard, label: node.label, text })),
+    nodeDifferences(node, layers, settings, sides, names, shiftOnly).map((text) => ({ keyboard, label: node.label, text })),
   );
 }
 
@@ -4059,11 +4103,16 @@ export function wiredHandDifferences(
   });
 }
 
-/** The `keyboard.json` of the wired Sofle firmware, and its path for the report. */
+/**
+ * The `keyboard.json` of the wired Sofle firmware, its path for the report, and
+ * the flag that the `config.h` of the wired keymap defines.
+ */
 export interface WiredFirmware {
   readonly path: string;
   readonly json: unknown;
+  /** The `config.h` of the wired keymap, for the report. */
   readonly configPath: string;
+  /** True when that `config.h` defines `SHIFT_ONLY_FLAG`. */
   readonly permissiveHoldShiftOnly: boolean;
 }
 
@@ -4147,7 +4196,8 @@ export function checkHomeRowMods(
       () => homeRowNodes(keyboard.path, read),
       (message) => `the wireless ${name} home row mods: ${message}`,
     );
-    return { name, nodes, differences: homeRowDifferences(name, nodes, keyboard.layers, settings, sides, names) };
+    const shiftOnly = wiredFirmware.permissiveHoldShiftOnly;
+    return { name, nodes, differences: homeRowDifferences(name, nodes, keyboard.layers, settings, sides, names, shiftOnly) };
   });
   const hands = withContext(
     () => wiredHands(wiredFirmware.json),
@@ -8373,16 +8423,18 @@ function onOff(on: boolean): string {
  * keymaps.
  *
  * @param exportPath The Vial export.
- * @param firmwarePath The `keyboard.json` of the wired Sofle firmware.
+ * @param firmware The `keyboard.json` of the wired Sofle firmware, and the flag of
+ *   its keymap.
  * @param check What `checkHomeRowMods` found.
  * @returns True when each node of both keyboards and each wired hand agree
  *   with each setting.
  */
-function reportHomeRow(exportPath: string, firmwarePath: string, check: HomeRowCheck): boolean {
+function reportHomeRow(exportPath: string, firmware: WiredFirmware, check: HomeRowCheck): boolean {
   const { settings } = check;
   console.log(`\n${HOME_ROW_HEADING}`);
   console.log(`wired: ${exportPath}`);
-  console.log(`wired hands: ${firmwarePath}`);
+  console.log(`wired hands: ${firmware.path}`);
+  console.log(`wired keymap: ${firmware.configPath}, ${SHIFT_ONLY_FLAG} ${onOff(firmware.permissiveHoldShiftOnly)}`);
   console.log(
     `${settingText(PERMISSIVE_HOLD_SETTING)} ${onOff(settings.permissiveHold)}, ` +
       `${settingText(HOLD_ON_OTHER_KEY_PRESS_SETTING)} ${onOff(settings.holdOnOtherKeyPress)}, ` +
@@ -8471,9 +8523,15 @@ function run(root: string, keymapPath: string, sofleKeymapPath: string, print: b
   }));
   const adj = compareAdj(keymap[ADJ_LAYER], sofle.layers[ADJ_LAYER]);
   const wiredFirmwarePath = join(root, WIRED_KEYBOARD_JSON_PATH);
+  const wiredConfigPath = join(root, WIRED_KEYMAP_CONFIG_PATH);
   const wiredFirmware: WiredFirmware = {
     path: wiredFirmwarePath,
     json: readJson(wiredFirmwarePath, read, WIRED_FIRMWARE_WORDS),
+    configPath: wiredConfigPath,
+    permissiveHoldShiftOnly: withContext(
+      () => definesMacro(preprocessorDefines(wiredConfigPath), SHIFT_ONLY_FLAG),
+      (message) => `${WIRED_FIRMWARE_WORDS}: ${message}`,
+    ),
   };
   const homeRow = checkHomeRowMods(
     exported,
@@ -8486,7 +8544,7 @@ function run(root: string, keymapPath: string, sofleKeymapPath: string, print: b
   const corneMatches = reportCorne(exportPath, keymapPath, corneResults, print);
   const sofleMatches = reportSofle(exportPath, sofleKeymapPath, sofleResults, print);
   const adjMatches = reportAdj(keymapPath, sofleKeymapPath, adj, sofle.adjRoute);
-  const homeRowMatches = reportHomeRow(exportPath, wiredFirmwarePath, homeRow);
+  const homeRowMatches = reportHomeRow(exportPath, wiredFirmware, homeRow);
   return corneMatches && sofleMatches && adjMatches && homeRowMatches ? EXIT_MATCH : EXIT_DIFFER;
 }
 
