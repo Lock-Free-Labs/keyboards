@@ -289,10 +289,9 @@ A SNAPSHOT FROM A RUN RECORDS THE FAULT AS THE CORRECT ANSWER.
 This test applies to the Corne. The Sofle has its own list in
 [The tests after the flash](sofle.md#the-tests-after-the-flash).
 
-Do step 7 of
-[Procedure: flash the firmware](corne.md#procedure-flash-the-firmware) before
-these checks. A key that ZMK Studio changed ignores this keymap, and its check
-fails.
+Before these checks, do the "Restore Stock Settings" step of
+[Procedure: flash the firmware](corne.md#procedure-flash-the-firmware). A key
+that ZMK Studio changed ignores this keymap, and its check fails.
 
 Do these checks in a text editor, with Karabiner-EventViewer open to see the
 modifiers. Stop the dictation software first.
