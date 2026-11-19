@@ -74,7 +74,7 @@ import assert from "node:assert/strict";
 const IMAGE = "zmkfirmware/zmk-build-arm:4.1";
 
 /** The start of the name of the Docker volume that holds the west workspace. */
-const VOLUME_PREFIX = "zmk-config-sofle-west-";
+const VOLUME_PREFIX = "keyboards-west-";
 
 /** The number of hex digits of the manifest hash in the volume name. */
 const VOLUME_HASH_LENGTH = 12;
@@ -235,7 +235,7 @@ export interface MatrixEntry {
  * same name, so runs share the volume. Other bytes give another name.
  *
  * @param manifest The bytes of `config/west.yml`.
- * @returns The volume name, for example `zmk-config-sofle-west-0123456789ab`.
+ * @returns The volume name, for example `keyboards-west-0123456789ab`.
  */
 export function volumeName(manifest: Buffer): string {
   const digest = createHash("sha256").update(manifest).digest("hex");
@@ -643,6 +643,73 @@ export function snapshotScript(caseName: string): string {
     `if [ $status -ne 0 ] && [ ! -x "${BUILD_DIR}/${TESTS_DIR}/${caseName}/zephyr/zmk.exe" ] && [ -f "$log" ]; then echo "--- last ${FAILURE_TAIL_LINES} lines of the build log ---"; tail -n ${FAILURE_TAIL_LINES} "$log"; fi`,
     "exit $status",
   ].join("\n");
+}
+
+/** The start of the name of an hrm case directory. */
+const HRM_PREFIX = "hrm-";
+
+/** The directory of the keyboards, relative to `tests/`. */
+const KEYBOARDS_DIR = "keyboards";
+
+/** The file of one keyboard that holds its key positions. */
+const HRM_KEYMAP_NAME = "hrm-keymap.dtsi";
+
+/** The file that marks a snapshot case as pending. run-test.sh reports a failed pending case as a pass. */
+const PENDING_FILE = "pending";
+
+/** The line before the `pass-fail.log` text in the output of an hrm batch. */
+const PASS_FAIL_BEGIN = "=== BEGIN pass-fail ===";
+
+/** The line after the `pass-fail.log` text in the output of an hrm batch. */
+const PASS_FAIL_END = "=== END pass-fail ===";
+
+/** The result of one hrm case on one keyboard. */
+export interface HrmResult {
+  readonly name: string;
+  readonly passed: boolean;
+  /** Why the case failed. Empty when it passed. */
+  readonly reason: string;
+}
+
+/** Tell if a case name is an hrm case. */
+export function isHrmCase(name: string): boolean {
+  return false;
+}
+
+/** Find the keyboards that hold an hrm keymap. */
+export function discoverKeyboards(testsDir: string): string[] {
+  return [];
+}
+
+/** Find the keyboards for the selected cases. */
+export function keyboardsFor(testsDir: string, cases: readonly TestCase[]): string[] {
+  return [];
+}
+
+/** Find the one keyboard that accepts. */
+export function acceptingKeyboard(keyboards: readonly string[], accept: boolean): string | null {
+  return "";
+}
+
+/** Build the script of one hrm batch. */
+export function hrmBatchScript(keyboard: string, caseNames: readonly string[], accept: boolean): string {
+  return "";
+}
+
+/** Build the `docker run` arguments of one hrm batch. */
+export function hrmDockerArgs(
+  root: string,
+  volume: string,
+  keyboard: string,
+  caseNames: readonly string[],
+  accept: boolean,
+): string[] {
+  return [];
+}
+
+/** Read the verdicts of one hrm batch. */
+export function hrmVerdicts(stdout: string, caseNames: readonly string[], status: number): HrmResult[] {
+  return [];
 }
 
 /**
@@ -1121,7 +1188,7 @@ function selfTest(): void {
   const b = Buffer.from("manifest: two\n");
   assert.equal(volumeName(a), volumeName(Buffer.from(a)), "same bytes give the same name");
   assert.notEqual(volumeName(a), volumeName(b), "other bytes give another name");
-  assert.match(volumeName(a), /^zmk-config-sofle-west-[0-9a-f]{12}$/, "the name has the fixed format");
+  assert.match(volumeName(a), /^keyboards-west-[0-9a-f]{12}$/, "the name has the fixed format");
 
   // The workspace volume. The sample manifest names ZMK on a revision that the
   // test chooses, and a driver module on a full hash.
@@ -1177,7 +1244,7 @@ function selfTest(): void {
   const pinnedBytes = Buffer.from(`revision: ${HEAD}\n`);
   assert.equal(
     workspaceVolume(pinnedBytes, sampleManifest(HEAD)),
-    `zmk-config-sofle-west-${createHash("sha256").update(pinnedBytes).digest("hex").slice(0, 12)}`,
+    `keyboards-west-${createHash("sha256").update(pinnedBytes).digest("hex").slice(0, 12)}`,
     "a manifest of full hashes gives the name of its bytes alone, so the volumes of those manifests stay valid",
   );
 
@@ -1616,6 +1683,164 @@ function selfTest(): void {
   assert.equal(extractConfig(`noise\n${CONFIG_BEGIN}\nCONFIG_A=y\n${CONFIG_END}\n`), "CONFIG_A=y", "the text between the markers");
   assert.equal(extractConfig(`${CONFIG_BEGIN}\nCONFIG_A=y\n`), null, "a missing end marker gives null");
   assert.equal(extractConfig("CONFIG_A=y\n"), null, "no marker gives null");
+
+  // The hrm cases and the keyboards.
+  assert.equal(isHrmCase("hrm-shift-over-a-tap"), true, "a name that starts with hrm- is an hrm case");
+  assert.equal(isHrmCase("tps43-scroll"), false, "another name is not an hrm case");
+  assert.equal(isHrmCase("xhrm-a"), false, "hrm- inside a name is not an hrm case");
+  const touch = (path: string, text = "x\n"): void => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  };
+  const hrmRoot = uniqueTempDir();
+  try {
+    const t = join(hrmRoot, "tests");
+    touch(join(t, "hrm-a", SNAPSHOT_MARKER));
+    touch(join(t, "hrm-b", SNAPSHOT_MARKER));
+    touch(join(t, "tps43-x", SNAPSHOT_MARKER));
+    touch(join(t, "keyboards", "sofle", HRM_KEYMAP_NAME));
+    touch(join(t, "keyboards", "corne", HRM_KEYMAP_NAME));
+    touch(join(t, "keyboards", "no-keymap", "readme.txt"));
+    assert.deepEqual(discoverKeyboards(t), ["corne", "sofle"], "the keyboards are the sorted directories that hold the keymap");
+    const everyCase = discoverCases(t);
+    assert.deepEqual(keyboardsFor(t, everyCase), ["corne", "sofle"], "a run with hrm cases uses each keyboard");
+    assert.deepEqual(
+      keyboardsFor(t, everyCase.filter((testCase) => !isHrmCase(testCase.name))),
+      [],
+      "a run with no hrm case needs no keyboard",
+    );
+
+    touch(join(t, "keyboards", "Bad Name", HRM_KEYMAP_NAME));
+    assert.throws(() => discoverKeyboards(t), /Bad Name/, "a keyboard name with a bad character fails");
+    rmSync(join(t, "keyboards", "Bad Name"), { recursive: true });
+
+    touch(join(t, "hrm-p", SNAPSHOT_MARKER));
+    touch(join(t, "hrm-p", PENDING_FILE));
+    assert.throws(() => discoverCases(t), /hrm-p.*pending/, "a snapshot case with a pending file stops the discovery");
+    rmSync(join(t, "hrm-p"), { recursive: true });
+
+    rmSync(join(t, "keyboards"), { recursive: true });
+    assert.throws(
+      () => keyboardsFor(t, discoverCases(t)),
+      /no keyboard/,
+      "hrm cases with no keyboard fail, because a run that tests nothing must not pass",
+    );
+  } finally {
+    rmSync(hrmRoot, { recursive: true, force: true });
+  }
+
+  // The keyboard that accepts.
+  assert.equal(acceptingKeyboard(["corne", "sofle"], true), "corne", "the first keyboard accepts");
+  assert.equal(acceptingKeyboard(["corne", "sofle"], false), null, "no keyboard accepts without the flag");
+  assert.equal(acceptingKeyboard([], true), null, "no keyboard gives no accept");
+
+  // The script of an hrm batch.
+  const batch = hrmBatchScript("sofle", ["hrm-a", "hrm-b"], false);
+  const batchLines = batch.split("\n");
+  assert.equal(batchLines[0], "set -u", "the script starts with set -u");
+  assert.equal(batchLines[1], "exec 3>&1 1>&2", "the logs go to standard error");
+  assert.ok(batch.includes("west zephyr-export"), "the script holds the workspace lines");
+  assert.ok(batchLines.includes("mkdir -p /hrm/tests || exit 1"), "the script makes the case directory");
+  assert.ok(batchLines.includes("cp -R /ws/tests/hrm-a /hrm/tests/hrm-a || exit 1"), "the script copies the first case");
+  assert.ok(batchLines.includes("cp -R /ws/tests/hrm-b /hrm/tests/hrm-b || exit 1"), "the script copies the second case");
+  assert.ok(
+    batch.includes(`'#include "/ws/tests/keyboards/sofle/hrm-keymap.dtsi"'`) && batch.includes("/hrm/tests/hrm-keymap.dtsi"),
+    "the shim includes the keymap of the keyboard by its absolute path",
+  );
+  assert.match(batch, /printf '%s\\n' '#include/, "the shim line is an argument of printf, not its format");
+  assert.match(
+    batch,
+    /ZMK_SRC_DIR=\/ws\/zmk\/app ZMK_BUILD_DIR=\/tmp\/zmk-build J=\$\(nproc\) \/ws\/zmk\/app\/run-test\.sh \/hrm\/tests\n/,
+    "the script runs run-test.sh on the copies, with one job for each core",
+  );
+  assert.ok(batchLines.includes("status=$?"), "the script keeps the status");
+  assert.match(batch, /tail -n 100/, "the script prints the end of the log of a case that did not build");
+  assert.ok(batch.includes(`echo "${PASS_FAIL_BEGIN}" >&3`), "the begin marker goes to fd 3");
+  assert.ok(batch.includes(`echo "${PASS_FAIL_END}" >&3`), "the end marker goes to fd 3");
+  assert.ok(batch.includes("/tmp/zmk-build/tests/pass-fail.log"), "the script prints the log of the verdicts");
+  assert.equal(batchLines[batchLines.length - 1], "exit $status", "the script ends with the status");
+  assert.ok(!batch.includes("keycode_events.snapshot"), "a run with no accept copies no snapshot back");
+  const acceptBatch = hrmBatchScript("sofle", ["hrm-a", "hrm-b"], true);
+  assert.ok(
+    acceptBatch.includes("cp /hrm/tests/hrm-a/keycode_events.snapshot /ws/tests/hrm-a/keycode_events.snapshot || status=1"),
+    "an accept run copies the snapshot back",
+  );
+  assert.throws(() => hrmBatchScript("sofle", ["hrm-a; rm -rf /"], false), /hrm-a; rm/, "a case name with a bad character fails");
+  assert.throws(() => hrmBatchScript("so fle", ["hrm-a"], false), /so fle/, "a keyboard name with a bad character fails");
+
+  // The arguments of an hrm batch.
+  const hrmPlain = hrmDockerArgs("/r", "vol", "sofle", ["hrm-a"], false);
+  assert.deepEqual(
+    hrmPlain.slice(0, 9),
+    ["run", "--rm", "-v", "vol:/ws", "-v", "/r/config:/ws/config:ro", "-v", "/r/tests:/ws/tests:ro", IMAGE],
+    "a plain batch mounts config and tests read-only",
+  );
+  assert.deepEqual(hrmPlain.slice(9, 11), ["bash", "-c"], "the container runs bash -c");
+  assert.equal(hrmPlain[11], hrmBatchScript("sofle", ["hrm-a"], false), "the script is the batch script");
+  assert.ok(!hrmPlain.includes("-e"), "a plain batch passes no environment variable");
+  const hrmAccept = hrmDockerArgs("/r", "vol", "sofle", ["hrm-a"], true);
+  assert.ok(hrmAccept.includes("/r/tests:/ws/tests:rw"), "an accept batch mounts tests read-write");
+  assert.ok(!hrmAccept.includes("/r/tests:/ws/tests:ro"), "an accept batch has no read-only tests mount");
+  assert.equal(hrmAccept.filter((arg) => arg === "-e").length, 1, "an accept batch passes one environment variable");
+  assert.equal(hrmAccept[hrmAccept.indexOf("-e") + 1], "ZMK_TESTS_AUTO_ACCEPT=1", "and it is the accept variable");
+
+  // The verdicts of an hrm batch.
+  const block = (...lines: string[]): string => `noise\n${PASS_FAIL_BEGIN}\n${lines.join("\n")}\n${PASS_FAIL_END}\n`;
+  const names = ["hrm-a", "hrm-b"];
+  assert.deepEqual(
+    hrmVerdicts(block("PASS: hrm-b", "PASS: hrm-a"), names, 0),
+    [
+      { name: "hrm-a", passed: true, reason: "" },
+      { name: "hrm-b", passed: true, reason: "" },
+    ],
+    "a PASS line for each case passes, in the order of the names",
+  );
+  const failed = hrmVerdicts(block("PASS: hrm-a", "FAILED: hrm-b"), names, 1);
+  assert.equal(failed[0]?.passed, true, "a failed case does not fail its neighbor");
+  assert.equal(failed[1]?.passed, false, "a FAILED line fails the case");
+  assert.match(failed[1]?.reason ?? "", /FAILED/, "the reason holds the line");
+  const noBuild = hrmVerdicts(block("PASS: hrm-a", "FAILED: hrm-b did not build (see /x/build.log)"), names, 1);
+  assert.match(noBuild[1]?.reason ?? "", /did not build/, "a build failure keeps its text");
+  assert.match(
+    hrmVerdicts(block("PASS: hrm-a"), names, 0)[1]?.reason ?? "",
+    /no verdict line/,
+    "a case with no line fails as missing",
+  );
+  assert.equal(hrmVerdicts(block("PASS: hrm-a"), names, 0)[1]?.passed, false, "and it is not a pass");
+  assert.match(
+    hrmVerdicts(block("PASS: hrm-a", "PASS: hrm-a", "PASS: hrm-b"), names, 0)[0]?.reason ?? "",
+    /more than one/,
+    "a case with two lines fails as repeated",
+  );
+  assert.equal(
+    hrmVerdicts(block("PASS: hrm-a", "FAILED: hrm-a", "PASS: hrm-b"), names, 1)[0]?.passed,
+    false,
+    "a PASS line and a FAILED line for one case fail it",
+  );
+  assert.match(
+    hrmVerdicts(block("PENDING: hrm-a", "PASS: hrm-b"), names, 0)[0]?.reason ?? "",
+    /pending/,
+    "a PENDING line fails the case",
+  );
+  const unknown = hrmVerdicts(block("PASS: hrm-a", "PASS: hrm-b", "PASS: hrm-z"), names, 0);
+  assert.deepEqual(unknown.map((result) => result.passed), [false, false], "a line for no selected case fails the run");
+  assert.match(unknown[0]?.reason ?? "", /hrm-z/, "and the reason names the line");
+  const noBlock = hrmVerdicts("noise\n", names, 0);
+  assert.deepEqual(noBlock.map((result) => result.passed), [false, false], "no marker block fails every case");
+  assert.match(noBlock[0]?.reason ?? "", /printed no verdicts/, "and the reason says so");
+  assert.match(
+    hrmVerdicts(`${PASS_FAIL_BEGIN}\nPASS: hrm-a\nPASS: hrm-b\n`, names, 0)[0]?.reason ?? "",
+    /printed no verdicts/,
+    "a block with no end marker is no block",
+  );
+  const crashed = hrmVerdicts(block("PASS: hrm-a", "PASS: hrm-b"), names, 3);
+  assert.deepEqual(crashed.map((result) => result.passed), [false, false], "a non-zero status with no FAILED line fails every case");
+  assert.match(crashed[0]?.reason ?? "", /exited 3 and no case failed/, "and the reason names the status");
+  assert.equal(
+    hrmVerdicts(block("PASS: hrm-a", "FAILED: hrm-b"), names, 1)[0]?.passed,
+    true,
+    "a non-zero status with a FAILED line keeps the other verdicts",
+  );
 
   // The entry-point guard.
   const entryDir = join(tmpdir(), `firmware-test-entry-${process.pid}-${process.hrtime.bigint()}`);
