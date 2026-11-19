@@ -2514,11 +2514,15 @@ function simulateHalf(
 /** The time that the right half waits after the left drive closed, before its drive opens. The tool must see the left drive gone first. */
 const SIM_RIGHT_DELAY_MS = 100;
 
-/** The two simulated halves of one `both` run. */
+/**
+ * The two simulated halves of one `both` run. The names give the order of the
+ * Sofle: `left` opens first, and `right` opens second. On the Corne, `left`
+ * stands in for the right half, and `right` for the left half.
+ */
 interface SimulatedBoth {
-  /** The left half. */
+  /** The half that opens first. */
   readonly left: SimulatedHalf;
-  /** The right half, or null while the left drive has not closed yet. */
+  /** The half that opens second, or null while the first drive has not closed yet. */
   readonly right: () => SimulatedHalf | null;
   /** Clear every timer of both halves. Call it in a `finally`. */
   readonly stop: () => void;
@@ -2537,7 +2541,8 @@ interface SimulatedBoth {
  *   half must stand on the drive after the left drive closed. It is true by
  *   default. `rightCloses` is false when the right drive must stay open after
  *   the file arrives. It is true by default. `onRightClose` runs right after
- *   the right drive closed.
+ *   the right drive closed. `names` gives the words of the markers, first half
+ *   first. It is `["left", "right"]` by default. The Corne gives `["right", "left"]`.
  * @returns The handle of both halves.
  */
 function simulateBoth(
@@ -2547,24 +2552,26 @@ function simulateBoth(
     readonly startRight?: boolean;
     readonly rightCloses?: boolean;
     readonly onRightClose?: () => void;
+    readonly names?: readonly [Half, Half];
   } = {},
 ): SimulatedBoth {
   const drive = join(t.volumes, DRIVE_PREFIX);
+  const [firstName, secondName] = options.names ?? ["left", "right"];
   let right: SimulatedHalf | null = null;
   const left = simulateHalf(drive, {
     openAfterMs: 10,
     closes: true,
-    onOpen: () => t.events.push("<the left drive opened>"),
+    onOpen: () => t.events.push(`<the ${firstName} drive opened>`),
     onClose: () => {
-      t.events.push("<the left drive closed>");
+      t.events.push(`<the ${firstName} drive closed>`);
       options.onLeftClose?.();
       if (options.startRight === false) return;
       right = simulateHalf(drive, {
         openAfterMs: SIM_RIGHT_DELAY_MS,
         closes: options.rightCloses ?? true,
-        onOpen: () => t.events.push("<the right drive opened>"),
+        onOpen: () => t.events.push(`<the ${secondName} drive opened>`),
         onClose: () => {
-          t.events.push("<the right drive closed>");
+          t.events.push(`<the ${secondName} drive closed>`);
           options.onRightClose?.();
         },
       });
@@ -3503,6 +3510,87 @@ async function selfTest(): Promise<void> {
           "the drive closed. The right half took sofle_right.uf2.",
         ],
         "the lines and the events of both drives stand in the order of the time",
+      );
+    } finally {
+      halves.stop();
+    }
+  });
+
+  // --- both of the Corne: the right half first, the left half last -------------
+  // The left half of the Corne is the central half, and the right half of the
+  // Sofle is. `both` flashes the peripheral half first, thus the central half
+  // types during the first flash on each keyboard.
+  await withRoot(async (t) => {
+    const corneRoot = join(t.root, "firmware", "corne");
+    const build = writeFakeBuild(corneRoot, "2026-11-19-a328685", COMMIT_B, TEST_BUILT_AT, CORNE);
+    pointLatest(corneRoot, build.name);
+    const drive = join(t.volumes, DRIVE_PREFIX);
+    const quiet = { ...t.place, tickMs: 60_000 };
+    // `halves.left` opens first, and it stands in for the right half of the Corne.
+    const halves = simulateBoth(t, { names: ["right", "left"] });
+    try {
+      const done = await run(["corne", "both"], quiet);
+      assert.deepEqual(done.err, [], "both of the Corne prints nothing to standard error");
+      assert.equal(done.exitCode, 0, "both of the Corne exits 0");
+      const firstGot = halves.left.received();
+      assert.ok(firstGot !== null && firstGot.name === "corne_right.uf2", "the first half of the Corne gets the right file");
+      assert.ok(firstGot.bytes.equals(build.bytes.corne_right), "the first bytes equal the right file of the build");
+      const secondGot = halves.right()?.received() ?? null;
+      assert.ok(secondGot !== null && secondGot.name === "corne_left.uf2", "the second half of the Corne gets the left file");
+      assert.ok(secondGot.bytes.equals(build.bytes.corne_left), "the second bytes equal the left file of the same build");
+      assert.equal(
+        readFileSync(join(corneRoot, FLASH_LOG_FILE), "utf8"),
+        `${corneLogHeader}| ${TEST_NOW} | right | \`corne_right\` | \`2026-11-19-a328685\` | \`${COMMIT_B}\` | \`${shaOf(build.bytes.corne_right)}\` | tool |\n` +
+          `| ${TEST_NOW} | left | \`corne_left\` | \`2026-11-19-a328685\` | \`${COMMIT_B}\` | \`${shaOf(build.bytes.corne_left)}\` | tool |\n`,
+        "the log of the Corne holds the right row first, then the left row",
+      );
+      assert.equal(done.out[0], "flashed corne_right.uf2 to the right half", "the first description is the right half of the Corne");
+      assert.equal(done.out[5], "flashed corne_left.uf2 to the left half", "the second description is the left half of the Corne");
+      assert.deepEqual(
+        t.events,
+        [
+          "this run flashes the right half, then the left half, with the files of 2026-11-19-a328685.",
+          "connect the right half with a USB cable, and double-tap its reset button.",
+          "waiting up to 0.5 s for the NICENANO drive of the right half. Double-tap the reset button of the right half.",
+          "<the right drive opened>",
+          `copied corne_right.uf2 to ${drive}. Waiting up to 0.5 s for the drive to close.`,
+          "<the right drive closed>",
+          "the drive closed. The right half took corne_right.uf2.",
+          "disconnect the right half, connect the left half, and double-tap its reset button.",
+          "waiting up to 0.5 s for the NICENANO drive of the left half. Double-tap the reset button of the left half.",
+          "<the left drive opened>",
+          `copied corne_left.uf2 to ${drive}. Waiting up to 0.5 s for the drive to close.`,
+          "<the left drive closed>",
+          "the drive closed. The left half took corne_left.uf2.",
+        ],
+        "both of the Corne flashes the right half first and the central left half last",
+      );
+    } finally {
+      halves.stop();
+    }
+  });
+
+  // A stop of the Corne after its right half took the file names the command
+  // that flashes the left half of the Corne.
+  await withRoot(async (t) => {
+    const corneRoot = join(t.root, "firmware", "corne");
+    const build = writeFakeBuild(corneRoot, "2026-11-19-a328685", COMMIT_B, TEST_BUILT_AT, CORNE);
+    pointLatest(corneRoot, build.name);
+    const halves = simulateBoth(t, { names: ["right", "left"], startRight: false });
+    try {
+      const stopped = await run(["corne", "both"], t.place);
+      const text = stopped.err.join("\n");
+      assert.equal(stopped.exitCode, 2, "both of the Corne with no second drive exits 2");
+      assert.ok(
+        text.endsWith(
+          "The right half runs 2026-11-19-a328685 now, and the left half does not. To finish the work, flash the left half:\n./scripts/flash.ts corne left --firmware 2026-11-19-a328685",
+        ),
+        `the note names the left half of the Corne and its command: ${text}`,
+      );
+      assert.deepEqual(
+        parseFlashLog(CORNE, readFileSync(join(corneRoot, FLASH_LOG_FILE), "utf8")).map((row) => [row.half, row.image]),
+        [["right", "corne_right"]],
+        "the log of the Corne holds the row of the right half alone",
       );
     } finally {
       halves.stop();
