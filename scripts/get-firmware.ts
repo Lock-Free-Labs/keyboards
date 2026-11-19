@@ -2529,8 +2529,8 @@ export const USAGE =
   `Usage: scripts/get-firmware.ts <${KEYBOARDS.join("|")}> [${BRANCH_OPTION} NAME]` +
   ` or scripts/get-firmware.ts ${SELF_TEST_OPTION}`;
 
-/** Tell whether a word is the name of a keyboard. */
-function isKeyboard(value: string): value is Keyboard {
+/** Tell whether a word is the name of a keyboard. `scripts/flash.ts` uses it too. */
+export function isKeyboard(value: string): value is Keyboard {
   return (KEYBOARDS as readonly string[]).includes(value);
 }
 

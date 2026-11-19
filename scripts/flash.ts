@@ -115,7 +115,9 @@ import {
   CORNE,
   FIRMWARE_ROOT,
   firmwareDir,
+  isKeyboard,
   type Keyboard,
+  KEYBOARDS,
   LATEST_LINK,
   MANIFEST_FILE,
   firmwareNames,
@@ -125,22 +127,18 @@ import {
   scratchName,
   shieldOf,
   shortSha,
+  SETTINGS_RESET,
   SOFLE,
   type FileFact,
+  type FirmwareName,
   type FirmwareNamesOf,
 } from "./get-firmware.ts";
-
-/** This tool acts on the Sofle alone, so its builds stand in `firmware/sofle/`. */
-const FIRMWARE_DIR = firmwareDir(SOFLE);
-
-/** The three names of the Sofle files. */
-const FIRMWARE_NAMES = firmwareNames(SOFLE);
 
 /** The directory of the Sofle builds that the fixtures of the tests make. The test names it in full. */
 const TEST_FIRMWARE_DIR = "firmware/sofle";
 
-/** One of the three names of the Sofle files. */
-type FirmwareName = FirmwareNamesOf<typeof SOFLE>;
+/** The name of each keyboard in a sentence. */
+const KEYBOARD_NAME: Readonly<Record<Keyboard, string>> = { corne: "Corne", sofle: "Sofle" };
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -201,7 +199,7 @@ export const UF2_INFO_FILE = "INFO_UF2.TXT";
 // Types
 // ---------------------------------------------------------------------------
 
-/** One half of the keyboard. */
+/** One half of a keyboard. */
 export type Half = "left" | "right";
 
 /** How the row came to the log: the tool wrote it at the flash, or a person added it later. */
@@ -210,6 +208,8 @@ export type Source = "tool" | "by hand";
 /** A flash that the script does. */
 export interface FlashCommand {
   readonly kind: "flash";
+  /** The keyboard that the command names. */
+  readonly keyboard: Keyboard;
   readonly half: Half;
   readonly image: FirmwareName;
   /** The `--firmware` value as typed, or null. */
@@ -219,6 +219,8 @@ export interface FlashCommand {
 /** A row to add for a flash that has no row. */
 export interface AlreadyFlashedCommand {
   readonly kind: "already-flashed";
+  /** The keyboard that the command names. */
+  readonly keyboard: Keyboard;
   readonly half: Half;
   readonly image: FirmwareName;
   readonly firmware: string | null;
@@ -226,9 +228,11 @@ export interface AlreadyFlashedCommand {
   readonly flashedAt: string | null;
 }
 
-/** A flash of the left half and then the right half, with the files of one build. */
+/** A flash of both halves of one keyboard, with the files of one build. */
 export interface BothCommand {
   readonly kind: "both";
+  /** The keyboard that the command names. */
+  readonly keyboard: Keyboard;
   /** The `--firmware` value as typed, or null. */
   readonly firmware: string | null;
 }
@@ -236,14 +240,23 @@ export interface BothCommand {
 /** A read of the chip: find the build that the half in the bootloader runs. */
 export interface IdentifyCommand {
   readonly kind: "identify";
+  /** The keyboard that the command names. */
+  readonly keyboard: Keyboard;
   /** The half that the person named, or null when the image must name it. */
   readonly half: Half | null;
+}
+
+/** A look at the flash log of one keyboard. */
+export interface StatusCommand {
+  readonly kind: "status";
+  /** The keyboard that the command names. */
+  readonly keyboard: Keyboard;
 }
 
 /** What the command line asks for. */
 export type Command =
   | { readonly kind: "self-test" }
-  | { readonly kind: "status" }
+  | StatusCommand
   | IdentifyCommand
   | FlashCommand
   | BothCommand
@@ -255,7 +268,7 @@ export interface FlashRow {
   readonly time: string;
   readonly half: Half;
   readonly image: FirmwareName;
-  /** The build directory, relative to the `firmware/sofle/` directory. */
+  /** The build directory, relative to the `firmware/<keyboard>/` directory. */
   readonly directory: string;
   /** 40 hex characters, or `no manifest`. */
   readonly commit: string;
@@ -274,7 +287,7 @@ export interface OtherCheckout {
 
 /** The world that the commands act on. Only `main` builds the real one. */
 export interface Place {
-  /** The firmware/sofle/ directory. */
+  /** The `firmware/` directory. It holds one directory for each keyboard. */
   readonly firmwareRoot: string;
   /** The working directory, to resolve a --firmware path. */
   readonly cwd: string;
@@ -303,9 +316,29 @@ export interface Place {
   readonly otherCheckouts: () => readonly OtherCheckout[];
 }
 
-// ---------------------------------------------------------------------------
-// The command line
-// ---------------------------------------------------------------------------
+/**
+ * The files of one keyboard: `firmware/<keyboard>/`, with its builds, its
+ * links, and its flash log. A command acts on the board of the keyboard that
+ * it names.
+ */
+interface Board {
+  readonly keyboard: Keyboard;
+  /** The path of `firmware/<keyboard>/`. */
+  readonly root: string;
+  /** `firmware/<keyboard>`, as a message names it, and as it stands under each checkout. */
+  readonly label: string;
+}
+
+/**
+ * Give the board of one keyboard in a place.
+ *
+ * @param keyboard The keyboard.
+ * @param place The world to act on.
+ * @returns The board of the keyboard.
+ */
+function boardOf(keyboard: Keyboard, place: Place): Board {
+  return { keyboard, root: join(place.firmwareRoot, keyboard), label: firmwareDir(keyboard) };
+}
 
 /** The word that names the left half. */
 const LEFT_WORD = "left";
@@ -313,11 +346,38 @@ const LEFT_WORD = "left";
 /** The word that names the right half. */
 const RIGHT_WORD = "right";
 
+/**
+ * Give the image of one half of a keyboard.
+ *
+ * @param keyboard The keyboard.
+ * @param half The half.
+ * @returns `<keyboard>_left` or `<keyboard>_right`.
+ */
+function imageOf(keyboard: Keyboard, half: Half): FirmwareName {
+  const [left, right] = firmwareNames(keyboard);
+  return half === LEFT_WORD ? left : right;
+}
+
+/**
+ * Give the start of each command that the script prints for a keyboard. Each
+ * command names its keyboard, thus a person who copies it acts on that keyboard.
+ *
+ * @param keyboard The keyboard.
+ * @returns The script and the keyboard word, for example `./scripts/flash.ts sofle`.
+ */
+function commandOf(keyboard: Keyboard): string {
+  return `${SCRIPT_COMMAND} ${keyboard}`;
+}
+
+// ---------------------------------------------------------------------------
+// The command line
+// ---------------------------------------------------------------------------
+
 /** The word that names both halves. */
 const BOTH_WORD = "both";
 
 /** The short help in the message of an error. */
-const USAGE = `Usage: run the script with ${LEFT_WORD}, ${RIGHT_WORD}, or ${BOTH_WORD}, or with ${STATUS_OPTION}, ${IDENTIFY_OPTION}, or ${SELF_TEST_OPTION}. Read the header of the script for the options.`;
+const USAGE = `Usage: run the script with a keyboard (${KEYBOARDS.join(" or ")}) and ${LEFT_WORD}, ${RIGHT_WORD}, or ${BOTH_WORD}, or with a keyboard and ${STATUS_OPTION} or ${IDENTIFY_OPTION}, or with ${SELF_TEST_OPTION} alone. Read the header of the script for the options.`;
 
 /** A time: a day, or a day and a UTC time of day. */
 const TIME_FORM = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})Z)?$/;
@@ -341,22 +401,28 @@ export function isRealTime(value: string): boolean {
 /**
  * Read the command line.
  *
+ * Each command except `--self-test` names the keyboard, `corne` or `sofle`,
+ * at any place on the line. The script picks no keyboard for the person,
+ * because a default keyboard is how a half gets the firmware of the other
+ * keyboard. `scripts/get-firmware.ts` obeys the same rule.
+ *
  * @param args The command line after the name of the script.
  * @returns The work that the command line asks for. The words `left`,
  *   `right`, and `both` share one slot: the command line names one of them.
- * @throws Error When an argument is not one that this script reads, or when
+ * @throws Error When the keyboard is missing, unknown, or named twice, when an
+ *   argument is not one that this script reads, when `--self-test` does not
+ *   stand alone, when `--status` stands with more than the keyboard, or when
  *   `both` stands with `--settings-reset`, `--already-flashed`, or `--identify`.
  */
 export function parseArgs(args: readonly string[]): Command {
   if (args.length === 0) throw new Error(USAGE);
-  for (const arg of args) {
-    if ((arg === STATUS_OPTION || arg === SELF_TEST_OPTION) && args.length !== 1) {
-      throw new Error(`${arg} must stand alone`);
-    }
+  if (args.includes(SELF_TEST_OPTION)) {
+    if (args.length !== 1) throw new Error(`${SELF_TEST_OPTION} must stand alone`);
+    return { kind: "self-test" };
   }
-  if (args[0] === STATUS_OPTION) return { kind: "status" };
-  if (args[0] === SELF_TEST_OPTION) return { kind: "self-test" };
 
+  let keyboard: Keyboard | null = null;
+  let status = false;
   let half: Half | typeof BOTH_WORD | null = null;
   let settingsReset = false;
   let firmware: string | null = null;
@@ -366,7 +432,13 @@ export function parseArgs(args: readonly string[]): Command {
 
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
-    if (arg === LEFT_WORD || arg === RIGHT_WORD || arg === BOTH_WORD) {
+    if (isKeyboard(arg)) {
+      if (keyboard !== null) throw new Error("the command names a keyboard twice, and it takes one keyboard");
+      keyboard = arg;
+    } else if (arg === STATUS_OPTION) {
+      if (status) throw new Error(`${arg} stands twice`);
+      status = true;
+    } else if (arg === LEFT_WORD || arg === RIGHT_WORD || arg === BOTH_WORD) {
       if (half !== null) {
         throw new Error(`name one half, ${LEFT_WORD} or ${RIGHT_WORD}, or name ${BOTH_WORD}, and name it once`);
       }
@@ -401,6 +473,13 @@ export function parseArgs(args: readonly string[]): Command {
     }
   }
 
+  if (keyboard === null) {
+    throw new Error(`the command names no keyboard. Name one of ${KEYBOARDS.join(", ")}. ${USAGE}`);
+  }
+  if (status) {
+    if (args.length !== 2) throw new Error(`${STATUS_OPTION} must stand alone with the keyboard`);
+    return { kind: "status", keyboard };
+  }
   if (identify) {
     if (half === BOTH_WORD) {
       throw new Error(
@@ -417,7 +496,7 @@ export function parseArgs(args: readonly string[]): Command {
             ? FLASHED_AT_OPTION
             : null;
     if (clash !== null) throw new Error(`${IDENTIFY_OPTION} cannot stand with ${clash}`);
-    return { kind: "identify", half };
+    return { kind: "identify", keyboard, half };
   }
   if (half === null) {
     throw new Error(`name the half to flash, ${LEFT_WORD} or ${RIGHT_WORD}, or name ${BOTH_WORD}. ${USAGE}`);
@@ -435,11 +514,11 @@ export function parseArgs(args: readonly string[]): Command {
   if (flashedAt !== null && !alreadyFlashed) {
     throw new Error(`${FLASHED_AT_OPTION} needs ${ALREADY_FLASHED_OPTION}`);
   }
-  if (half === BOTH_WORD) return { kind: "both", firmware };
-  const image: FirmwareName = settingsReset ? "settings_reset" : half === LEFT_WORD ? "sofle_left" : "sofle_right";
+  if (half === BOTH_WORD) return { kind: "both", keyboard, firmware };
+  const image: FirmwareName = settingsReset ? SETTINGS_RESET : imageOf(keyboard, half);
   return alreadyFlashed
-    ? { kind: "already-flashed", half, image, firmware, flashedAt }
-    : { kind: "flash", half, image, firmware };
+    ? { kind: "already-flashed", keyboard, half, image, firmware, flashedAt }
+    : { kind: "flash", keyboard, half, image, firmware };
 }
 
 // ---------------------------------------------------------------------------
@@ -455,24 +534,33 @@ const LOG_TABLE_HEADER = "| Time (UTC) | Half | Image | Firmware directory | Com
 /** The delimiter line of the table of the log. */
 const LOG_TABLE_DELIMITER = "| --- | --- | --- | --- | --- | --- | --- |";
 
-/** The text of a new log, up to and including the table header. */
-const FLASH_LOG_HEADER = [
-  "# The flash log of the wireless Sofle",
-  "",
-  "`scripts/flash.ts` writes this file. Each row is one flash of one half. The",
-  "tool adds each row at the end of the table, and it never changes a row. The",
-  "last row of a half records the firmware that the half runs now. A row is a",
-  "record, not a proof. To read the firmware from the half itself, run",
-  `\`${SCRIPT_COMMAND} ${LEFT_WORD} ${IDENTIFY_OPTION}\` or \`${SCRIPT_COMMAND} ${RIGHT_WORD} ${IDENTIFY_OPTION}\`.`,
-  "",
-  `Run \`${SCRIPT_COMMAND} ${STATUS_OPTION}\` to see the last row of each half. The tool`,
-  "writes a row with the source `tool` when it flashes the half. It writes a row",
-  `with the source \`by hand\` later, when a person runs \`${ALREADY_FLASHED_OPTION}\`.`,
-  "",
-  LOG_TABLE_HEADER,
-  LOG_TABLE_DELIMITER,
-  "",
-].join("\n");
+/**
+ * Give the text of a new log of one keyboard, up to and including the table
+ * header. The text names the keyboard and gives its commands.
+ *
+ * @param keyboard The keyboard of the log.
+ * @returns The text.
+ */
+function flashLogHeader(keyboard: Keyboard): string {
+  const command = commandOf(keyboard);
+  return [
+    `# The flash log of the wireless ${KEYBOARD_NAME[keyboard]}`,
+    "",
+    "`scripts/flash.ts` writes this file. Each row is one flash of one half. The",
+    "tool adds each row at the end of the table, and it never changes a row. The",
+    "last row of a half records the firmware that the half runs now. A row is a",
+    "record, not a proof. To read the firmware from the half itself, run",
+    `\`${command} ${LEFT_WORD} ${IDENTIFY_OPTION}\` or \`${command} ${RIGHT_WORD} ${IDENTIFY_OPTION}\`.`,
+    "",
+    `Run \`${command} ${STATUS_OPTION}\` to see the last row of each half. The`,
+    "tool writes a row with the source `tool` when it flashes the half. It writes a",
+    `row with the source \`by hand\` later, when a person runs \`${ALREADY_FLASHED_OPTION}\`.`,
+    "",
+    LOG_TABLE_HEADER,
+    LOG_TABLE_DELIMITER,
+    "",
+  ].join("\n");
+}
 
 /**
  * Write one row of the flash log.
@@ -508,16 +596,19 @@ function firstLaterThan<T extends { readonly time: string }>(rows: readonly T[],
 /**
  * The grammar of one row. The groups are the time, the half, the image, the
  * directory, the commit (absent for `no manifest`), the SHA-256, and the source.
+ * The parser tests the image against the keyboard of the log.
  */
 const ROW_FORM =
-  /^\| (\S+) \| (left|right) \| `(sofle_left|sofle_right|settings_reset)` \| `([^`|]+)` \| (?:`([0-9a-f]{40})`|no manifest) \| `([0-9a-f]{64})` \| (tool|by hand) \|$/;
+  /^\| (\S+) \| (left|right) \| `([a-z0-9_]+)` \| `([^`|]+)` \| (?:`([0-9a-f]{40})`|no manifest) \| `([0-9a-f]{64})` \| (tool|by hand) \|$/;
 
 /**
- * Read the rows of the flash log.
+ * Read the rows of the flash log of one keyboard.
  *
  * The parser fails closed. A free text can stand before the table header.
  * After the delimiter, each line is a row, and empty lines can stand only at
- * the end. The rows of one half must stand in time order, because the last row
+ * the end. Each row holds an image of the keyboard of the log, and the image
+ * of the other half never stands on a half. The rows of one half must stand in
+ * time order, because the last row
  * of a half shows its newest flash. A row cannot be earlier than any earlier
  * row of its half. The parser tests every earlier row, because a row with a
  * date only can hide the order of the rows around it. A merge of two branches
@@ -525,12 +616,15 @@ const ROW_FORM =
  * the rows. Rows of different halves never limit each other. Each error names
  * the line number and the line.
  *
+ * @param keyboard The keyboard of the log.
  * @param text The text of the file.
  * @returns The rows, in file order.
- * @throws Error When the text is not a flash log, or when a row of a half is
- *   earlier than any earlier row of the same half.
+ * @throws Error When the text is not a flash log, when a row holds an image
+ *   that is not an image of the keyboard, or when a row of a half is earlier
+ *   than any earlier row of the same half.
  */
-export function parseFlashLog(text: string): FlashRow[] {
+export function parseFlashLog(keyboard: Keyboard, text: string): FlashRow[] {
+  const images: readonly string[] = firmwareNames(keyboard);
   const lines = text.split("\n");
   const fail = (index: number, why: string): Error =>
     new Error(`flash log line ${index + 1}: ${why}: ${JSON.stringify(lines[index])}`);
@@ -559,7 +653,10 @@ export function parseFlashLog(text: string): FlashRow[] {
     if (match === null) throw fail(index, "this line is not a row of the table");
     const [, time, half, image, directory, commit, sha256, source] = match;
     if (!isRealTime(time)) throw fail(index, "the time is not a real time");
-    if ((half === LEFT_WORD && image === "sofle_right") || (half === RIGHT_WORD && image === "sofle_left")) {
+    if (!images.includes(image)) {
+      throw fail(index, `the image ${image} is not an image of the ${KEYBOARD_NAME[keyboard]}`);
+    }
+    if (image === imageOf(keyboard, half === LEFT_WORD ? RIGHT_WORD : LEFT_WORD)) {
       throw fail(index, `the image ${image} does not agree with the ${half} half`);
     }
     const row: FlashRow = {
@@ -641,7 +738,7 @@ const DATE_LENGTH = 10;
 /** A character that cannot stand in the name of a recorded directory: it breaks the table. */
 const UNSAFE_NAME = /[|`\r\n]/;
 
-/** A build directory: its real path and its name relative to `firmware/sofle/`. */
+/** A build directory: its real path and its name relative to `firmware/<keyboard>/`. */
 interface BuildDir {
   readonly path: string;
   readonly name: string;
@@ -650,32 +747,33 @@ interface BuildDir {
 /**
  * Tell where the firmware of a command stands.
  *
- * A value with no slash is a name in `firmware/sofle/`. A value with a slash is a
- * path from the working directory. The script resolves links, and the
- * recorded name is the real directory, never a link such as `latest`.
+ * A value with no slash is a name in `firmware/<keyboard>/`. A value with a
+ * slash is a path from the working directory. The script resolves links, and
+ * the recorded name is the real directory, never a link such as `latest`.
  *
  * @param value The `--firmware` value as typed, or null for `latest`.
+ * @param board The keyboard that the command names.
  * @param place The world to act on.
- * @returns The real path of the directory and its name relative to `firmware/sofle/`.
+ * @returns The real path of the directory and its name relative to `firmware/<keyboard>/`.
  * @throws Error When the directory does not exist, when it stands outside
- *   `firmware/sofle/`, or when its name cannot stand in the log.
+ *   `firmware/<keyboard>/`, or when its name cannot stand in the log.
  */
-function resolveFirmwareDir(value: string | null, place: Place): BuildDir {
+function resolveFirmwareDir(value: string | null, board: Board, place: Place): BuildDir {
   const wanted =
     value === null
-      ? join(place.firmwareRoot, LATEST_LINK)
+      ? join(board.root, LATEST_LINK)
       : value.includes("/")
         ? resolve(place.cwd, value)
-        : join(place.firmwareRoot, value);
+        : join(board.root, value);
   let path: string;
   try {
     path = realpathSync(wanted);
   } catch {
     throw new Error(`${wanted} does not exist`);
   }
-  const name = relative(realpathSync(place.firmwareRoot), path);
+  const name = relative(realpathSync(board.root), path);
   if (name === "" || name.split(sep)[0] === ".." || isAbsolute(name) || !statSync(path).isDirectory()) {
-    throw new Error(`${wanted} is not a build directory. The record must name a directory of ${FIRMWARE_DIR}/.`);
+    throw new Error(`${wanted} is not a build directory. The record must name a directory of ${board.label}/.`);
   }
   if (UNSAFE_NAME.test(name)) {
     throw new Error(`the directory name ${JSON.stringify(name)} holds a pipe, a backtick, or a newline, and the log cannot hold it`);
@@ -821,15 +919,25 @@ function tooManyDrives(found: readonly string[]): Error {
 }
 
 /**
- * Read and parse the whole log. A missing log holds no rows.
+ * Give the path of the flash log of a keyboard.
  *
- * @param place The world to act on.
+ * @param board The keyboard.
+ * @returns The path of `firmware/<keyboard>/flash-log.md`.
+ */
+function logPathOf(board: Board): string {
+  return join(board.root, FLASH_LOG_FILE);
+}
+
+/**
+ * Read and parse the whole log of a keyboard. A missing log holds no rows.
+ *
+ * @param board The keyboard.
  * @returns The rows of the log.
  * @throws Error When the log does not parse.
  */
-function readLog(place: Place): FlashRow[] {
-  const logPath = join(place.firmwareRoot, FLASH_LOG_FILE);
-  return existsSync(logPath) ? parseFlashLog(readFileSync(logPath, "utf8")) : [];
+function readLog(board: Board): FlashRow[] {
+  const logPath = logPathOf(board);
+  return existsSync(logPath) ? parseFlashLog(board.keyboard, readFileSync(logPath, "utf8")) : [];
 }
 
 /** The mask of the permission bits of a file mode. */
@@ -844,23 +952,23 @@ const TEMP_RANDOM_BYTES = 6;
  * `parseFlashLog` accepts empty lines only at the end.
  *
  * The function never writes the log itself. It writes the new text to a
- * temporary file in `firmware/sofle/`, writes all bytes to the disk, and renames the
- * file over the log. A rename replaces the log in one step. Thus a write that
- * fails leaves the log as it was, and the function removes the temporary file.
- * The new file gets the mode of the old log.
+ * temporary file in `firmware/<keyboard>/`, writes all bytes to the disk, and
+ * renames the file over the log. A rename replaces the log in one step. Thus a
+ * write that fails leaves the log as it was, and the function removes the
+ * temporary file. The new file gets the mode of the old log.
  *
- * @param place The world to act on.
+ * @param board The keyboard of the log.
  * @param row The row.
  * @throws Error When the write, the sync, or the rename fails. The error is the
  *   original error, and the log does not change.
  */
-function appendRow(place: Place, row: FlashRow): void {
-  const logPath = join(place.firmwareRoot, FLASH_LOG_FILE);
+function appendRow(board: Board, row: FlashRow): void {
+  const logPath = logPathOf(board);
   const text = existsSync(logPath)
     ? `${readFileSync(logPath, "utf8").replace(/\n*$/, "\n")}${renderRow(row)}\n`
-    : `${FLASH_LOG_HEADER}${renderRow(row)}\n`;
+    : `${flashLogHeader(board.keyboard)}${renderRow(row)}\n`;
   const temporary = join(
-    place.firmwareRoot,
+    board.root,
     `.${FLASH_LOG_FILE}.${process.pid}-${randomBytes(TEMP_RANDOM_BYTES).toString("hex")}.tmp`,
   );
   const fd = openSync(temporary, "wx");
@@ -883,20 +991,21 @@ function appendRow(place: Place, row: FlashRow): void {
 
 /**
  * Stop when the script cannot write the log. The script writes a new log in
- * `firmware/sofle/` and renames it over the old log. The rename needs a writable
- * `firmware/sofle/`, thus the script tests `firmware/sofle/` always. The rename does not
- * need a writable log. The script also tests the log when it exists, because a
- * read-only log tells that the log must not change. The test runs before the
- * drive wait, because a flash that the script cannot record must not happen.
+ * `firmware/<keyboard>/` and renames it over the old log. The rename needs a
+ * writable `firmware/<keyboard>/`, thus the script tests that directory
+ * always. The rename does not need a writable log. The script also tests the
+ * log when it exists, because a read-only log tells that the log must not
+ * change. The test runs before the drive wait, because a flash that the script
+ * cannot record must not happen.
  *
- * @param place The world to act on.
- * @throws Error When the user cannot write `firmware/sofle/`, or the log when it
- *   exists. The message names the path, gives the reason, and tells the person
- *   to make the path writable.
+ * @param board The keyboard of the log.
+ * @throws Error When the user cannot write `firmware/<keyboard>/`, or the log
+ *   when it exists. The message names the path, gives the reason, and tells the
+ *   person to make the path writable.
  */
-function assertLogWritable(place: Place): void {
-  const logPath = join(place.firmwareRoot, FLASH_LOG_FILE);
-  const tested = existsSync(logPath) ? [place.firmwareRoot, logPath] : [place.firmwareRoot];
+function assertLogWritable(board: Board): void {
+  const logPath = logPathOf(board);
+  const tested = existsSync(logPath) ? [board.root, logPath] : [board.root];
   for (const path of tested) {
     try {
       accessSync(path, constants.W_OK);
@@ -938,6 +1047,8 @@ function assertNotBeforeAny(rows: readonly FlashRow[], half: Half, time: string,
 interface CheckedFlash {
   readonly command: FlashCommand;
   readonly dir: BuildDir;
+  /** The keyboard that the command names. */
+  readonly board: Board;
   /** The file to copy, as `chooseFile` read it. */
   readonly file: ChosenFile;
 }
@@ -952,20 +1063,22 @@ interface CheckedFlash {
  * The function reads the log one time. It tests each flash against the rows
  * of its own half.
  *
- * @param commands The flashes to check, in the order of the run.
+ * @param commands The flashes to check, in the order of the run. Each one
+ *   names the keyboard of `board`.
  * @param dir The build directory of every flash.
+ * @param board The keyboard of every flash.
  * @param place The world to act on.
  * @returns The checked flashes, in the order of `commands`.
  * @throws Error When a file does not agree with its manifest or the manifest
  *   has no row for it, when the log does not parse, when the clock time is
  *   earlier than any row of the half of a flash, or when the script cannot
- *   write `firmware/sofle/` or the log.
+ *   write `firmware/<keyboard>/` or the log.
  */
-function checkFlashes(commands: readonly FlashCommand[], dir: BuildDir, place: Place): CheckedFlash[] {
-  const checked = commands.map((command) => ({ command, dir, file: chooseFile(dir.path, command.image) }));
-  const rows = readLog(place);
+function checkFlashes(commands: readonly FlashCommand[], dir: BuildDir, board: Board, place: Place): CheckedFlash[] {
+  const checked = commands.map((command) => ({ command, dir, board, file: chooseFile(dir.path, command.image) }));
+  const rows = readLog(board);
   for (const { command } of checked) assertNotBeforeAny(rows, command.half, place.now(), CLOCK_TIME_NAME);
-  assertLogWritable(place);
+  assertLogWritable(board);
   return checked;
 }
 
@@ -1036,7 +1149,7 @@ function outcomeOf(error: unknown): HalfOutcome {
  * @throws Error When the wait for the drive stops. The half did not take the
  *   file, and the script adds no row.
  */
-async function copyAndRecord({ command, dir, file }: CheckedFlash, place: Place): Promise<FlashRow> {
+async function copyAndRecord({ command, dir, board, file }: CheckedFlash, place: Place): Promise<FlashRow> {
   const drive = await waitForDrive(place, command.half);
   try {
     writeFileSync(join(drive, `${command.image}.uf2`), file.bytes);
@@ -1069,12 +1182,12 @@ async function copyAndRecord({ command, dir, file }: CheckedFlash, place: Place)
     source: "tool",
   };
   try {
-    appendRow(place, row);
+    appendRow(board, row);
   } catch (error) {
-    const logPath = join(place.firmwareRoot, FLASH_LOG_FILE);
+    const logPath = logPathOf(board);
     const reset = row.image === RESET_IMAGE ? ` ${SETTINGS_RESET_OPTION}` : "";
     throw new FlashStop(
-      `the half took ${row.image}.uf2, but the script cannot write its row to ${logPath}: ${error instanceof Error ? error.message : String(error)}. The script did not write the row at the time of the flash. Thus the command adds this row with the source by hand:\n${renderRow({ ...row, source: "by hand" })}\nCorrect the cause, then run this command to add the row:\n${SCRIPT_COMMAND} ${row.half}${reset} ${ALREADY_FLASHED_OPTION} ${FIRMWARE_OPTION} ${row.directory} ${FLASHED_AT_OPTION} ${row.time}`,
+      `the half took ${row.image}.uf2, but the script cannot write its row to ${logPath}: ${error instanceof Error ? error.message : String(error)}. The script did not write the row at the time of the flash. Thus the command adds this row with the source by hand:\n${renderRow({ ...row, source: "by hand" })}\nCorrect the cause, then run this command to add the row:\n${commandOf(board.keyboard)} ${row.half}${reset} ${ALREADY_FLASHED_OPTION} ${FIRMWARE_OPTION} ${row.directory} ${FLASHED_AT_OPTION} ${row.time}`,
       "took the file",
     );
   }
@@ -1086,7 +1199,7 @@ async function copyAndRecord({ command, dir, file }: CheckedFlash, place: Place)
  *
  * The script stops before the drive wait and the copy when the file does not
  * agree with its manifest, when the log does not parse, when the script cannot
- * write `firmware/sofle/` or the log, or when the clock time is earlier than any row
+ * write `firmware/<keyboard>/` or the log, or when the clock time is earlier than any row
  * of the same half. A flash never writes a row that stands before any row of
  * its half. The checks are those of `checkFlashes`, and the rest is
  * `copyAndRecord`: the lines that the script says, the copy, and the row.
@@ -1099,7 +1212,8 @@ async function copyAndRecord({ command, dir, file }: CheckedFlash, place: Place)
  *   row, and gives the command that adds the row.
  */
 export async function flash(command: FlashCommand, place: Place): Promise<FlashRow> {
-  const [checked] = checkFlashes([command], resolveFirmwareDir(command.firmware, place), place);
+  const board = boardOf(command.keyboard, place);
+  const [checked] = checkFlashes([command], resolveFirmwareDir(command.firmware, board, place), board, place);
   return copyAndRecord(checked, place);
 }
 
@@ -1122,41 +1236,44 @@ const SWAP_HALVES_LINE = `disconnect the ${LEFT_WORD} half, connect the ${RIGHT_
 /**
  * The command that flashes the right half with the files of a build.
  *
+ * @param keyboard The keyboard of the run.
  * @param dirName The name of the build directory.
  * @returns The command line.
  */
-function finishRightCommand(dirName: string): string {
-  return `${SCRIPT_COMMAND} ${RIGHT_WORD} ${FIRMWARE_OPTION} ${dirName}`;
+function finishRightCommand(keyboard: Keyboard, dirName: string): string {
+  return `${commandOf(keyboard)} ${RIGHT_WORD} ${FIRMWARE_OPTION} ${dirName}`;
 }
 
 /**
  * The note for the case that the left half runs the build and the right half
  * does not.
  *
+ * @param keyboard The keyboard of the run.
  * @param dirName The name of the build directory.
  * @returns The note.
  */
-function leftRunsNote(dirName: string): string {
-  return `The ${LEFT_WORD} half runs ${dirName} now, and the ${RIGHT_WORD} half does not. To finish the work, flash the ${RIGHT_WORD} half:\n${finishRightCommand(dirName)}`;
+function leftRunsNote(keyboard: Keyboard, dirName: string): string {
+  return `The ${LEFT_WORD} half runs ${dirName} now, and the ${RIGHT_WORD} half does not. To finish the work, flash the ${RIGHT_WORD} half:\n${finishRightCommand(keyboard, dirName)}`;
 }
 
 /**
  * The note that a stop of the left half adds to its message. It tells which
  * half runs the build, and how to finish the work.
  *
+ * @param keyboard The keyboard of the run.
  * @param outcome What the left half did.
  * @param dirName The name of the build directory.
  * @returns The note, or null when no half changed. The log did not change
  *   then, and the original message says all.
  */
-function leftStopNote(outcome: HalfOutcome, dirName: string): string | null {
+function leftStopNote(keyboard: Keyboard, outcome: HalfOutcome, dirName: string): string | null {
   switch (outcome) {
     case "did not take the file":
       return null;
     case "took the file":
-      return leftRunsNote(dirName);
+      return leftRunsNote(keyboard, dirName);
     case "can have taken part of the file":
-      return `The ${RIGHT_WORD} half does not run ${dirName}. When the ${LEFT_WORD} half runs ${dirName}, flash the ${RIGHT_WORD} half:\n${finishRightCommand(dirName)}`;
+      return `The ${RIGHT_WORD} half does not run ${dirName}. When the ${LEFT_WORD} half runs ${dirName}, flash the ${RIGHT_WORD} half:\n${finishRightCommand(keyboard, dirName)}`;
   }
 }
 
@@ -1164,16 +1281,17 @@ function leftStopNote(outcome: HalfOutcome, dirName: string): string | null {
  * The note that a stop of the right half adds to its message. It tells which
  * half runs the build, and how to finish the work.
  *
+ * @param keyboard The keyboard of the run.
  * @param outcome What the right half did.
  * @param dirName The name of the build directory.
  * @returns The note.
  */
-function rightStopNote(outcome: HalfOutcome, dirName: string): string {
+function rightStopNote(keyboard: Keyboard, outcome: HalfOutcome, dirName: string): string {
   switch (outcome) {
     case "did not take the file":
-      return leftRunsNote(dirName);
+      return leftRunsNote(keyboard, dirName);
     case "can have taken part of the file":
-      return `The ${LEFT_WORD} half runs ${dirName} now. If the tests of the ${RIGHT_WORD} half fail, flash the ${RIGHT_WORD} half again:\n${finishRightCommand(dirName)}`;
+      return `The ${LEFT_WORD} half runs ${dirName} now. If the tests of the ${RIGHT_WORD} half fail, flash the ${RIGHT_WORD} half again:\n${finishRightCommand(keyboard, dirName)}`;
     case "took the file":
       return `Both halves run ${dirName} now.`;
   }
@@ -1229,13 +1347,16 @@ function withNote(error: unknown, note: string): Error {
  *   after a stop of the left half.
  */
 export async function flashBoth(command: BothCommand, place: Place): Promise<readonly [FlashRow, FlashRow]> {
-  const dir = resolveFirmwareDir(command.firmware, place);
+  const { keyboard, firmware } = command;
+  const board = boardOf(keyboard, place);
+  const dir = resolveFirmwareDir(firmware, board, place);
   const [left, right] = checkFlashes(
     [
-      { kind: "flash", half: "left", image: "sofle_left", firmware: command.firmware },
-      { kind: "flash", half: "right", image: "sofle_right", firmware: command.firmware },
+      { kind: "flash", keyboard, half: LEFT_WORD, image: imageOf(keyboard, LEFT_WORD), firmware },
+      { kind: "flash", keyboard, half: RIGHT_WORD, image: imageOf(keyboard, RIGHT_WORD), firmware },
     ],
     dir,
+    board,
     place,
   );
   place.say(bothPlanLine(dir.name));
@@ -1244,7 +1365,7 @@ export async function flashBoth(command: BothCommand, place: Place): Promise<rea
   try {
     leftRow = await copyAndRecord(left, place);
   } catch (error) {
-    const note = leftStopNote(outcomeOf(error), dir.name);
+    const note = leftStopNote(command.keyboard, outcomeOf(error), dir.name);
     throw note === null ? error : withNote(error, note);
   }
   place.say(SWAP_HALVES_LINE);
@@ -1252,7 +1373,7 @@ export async function flashBoth(command: BothCommand, place: Place): Promise<rea
   try {
     rightRow = await copyAndRecord(right, place);
   } catch (error) {
-    throw withNote(error, rightStopNote(outcomeOf(error), dir.name));
+    throw withNote(error, rightStopNote(command.keyboard, outcomeOf(error), dir.name));
   }
   return [leftRow, rightRow];
 }
@@ -1284,9 +1405,10 @@ function isLater(time: string, other: string): boolean {
  * @throws Error When the script stops. It adds no row then.
  */
 export function recordFlash(command: AlreadyFlashedCommand, place: Place): FlashRow {
-  const dir = resolveFirmwareDir(command.firmware, place);
+  const board = boardOf(command.keyboard, place);
+  const dir = resolveFirmwareDir(command.firmware, board, place);
   const file = chooseFile(dir.path, command.image);
-  const rows = readLog(place);
+  const rows = readLog(board);
   const time = command.flashedAt ?? place.now();
   if (isLater(time, place.now())) {
     throw new Error(`${FLASHED_AT_OPTION} ${time} is later than now (${place.now()}). A flash cannot stand in the future.`);
@@ -1301,7 +1423,7 @@ export function recordFlash(command: AlreadyFlashedCommand, place: Place): Flash
     sha256: file.sha256,
     source: "by hand",
   };
-  appendRow(place, row);
+  appendRow(board, row);
   return row;
 }
 
@@ -1423,8 +1545,8 @@ const HALVES: readonly Half[] = ["left", "right"];
 /** The name of the link to the build that the tests proved. */
 const LAST_KNOWN_GOOD_LINK = "last-known-good";
 
-/** The image that holds no keymap. */
-const RESET_IMAGE: FirmwareName = "settings_reset";
+/** The image that holds no keymap. Both keyboards share it. */
+const RESET_IMAGE: FirmwareName = SETTINGS_RESET;
 
 /** The length of a short ZMK pin in a warning. */
 const ZMK_PIN_SHORT = 7;
@@ -1435,11 +1557,11 @@ const HALF_COLUMN_WIDTH = 5;
 /** The text of a line of `status` for a half with no row. */
 const NO_ROW = "no row";
 
-/** The command that shows the status, as a person types it. */
-const STATUS_COMMAND = `${SCRIPT_COMMAND} ${STATUS_OPTION}`;
-
 /** The start of each warning line that `--status` prints. */
 const WARNING_PREFIX = "warning: ";
+
+/** The rule that the ZMK pin warning quotes. The note of each keyboard holds it. */
+const PIN_RULE = "Never run the two halves on different ZMK commits.";
 
 /** What `status` gives back. */
 export interface StatusReport {
@@ -1450,14 +1572,17 @@ export interface StatusReport {
 }
 
 /**
- * Show the last row of each half, and the warnings.
+ * Show the last row of each half of one keyboard, and the warnings.
  *
+ * @param keyboard The keyboard that the command names.
  * @param place The world to read.
  * @returns The lines and the warnings.
  * @throws Error When the log does not parse.
  */
-export function status(place: Place): StatusReport {
-  const rows = readLog(place);
+export function status(keyboard: Keyboard, place: Place): StatusReport {
+  const board = boardOf(keyboard, place);
+  const command = commandOf(keyboard);
+  const rows = readLog(board);
   const lastOf = (half: Half): FlashRow | undefined => rows.filter((row) => row.half === half).at(-1);
   const lines = HALVES.map((half) => {
     const row = lastOf(half);
@@ -1470,24 +1595,24 @@ export function status(place: Place): StatusReport {
     const row = lastOf(half);
     if (row === undefined) {
       warnings.push(
-        `The flash log has no row for the ${half} half, thus the log cannot tell what the half runs. Add a row with ${SCRIPT_COMMAND} ${half} ${ALREADY_FLASHED_OPTION} ${FIRMWARE_OPTION} <directory>.`,
+        `The flash log has no row for the ${half} half, thus the log cannot tell what the half runs. Add a row with ${command} ${half} ${ALREADY_FLASHED_OPTION} ${FIRMWARE_OPTION} <directory>.`,
       );
     } else if (row.image === RESET_IMAGE) {
       warnings.push(
-        `The ${half} half runs ${RESET_IMAGE} and has no keymap. Flash the half with its firmware: ${SCRIPT_COMMAND} ${half}.`,
+        `The ${half} half runs ${RESET_IMAGE} and has no keymap. Flash the half with its firmware: ${command} ${half}.`,
       );
     }
   }
-  warnings.push(...pinWarnings(place, lastOf("left"), lastOf("right")));
+  warnings.push(...pinWarnings(place, keyboard, lastOf("left"), lastOf("right")));
   for (const half of HALVES) {
     const row = lastOf(half);
-    if (row !== undefined && row.image !== RESET_IMAGE) warnings.push(...latestWarnings(place, half, row));
+    if (row !== undefined && row.image !== RESET_IMAGE) warnings.push(...latestWarnings(board, half, row));
   }
   for (const half of HALVES) {
     const row = lastOf(half);
-    if (row !== undefined && row.image !== RESET_IMAGE) warnings.push(...goodWarnings(place, half, row));
+    if (row !== undefined && row.image !== RESET_IMAGE) warnings.push(...goodWarnings(board, half, row));
   }
-  warnings.push(...otherCheckoutWarnings(place, rows));
+  warnings.push(...otherCheckoutWarnings(place, board, rows));
   return { lines, warnings };
 }
 
@@ -1508,11 +1633,13 @@ export function status(place: Place): StatusReport {
  * warning.
  *
  * @param place The world to read.
+ * @param board The keyboard whose logs the function compares. It reads
+ *   `firmware/<keyboard>/flash-log.md` in each other checkout, and no other log.
  * @param rows The rows of the log of this checkout.
  * @returns The warnings, none when no other checkout holds a row that is newer
  * or that the times cannot order.
  */
-function otherCheckoutWarnings(place: Place, rows: readonly FlashRow[]): string[] {
+function otherCheckoutWarnings(place: Place, board: Board, rows: readonly FlashRow[]): string[] {
   let checkouts: readonly OtherCheckout[];
   try {
     checkouts = place.otherCheckouts();
@@ -1524,10 +1651,10 @@ function otherCheckoutWarnings(place: Place, rows: readonly FlashRow[]): string[
   const warnings: string[] = [];
   const checkoutLogs: { readonly checkout: OtherCheckout; readonly rows: readonly FlashRow[] }[] = [];
   for (const checkout of checkouts) {
-    const logPath = join(checkout.path, FIRMWARE_DIR, FLASH_LOG_FILE);
+    const logPath = join(checkout.path, board.label, FLASH_LOG_FILE);
     if (!existsSync(logPath)) continue;
     try {
-      checkoutLogs.push({ checkout, rows: parseFlashLog(readFileSync(logPath, "utf8")) });
+      checkoutLogs.push({ checkout, rows: parseFlashLog(board.keyboard, readFileSync(logPath, "utf8")) });
     } catch (error) {
       warnings.push(
         `The flash log of the checkout ${checkout.path} (${branchText(checkout)}) does not parse, thus ${STATUS_OPTION} cannot compare it with this log: ${error instanceof Error ? error.message : String(error)}`,
@@ -1552,7 +1679,7 @@ function otherCheckoutWarnings(place: Place, rows: readonly FlashRow[]): string[
     }
     const rest =
       "A flash that a different branch records does not show in this log until that branch merges.";
-    const action = `Merge that branch, or run ${STATUS_COMMAND} in that checkout.`;
+    const action = `Merge that branch, or run ${commandOf(board.keyboard)} ${STATUS_OPTION} in that checkout.`;
     if (newest !== undefined) {
       const { checkout, row } = newest;
       warnings.push(
@@ -1585,22 +1712,22 @@ function branchText(checkout: OtherCheckout): string {
  * gives a warning too. The script cannot tell if a build works. The tests
  * after the flash decide, and the owner moves the link by hand.
  *
- * @param place The world to read.
+ * @param board The keyboard of the half.
  * @param half The half.
  * @param row The last row of the half, which does not hold the reset image.
  * @returns The warnings, none when the half runs the known good build.
  * @throws Error When the link holds no usable file for the image.
  */
-function goodWarnings(place: Place, half: Half, row: FlashRow): string[] {
-  const good = fileOfLink(place, LAST_KNOWN_GOOD_LINK, row.image);
+function goodWarnings(board: Board, half: Half, row: FlashRow): string[] {
+  const good = fileOfLink(board, LAST_KNOWN_GOOD_LINK, row.image);
   if (good === null) {
     return [
-      `${FIRMWARE_DIR}/${LAST_KNOWN_GOOD_LINK} does not exist, thus the ${half} half cannot run it. When the tests prove a build, the owner makes the link by hand.`,
+      `${board.label}/${LAST_KNOWN_GOOD_LINK} does not exist, thus the ${half} half cannot run it. When the tests prove a build, the owner makes the link by hand.`,
     ];
   }
   if (good.file.sha256 === row.sha256) return [];
   return [
-    `The ${half} half does not run ${FIRMWARE_DIR}/${LAST_KNOWN_GOOD_LINK} (${good.name}). The tests after the flash decide if the build works, and the owner moves the link by hand.`,
+    `The ${half} half does not run ${board.label}/${LAST_KNOWN_GOOD_LINK} (${good.name}). The tests after the flash decide if the build works, and the owner moves the link by hand.`,
   ];
 }
 
@@ -1619,9 +1746,9 @@ function builtAtOf(dir: string): string | null {
 }
 
 /**
- * Find the file of an image in a link of `firmware/sofle/`, such as `latest`.
+ * Find the file of an image in a link of `firmware/<keyboard>/`, such as `latest`.
  *
- * @param place The world to read.
+ * @param board The keyboard of the link.
  * @param linkName The name of the link.
  * @param image The image to find.
  * @returns The real directory that the link points at, the chosen file, and
@@ -1629,18 +1756,18 @@ function builtAtOf(dir: string): string | null {
  * @throws Error When the directory holds no usable file for the image.
  */
 function fileOfLink(
-  place: Place,
+  board: Board,
   linkName: string,
   image: FirmwareName,
 ): { readonly dir: string; readonly name: string; readonly file: ChosenFile } | null {
-  const link = join(place.firmwareRoot, linkName);
+  const link = join(board.root, linkName);
   if (!existsSync(link)) return null;
   const dir = realpathSync(link);
-  return { dir, name: relative(realpathSync(place.firmwareRoot), dir), file: chooseFile(dir, image) };
+  return { dir, name: relative(realpathSync(board.root), dir), file: chooseFile(dir, image) };
 }
 
 /**
- * Warn when `firmware/sofle/latest` holds a newer build than a half runs.
+ * Warn when `firmware/<keyboard>/latest` holds a newer build than a half runs.
  *
  * The check finds the file of the image in `latest`. The same SHA-256 means
  * the same firmware, whatever the directory name is. Else the check compares
@@ -1649,21 +1776,21 @@ function fileOfLink(
  * `latest` with no readable manifest gives no warning, because the check
  * cannot tell that it is newer.
  *
- * @param place The world to read.
+ * @param board The keyboard of the half.
  * @param half The half.
  * @param row The last row of the half, which does not hold the reset image.
  * @returns The warnings, none when the half runs the newest build.
  * @throws Error When `latest` holds no usable file for the image.
  */
-function latestWarnings(place: Place, half: Half, row: FlashRow): string[] {
-  const latest = fileOfLink(place, LATEST_LINK, row.image);
+function latestWarnings(board: Board, half: Half, row: FlashRow): string[] {
+  const latest = fileOfLink(board, LATEST_LINK, row.image);
   if (latest === null || latest.file.sha256 === row.sha256) return [];
   const latestBuilt = builtAtOf(latest.dir);
   if (latestBuilt === null) return [];
-  const rowBuilt = builtAtOf(join(place.firmwareRoot, row.directory));
+  const rowBuilt = builtAtOf(join(board.root, row.directory));
   if (rowBuilt !== null && latestBuilt <= rowBuilt) return [];
   return [
-    `${FIRMWARE_DIR}/${LATEST_LINK} (${latest.name}) is newer than the build of the ${half} half (${row.directory}). Flash the half with ${SCRIPT_COMMAND} ${half} when you want the newer build.`,
+    `${board.label}/${LATEST_LINK} (${latest.name}) is newer than the build of the ${half} half (${row.directory}). Flash the half with ${commandOf(board.keyboard)} ${half} when you want the newer build.`,
   ];
 }
 
@@ -1693,11 +1820,12 @@ function pinOfRow(place: Place, row: FlashRow): ZmkPin {
  * not read git for them.
  *
  * @param place The world to read.
+ * @param keyboard The keyboard. The warning quotes its note.
  * @param left The last row of the left half, if any.
  * @param right The last row of the right half, if any.
  * @returns The warnings, none when the pins agree.
  */
-function pinWarnings(place: Place, left: FlashRow | undefined, right: FlashRow | undefined): string[] {
+function pinWarnings(place: Place, keyboard: Keyboard, left: FlashRow | undefined, right: FlashRow | undefined): string[] {
   if (left === undefined || right === undefined || left.image === RESET_IMAGE || right.image === RESET_IMAGE) return [];
   if (left.commit === right.commit && left.commit !== NO_MANIFEST) return [];
   const pins = { left: pinOfRow(place, left), right: pinOfRow(place, right) };
@@ -1712,7 +1840,7 @@ function pinWarnings(place: Place, left: FlashRow | undefined, right: FlashRow |
   }
   if (pins.left.kind === "pin" && pins.right.kind === "pin" && pins.left.pin !== pins.right.pin) {
     warnings.push(
-      `The halves run different ZMK pins: the left half runs ${pins.left.pin.slice(0, ZMK_PIN_SHORT)} and the right half runs ${pins.right.pin.slice(0, ZMK_PIN_SHORT)}. notes/sofle.md says: "Never run the two halves on different ZMK commits." Flash both halves from one build.`,
+      `The halves run different ZMK pins: the left half runs ${pins.left.pin.slice(0, ZMK_PIN_SHORT)} and the right half runs ${pins.right.pin.slice(0, ZMK_PIN_SHORT)}. notes/${keyboard}.md says: "${PIN_RULE}" Flash both halves from one build.`,
     );
   }
   return warnings;
@@ -1856,35 +1984,36 @@ interface BuildImage {
   readonly blocks: Uf2Blocks;
 }
 
-/** One real build directory of `firmware/sofle/`. */
+/** One real build directory of `firmware/<keyboard>/`. */
 interface BuildEntry {
-  /** The name of the directory, relative to `firmware/sofle/`. */
+  /** The name of the directory, relative to `firmware/<keyboard>/`. */
   readonly name: string;
-  /** The links of `firmware/sofle/` that point to the directory, sorted. */
+  /** The links of `firmware/<keyboard>/` that point to the directory, sorted. */
   readonly links: string[];
   readonly images: BuildImage[];
 }
 
 /**
- * List the build directories of `firmware/sofle/` with their images, and the links
- * that point to each one.
+ * List the build directories of `firmware/<keyboard>/` with their images, and
+ * the links that point to each one.
  *
  * A real directory with one or more `.uf2` files is a build. A link is never a
  * build of its own. A link names the build that it points to, when that build
- * stands in `firmware/sofle/`. Each `.uf2` file goes through `chooseFile`, thus a file
- * that disagrees with its manifest stops the tool.
+ * stands in `firmware/<keyboard>/`. Each `.uf2` file goes through `chooseFile`,
+ * thus a file that disagrees with its manifest stops the tool.
  *
- * @param place The world to read.
+ * @param board The keyboard whose builds the function lists.
  * @returns The builds, sorted by name.
- * @throws Error When a `.uf2` file maps to no image, when a file does not
- *   agree with its manifest, or when a file does not parse as UF2.
+ * @throws Error When a `.uf2` file maps to no image of the keyboard, when a
+ *   file does not agree with its manifest, or when a file does not parse as UF2.
  */
-function listBuilds(place: Place): BuildEntry[] {
-  const root = realpathSync(place.firmwareRoot);
-  const entries = readdirSync(place.firmwareRoot).sort();
+function listBuilds(board: Board): BuildEntry[] {
+  const known: readonly string[] = firmwareNames(board.keyboard);
+  const root = realpathSync(board.root);
+  const entries = readdirSync(board.root).sort();
   const builds: BuildEntry[] = [];
   for (const name of entries) {
-    const dir = join(place.firmwareRoot, name);
+    const dir = join(board.root, name);
     if (!lstatSync(dir).isDirectory()) continue;
     const files = readdirSync(dir).filter((file) => file.endsWith(UF2_EXTENSION));
     if (files.length === 0) continue;
@@ -1892,8 +2021,8 @@ function listBuilds(place: Place): BuildEntry[] {
     const images = new Set<FirmwareName>();
     for (const file of files) {
       const image = hasManifest ? file.slice(0, -UF2_EXTENSION.length) : shieldOf(file);
-      if (!(FIRMWARE_NAMES as readonly string[]).includes(image)) {
-        throw new Error(`${join(dir, file)} is not an image that this tool knows, and a file that the tool skips can hide a match`);
+      if (!known.includes(image)) {
+        throw new Error(`${join(dir, file)} is not an image of the ${KEYBOARD_NAME[board.keyboard]}, and a file that the tool skips can hide a match`);
       }
       images.add(image as FirmwareName);
     }
@@ -1907,7 +2036,7 @@ function listBuilds(place: Place): BuildEntry[] {
     });
   }
   for (const name of entries) {
-    const path = join(place.firmwareRoot, name);
+    const path = join(board.root, name);
     if (!lstatSync(path).isSymbolicLink()) continue;
     const target = realPathOrNull(path);
     if (target === null) continue;
@@ -2010,23 +2139,26 @@ function readWithLimits(path: string, timeoutMs: number): Promise<Buffer> {
 
 /**
  * Read `CURRENT.UF2` from the half in the bootloader, and name the builds of
- * `firmware/sofle/` whose images the half holds. The function never writes a file,
- * a row, or a byte to the drive. The read-back stays in memory.
+ * `firmware/<keyboard>/` whose images the half holds. The function never
+ * writes a file, a row, or a byte to the drive. The read-back stays in memory.
  *
  * @param command The command.
  * @param place The world to act on.
  * @returns The lines, the warnings, and the exit code.
- * @throws Error When a file of `firmware/sofle/` does not agree with its manifest or
- *   does not parse (the check comes before the wait for the drive), when no
- *   single open drive stands, when the drive has no `CURRENT.UF2`, when the
- *   read-back does not parse, when the read-back does not cover an image and
- *   no image matches, or when the log does not parse.
+ * @throws Error When a file of `firmware/<keyboard>/` does not agree with its
+ *   manifest or does not parse (the check comes before the wait for the drive),
+ *   when no single open drive stands, when the drive has no `CURRENT.UF2`, when
+ *   the read-back does not parse, when the read-back does not cover an image
+ *   and no image matches, or when the log does not parse.
  */
 export async function identify(command: IdentifyCommand, place: Place): Promise<IdentifyReport> {
-  const rows = readLog(place);
-  // Read and check every file of firmware/sofle/ before the wait. A person must not
-  // put the half in the bootloader to learn that a file is bad.
-  const builds = listBuilds(place);
+  const { keyboard } = command;
+  const board = boardOf(keyboard, place);
+  const script = commandOf(keyboard);
+  const rows = readLog(board);
+  // Read and check every file of firmware/<keyboard>/ before the wait. A person
+  // must not put the half in the bootloader to learn that a file is bad.
+  const builds = listBuilds(board);
   const drive = await waitForDrive(place, command.half);
   const readBackPath = join(drive, READBACK_FILE);
   if (!existsSync(readBackPath)) throw new Error(`${drive} has no ${READBACK_FILE}, thus the script cannot read the half`);
@@ -2057,26 +2189,26 @@ export async function identify(command: IdentifyCommand, place: Place): Promise<
     lines.push(`${MATCH_WORD}  ${match.image}  ${match.directory}  ${commit}${links}`);
   }
   if (matches.length === 0) {
-    lines.push(`no build in ${FIRMWARE_DIR}/ matches the bytes of the half`);
+    lines.push(`no build in ${board.label}/ matches the bytes of the half`);
     return { lines, warnings, exitCode: 1 };
   }
 
   const images = new Set(matches.map((match) => match.image));
-  const own = (half: Half): FirmwareName => (half === LEFT_WORD ? "sofle_left" : "sofle_right");
+  const own = (half: Half): FirmwareName => imageOf(keyboard, half);
   const other = (half: Half): FirmwareName => own(half === LEFT_WORD ? RIGHT_WORD : LEFT_WORD);
   const derived: Half | null =
-    images.size !== 1 ? null : images.has("sofle_left") ? LEFT_WORD : images.has("sofle_right") ? RIGHT_WORD : null;
+    images.size !== 1 ? null : images.has(own(LEFT_WORD)) ? LEFT_WORD : images.has(own(RIGHT_WORD)) ? RIGHT_WORD : null;
   const half = command.half ?? derived;
   if (half === null) {
     warnings.push(
-      `The bytes do not say which half this is. Run the script again with the half: ${SCRIPT_COMMAND} ${LEFT_WORD} ${IDENTIFY_OPTION} or ${SCRIPT_COMMAND} ${RIGHT_WORD} ${IDENTIFY_OPTION}.`,
+      `The bytes do not say which half this is. Run the script again with the half: ${script} ${LEFT_WORD} ${IDENTIFY_OPTION} or ${script} ${RIGHT_WORD} ${IDENTIFY_OPTION}.`,
     );
     return { lines, warnings, exitCode: 1 };
   }
   const usable = matches.filter((match) => match.image !== other(half));
   if (usable.length === 0) {
     warnings.push(
-      `The ${half} half runs ${other(half)}, the image of the other half. Flash the half with its own image: ${SCRIPT_COMMAND} ${half}.`,
+      `The ${half} half runs ${other(half)}, the image of the other half. Flash the half with its own image: ${script} ${half}.`,
     );
     return { lines, warnings, exitCode: 1 };
   }
@@ -2102,7 +2234,7 @@ export async function identify(command: IdentifyCommand, place: Place): Promise<
   const pick = inChosen.find((match) => match.image === own(half)) ?? inChosen[0];
   const reset = pick.image === RESET_IMAGE ? ` ${SETTINGS_RESET_OPTION}` : "";
   warnings.push(
-    `The ${half} half runs ${pick.image} of ${pick.directory}, and the last row of the ${half} half in the flash log does not say so. Add the row with ${SCRIPT_COMMAND} ${half}${reset} ${ALREADY_FLASHED_OPTION} ${FIRMWARE_OPTION} ${pick.directory}. Add ${FLASHED_AT_OPTION} <time> when you know the time of the flash. The row gets the clock time otherwise.`,
+    `The ${half} half runs ${pick.image} of ${pick.directory}, and the last row of the ${half} half in the flash log does not say so. Add the row with ${script} ${half}${reset} ${ALREADY_FLASHED_OPTION} ${FIRMWARE_OPTION} ${pick.directory}. Add ${FLASHED_AT_OPTION} <time> when you know the time of the flash. The row gets the clock time otherwise.`,
   );
   return { lines, warnings, exitCode: 1 };
 }
@@ -2269,7 +2401,7 @@ function writeLink(firmwareRoot: string, linkName: string, target: string): void
 }
 
 /** The file names of a build that has no manifest, as `firmware/6ff5669/` has them. */
-const NO_MANIFEST_FILE_NAMES: Readonly<Record<FirmwareName, string>> = {
+const NO_MANIFEST_FILE_NAMES: Readonly<Record<FirmwareNamesOf<typeof SOFLE>, string>> = {
   sofle_left: "sofle_left-nice_nano_v2-zmk.uf2",
   sofle_right: "sofle_right-nice_nano_v2-zmk.uf2",
   settings_reset: "settings_reset-nice_nano_v2-zmk.uf2",
@@ -2287,7 +2419,7 @@ const NO_MANIFEST_FILE_NAMES: Readonly<Record<FirmwareName, string>> = {
 function writeNoManifestBuild(
   firmwareRoot: string,
   name: string,
-  fileNames: Readonly<Record<FirmwareName, string>> = NO_MANIFEST_FILE_NAMES,
+  fileNames: Readonly<Record<FirmwareNamesOf<typeof SOFLE>, string>> = NO_MANIFEST_FILE_NAMES,
 ): FakeBuild {
   const dir = join(firmwareRoot, name);
   mkdirSync(dir, { recursive: true });
@@ -2474,7 +2606,7 @@ const TEST_READBACK_END = 0xed000;
 const TEST_READBACK_FAMILY = 0x239a00b3;
 
 /** The number of blocks of each fake image. The images have different sizes. */
-const TEST_IMAGE_BLOCKS: Readonly<Record<FirmwareName, number>> = { sofle_left: 3, sofle_right: 4, settings_reset: 2 };
+const TEST_IMAGE_BLOCKS: Readonly<Record<FirmwareNamesOf<typeof SOFLE>, number>> = { sofle_left: 3, sofle_right: 4, settings_reset: 2 };
 
 /** One block of a fake UF2 file: an address and a payload of 256 bytes. */
 interface TestBlock {
@@ -4444,6 +4576,7 @@ async function selfTest(): Promise<void> {
     pointLatest(t.firmwareRoot, build.name);
     const at = (flashedAt: string): AlreadyFlashedCommand => ({
       kind: "already-flashed",
+      keyboard: SOFLE,
       half: "right",
       image: "sofle_right",
       firmware: null,
@@ -4511,6 +4644,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(logPath, seeded);
     const record = (half: Half, flashedAt: string): AlreadyFlashedCommand => ({
       kind: "already-flashed",
+      keyboard: SOFLE,
       half,
       image: half === "left" ? "sofle_left" : "sofle_right",
       firmware: null,
@@ -4563,6 +4697,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(logPath, logHeader + rowsText([{ ...rowTool, time: "2026-10-09T12:00:00Z" }]));
     const recordRight = (flashedAt: string): AlreadyFlashedCommand => ({
       kind: "already-flashed",
+      keyboard: SOFLE,
       half: "right",
       image: "sofle_right",
       firmware: null,
@@ -5834,7 +5969,7 @@ async function selfTest(): Promise<void> {
     const record = await run(commandOfWarning(done.out), t.place);
     assert.deepEqual(record.err, [], `identify: the command of the warning runs without a stop: ${JSON.stringify(record.err)}`);
     assert.equal(record.exitCode, 0, "identify: the command of the warning exits 0");
-    const added = readLog(t.place).at(-1) as FlashRow;
+    const added = readLog(boardOf(SOFLE, t.place)).at(-1) as FlashRow;
     assert.deepEqual(
       [added.half, added.image, added.directory, added.source],
       ["right", "sofle_right", newer.name, "by hand"],
@@ -5859,7 +5994,7 @@ async function selfTest(): Promise<void> {
     assert.ok(done.out.includes("log    right  no row"), `identify: the log line says no row: ${JSON.stringify(done.out)}`);
     assert.deepEqual(
       commandOfWarning(done.out),
-      ["right", "--already-flashed", "--firmware", build.name],
+      ["sofle", "right", "--already-flashed", "--firmware", build.name],
       "identify: the warning gives the command for the half that has no row",
     );
     assert.equal(done.out.at(-1), resetReminder, "identify: a half with no row: the reminder is the last line, after the warning");
@@ -5879,14 +6014,14 @@ async function selfTest(): Promise<void> {
     const args = commandOfWarning(done.out);
     assert.deepEqual(
       args,
-      ["right", "--settings-reset", "--already-flashed", "--firmware", newer.name],
+      ["sofle", "right", "--settings-reset", "--already-flashed", "--firmware", newer.name],
       "identify: the command for settings_reset holds --settings-reset",
     );
 
     const record = await run(args, t.place);
     assert.deepEqual(record.err, [], `identify: the settings_reset command runs without a stop: ${JSON.stringify(record.err)}`);
     assert.equal(record.exitCode, 0, "identify: the settings_reset command exits 0");
-    const added = readLog(t.place).at(-1) as FlashRow;
+    const added = readLog(boardOf(SOFLE, t.place)).at(-1) as FlashRow;
     assert.deepEqual(
       [added.half, added.image, added.directory, added.source],
       ["right", "settings_reset", newer.name, "by hand"],
@@ -5920,7 +6055,7 @@ async function selfTest(): Promise<void> {
       assert.equal(done.exitCode, 1, `identify: ${chooseCase.label}: a row of another build exits 1`);
       assert.deepEqual(
         commandOfWarning(done.out),
-        ["right", "--already-flashed", "--firmware", builds[chooseCase.expected].name],
+        ["sofle", "right", "--already-flashed", "--firmware", builds[chooseCase.expected].name],
         `identify: ${chooseCase.label}`,
       );
     });
@@ -5940,7 +6075,7 @@ async function selfTest(): Promise<void> {
     assert.equal(done.exitCode, 1, "identify: builds named by case: a row of another build exits 1");
     assert.deepEqual(
       commandOfWarning(done.out),
-      ["right", "--already-flashed", "--firmware", lower.name],
+      ["sofle", "right", "--already-flashed", "--firmware", lower.name],
       "identify: the last name is the last in code-unit order, thus build-a sorts after build-B",
     );
   });
@@ -6267,7 +6402,7 @@ export interface RunResult {
 }
 
 /**
- * Build the real world: the `/Volumes` of macOS, the `firmware/sofle/` of this
+ * Build the real world: the `/Volumes` of macOS, the `firmware/` of this
  * checkout, the real clock, and git. The real `say` prints a line to standard
  * output at once.
  *
@@ -6275,7 +6410,7 @@ export interface RunResult {
  */
 export function realPlace(): Place {
   return {
-    firmwareRoot: join(repoRoot(), FIRMWARE_DIR),
+    firmwareRoot: join(repoRoot(), FIRMWARE_ROOT),
     cwd: process.cwd(),
     volumes: VOLUMES_DIR,
     openTimeoutMs: OPEN_TIMEOUT_MS,
@@ -6302,19 +6437,19 @@ export async function run(args: readonly string[], place: Place): Promise<RunRes
     const command = parseArgs(args);
     switch (command.kind) {
       case "flash":
-        return { exitCode: 0, out: describeRow(await flash(command, place), place, "flashed"), err: [] };
+        return { exitCode: 0, out: describeRow(await flash(command, place), boardOf(command.keyboard, place), "flashed"), err: [] };
       case "both": {
         const [left, right] = await flashBoth(command, place);
         return {
           exitCode: 0,
-          out: [...describeRow(left, place, "flashed"), ...describeRow(right, place, "flashed")],
+          out: [...describeRow(left, boardOf(command.keyboard, place), "flashed"), ...describeRow(right, boardOf(command.keyboard, place), "flashed")],
           err: [],
         };
       }
       case "already-flashed":
-        return { exitCode: 0, out: describeRow(recordFlash(command, place), place, "recorded"), err: [] };
+        return { exitCode: 0, out: describeRow(recordFlash(command, place), boardOf(command.keyboard, place), "recorded"), err: [] };
       case "status": {
-        const report = status(place);
+        const report = status(command.keyboard, place);
         const warnings = report.warnings.map((warning) => `${WARNING_PREFIX}${warning}`);
         return { exitCode: report.warnings.length > 0 ? 1 : 0, out: [...report.lines, ...warnings], err: [] };
       }
@@ -6335,11 +6470,11 @@ export async function run(args: readonly string[], place: Place): Promise<RunRes
  * Say what a flash or a record did.
  *
  * @param row The row that the command added.
- * @param place The world that the command acted on.
+ * @param board The keyboard that the command acted on.
  * @param verb `flashed` for a flash, or `recorded` for a record by hand.
  * @returns The lines to print.
  */
-function describeRow(row: FlashRow, place: Place, verb: "flashed" | "recorded"): string[] {
+function describeRow(row: FlashRow, board: Board, verb: "flashed" | "recorded"): string[] {
   return [
     verb === "flashed"
       ? `flashed ${row.image}.uf2 to the ${row.half} half`
@@ -6347,7 +6482,7 @@ function describeRow(row: FlashRow, place: Place, verb: "flashed" | "recorded"):
     `  directory  ${row.directory}`,
     `  commit     ${row.commit}`,
     `  sha256     ${row.sha256}`,
-    `  log        ${join(place.firmwareRoot, FLASH_LOG_FILE)}`,
+    `  log        ${logPathOf(board)}`,
   ];
 }
 

@@ -290,6 +290,10 @@ or `config/homerow-mods.dtsi` alone, steps 1 thru 7 are sufficient. The left
 half is the central half, and ZMK processes the keymap on the central half. A
 change to `corne.conf` needs both halves.
 
+A move of the ZMK pin changes the ZMK code of both halves. Thus it needs a flash
+of both halves, with files of the same build. Never run the two halves on
+different ZMK commits. See [The fork of ZMK](#the-fork-of-zmk).
+
 "Restore Stock Settings" erases only the keymap changes of ZMK Studio. The
 Bluetooth profiles stay.
 
