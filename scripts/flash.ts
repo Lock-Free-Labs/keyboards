@@ -3,13 +3,13 @@
  * Flash one half or both halves of the wireless Sofle, and write down what each
  * half now runs.
  *
- * `scripts/get-firmware.ts` puts a build in `firmware/<date>-<short hash>/`.
+ * `scripts/get-firmware.ts sofle` puts a build in `firmware/sofle/<date>-<short hash>/`.
  * Before this script, a person copied a `.uf2` file to the `NICENANO` drive with
  * `cp`. Nothing on the disk recorded which file went to which half, and the
  * question "which firmware does each half run now?" had no answer.
  *
  * This script copies one firmware file to the `NICENANO` drive of one half. It
- * then adds one row to `firmware/flash-log.md`. The row holds the time, the
+ * then adds one row to `firmware/sofle/flash-log.md`. The row holds the time, the
  * half, the image, the build directory, the commit, and the SHA-256 of the
  * file. The last row of a half records the firmware that the half runs now.
  * A row is a record, not a proof. `--identify` gives the proof.
@@ -42,7 +42,7 @@
  *
  * `--identify` does not flash and does not add a row. It reads `CURRENT.UF2`
  * from the drive of a half in the bootloader, and it compares the bytes with
- * each image of each build in `firmware/`. The bytes on the chip are the proof.
+ * each image of each build in `firmware/sofle/`. The bytes on the chip are the proof.
  * It never writes a file, a row, or a byte to the drive. The bytes of
  * `CURRENT.UF2` stay in memory, because they can hold the first page of the
  * settings, and that page can hold Bluetooth bond keys. The read has a bound
@@ -50,14 +50,14 @@
  * the `--already-flashed` command that adds the correct row.
  *
  * Usage:
- *   scripts/flash.ts right                    Flash firmware/latest/sofle_right.uf2.
- *   scripts/flash.ts left                     Flash firmware/latest/sofle_left.uf2.
+ *   scripts/flash.ts right                    Flash firmware/sofle/latest/sofle_right.uf2.
+ *   scripts/flash.ts left                     Flash firmware/sofle/latest/sofle_left.uf2.
  *   scripts/flash.ts right --settings-reset   Flash settings_reset.uf2 to the right half.
  *   scripts/flash.ts left --settings-reset    Flash settings_reset.uf2 to the left half.
  *   scripts/flash.ts both                     Flash sofle_left.uf2 to the left half, then
  *                                             sofle_right.uf2 to the right half, from
- *                                             firmware/latest. No key press between them.
- *   scripts/flash.ts right --firmware DIR     Use a build other than firmware/latest.
+ *                                             firmware/sofle/latest. No key press between them.
+ *   scripts/flash.ts right --firmware DIR     Use a build other than firmware/sofle/latest.
  *   scripts/flash.ts both --firmware DIR      Flash both halves from that build.
  *   scripts/flash.ts right --already-flashed [--flashed-at TIME]
  *                                             Write a "by hand" row. Copy nothing.
@@ -112,7 +112,7 @@ import { fileURLToPath } from "node:url";
 import { runsAsEntryPoint } from "./firmware-test.ts";
 import { repoRoot, runChild } from "./keymap-image.ts";
 import {
-  FIRMWARE_ROOT,
+  firmwareDir,
   LATEST_LINK,
   MANIFEST_FILE,
   firmwareNames,
@@ -127,8 +127,8 @@ import {
   type FirmwareNamesOf,
 } from "./get-firmware.ts";
 
-/** This tool acts on the Sofle alone. */
-const FIRMWARE_DIR = FIRMWARE_ROOT;
+/** This tool acts on the Sofle alone, so its builds stand in `firmware/sofle/`. */
+const FIRMWARE_DIR = firmwareDir(SOFLE);
 
 /** The three names of the Sofle files. */
 const FIRMWARE_NAMES = firmwareNames(SOFLE);
@@ -167,7 +167,7 @@ export const FLASHED_AT_OPTION = "--flashed-at";
 /** The option that reads the bytes of a half in the bootloader and names the build that the half runs. */
 export const IDENTIFY_OPTION = "--identify";
 
-/** The name of the log, in the `firmware/` directory. */
+/** The name of the log, in the `firmware/sofle/` directory. */
 export const FLASH_LOG_FILE = "flash-log.md";
 
 /** Where macOS mounts each drive. */
@@ -252,7 +252,7 @@ export interface FlashRow {
   readonly time: string;
   readonly half: Half;
   readonly image: FirmwareName;
-  /** The build directory, relative to the `firmware/` directory. */
+  /** The build directory, relative to the `firmware/sofle/` directory. */
   readonly directory: string;
   /** 40 hex characters, or `no manifest`. */
   readonly commit: string;
@@ -638,7 +638,7 @@ const DATE_LENGTH = 10;
 /** A character that cannot stand in the name of a recorded directory: it breaks the table. */
 const UNSAFE_NAME = /[|`\r\n]/;
 
-/** A build directory: its real path and its name relative to `firmware/`. */
+/** A build directory: its real path and its name relative to `firmware/sofle/`. */
 interface BuildDir {
   readonly path: string;
   readonly name: string;
@@ -647,15 +647,15 @@ interface BuildDir {
 /**
  * Tell where the firmware of a command stands.
  *
- * A value with no slash is a name in `firmware/`. A value with a slash is a
+ * A value with no slash is a name in `firmware/sofle/`. A value with a slash is a
  * path from the working directory. The script resolves links, and the
  * recorded name is the real directory, never a link such as `latest`.
  *
  * @param value The `--firmware` value as typed, or null for `latest`.
  * @param place The world to act on.
- * @returns The real path of the directory and its name relative to `firmware/`.
+ * @returns The real path of the directory and its name relative to `firmware/sofle/`.
  * @throws Error When the directory does not exist, when it stands outside
- *   `firmware/`, or when its name cannot stand in the log.
+ *   `firmware/sofle/`, or when its name cannot stand in the log.
  */
 function resolveFirmwareDir(value: string | null, place: Place): BuildDir {
   const wanted =
@@ -841,7 +841,7 @@ const TEMP_RANDOM_BYTES = 6;
  * `parseFlashLog` accepts empty lines only at the end.
  *
  * The function never writes the log itself. It writes the new text to a
- * temporary file in `firmware/`, writes all bytes to the disk, and renames the
+ * temporary file in `firmware/sofle/`, writes all bytes to the disk, and renames the
  * file over the log. A rename replaces the log in one step. Thus a write that
  * fails leaves the log as it was, and the function removes the temporary file.
  * The new file gets the mode of the old log.
@@ -880,14 +880,14 @@ function appendRow(place: Place, row: FlashRow): void {
 
 /**
  * Stop when the script cannot write the log. The script writes a new log in
- * `firmware/` and renames it over the old log. The rename needs a writable
- * `firmware/`, thus the script tests `firmware/` always. The rename does not
+ * `firmware/sofle/` and renames it over the old log. The rename needs a writable
+ * `firmware/sofle/`, thus the script tests `firmware/sofle/` always. The rename does not
  * need a writable log. The script also tests the log when it exists, because a
  * read-only log tells that the log must not change. The test runs before the
  * drive wait, because a flash that the script cannot record must not happen.
  *
  * @param place The world to act on.
- * @throws Error When the user cannot write `firmware/`, or the log when it
+ * @throws Error When the user cannot write `firmware/sofle/`, or the log when it
  *   exists. The message names the path, gives the reason, and tells the person
  *   to make the path writable.
  */
@@ -956,7 +956,7 @@ interface CheckedFlash {
  * @throws Error When a file does not agree with its manifest or the manifest
  *   has no row for it, when the log does not parse, when the clock time is
  *   earlier than any row of the half of a flash, or when the script cannot
- *   write `firmware/` or the log.
+ *   write `firmware/sofle/` or the log.
  */
 function checkFlashes(commands: readonly FlashCommand[], dir: BuildDir, place: Place): CheckedFlash[] {
   const checked = commands.map((command) => ({ command, dir, file: chooseFile(dir.path, command.image) }));
@@ -1083,7 +1083,7 @@ async function copyAndRecord({ command, dir, file }: CheckedFlash, place: Place)
  *
  * The script stops before the drive wait and the copy when the file does not
  * agree with its manifest, when the log does not parse, when the script cannot
- * write `firmware/` or the log, or when the clock time is earlier than any row
+ * write `firmware/sofle/` or the log, or when the clock time is earlier than any row
  * of the same half. A flash never writes a row that stands before any row of
  * its half. The checks are those of `checkFlashes`, and the rest is
  * `copyAndRecord`: the lines that the script says, the copy, and the row.
@@ -1576,7 +1576,7 @@ function branchText(checkout: OtherCheckout): string {
 }
 
 /**
- * Warn when a half does not run `firmware/last-known-good`.
+ * Warn when a half does not run `firmware/sofle/last-known-good`.
  *
  * The SHA-256 of the file of the image in the link decides. A missing link
  * gives a warning too. The script cannot tell if a build works. The tests
@@ -1616,7 +1616,7 @@ function builtAtOf(dir: string): string | null {
 }
 
 /**
- * Find the file of an image in a link of `firmware/`, such as `latest`.
+ * Find the file of an image in a link of `firmware/sofle/`, such as `latest`.
  *
  * @param place The world to read.
  * @param linkName The name of the link.
@@ -1709,7 +1709,7 @@ function pinWarnings(place: Place, left: FlashRow | undefined, right: FlashRow |
   }
   if (pins.left.kind === "pin" && pins.right.kind === "pin" && pins.left.pin !== pins.right.pin) {
     warnings.push(
-      `The halves run different ZMK pins: the left half runs ${pins.left.pin.slice(0, ZMK_PIN_SHORT)} and the right half runs ${pins.right.pin.slice(0, ZMK_PIN_SHORT)}. NOTES.md says: "Never run the two halves on different ZMK commits." Flash both halves from one build.`,
+      `The halves run different ZMK pins: the left half runs ${pins.left.pin.slice(0, ZMK_PIN_SHORT)} and the right half runs ${pins.right.pin.slice(0, ZMK_PIN_SHORT)}. notes/sofle.md says: "Never run the two halves on different ZMK commits." Flash both halves from one build.`,
     );
   }
   return warnings;
@@ -1756,7 +1756,7 @@ interface Uf2Family {
   readonly owner: string;
 }
 
-/** Each image of `firmware/` carries the family ID of the nRF52840. */
+/** Each image of `firmware/sofle/` carries the family ID of the nRF52840. */
 const IMAGE_FAMILY: Uf2Family = { id: 0xada52840, owner: "an image of the nRF52840 has" };
 
 /**
@@ -1853,22 +1853,22 @@ interface BuildImage {
   readonly blocks: Uf2Blocks;
 }
 
-/** One real build directory of `firmware/`. */
+/** One real build directory of `firmware/sofle/`. */
 interface BuildEntry {
-  /** The name of the directory, relative to `firmware/`. */
+  /** The name of the directory, relative to `firmware/sofle/`. */
   readonly name: string;
-  /** The links of `firmware/` that point to the directory, sorted. */
+  /** The links of `firmware/sofle/` that point to the directory, sorted. */
   readonly links: string[];
   readonly images: BuildImage[];
 }
 
 /**
- * List the build directories of `firmware/` with their images, and the links
+ * List the build directories of `firmware/sofle/` with their images, and the links
  * that point to each one.
  *
  * A real directory with one or more `.uf2` files is a build. A link is never a
  * build of its own. A link names the build that it points to, when that build
- * stands in `firmware/`. Each `.uf2` file goes through `chooseFile`, thus a file
+ * stands in `firmware/sofle/`. Each `.uf2` file goes through `chooseFile`, thus a file
  * that disagrees with its manifest stops the tool.
  *
  * @param place The world to read.
@@ -2007,13 +2007,13 @@ function readWithLimits(path: string, timeoutMs: number): Promise<Buffer> {
 
 /**
  * Read `CURRENT.UF2` from the half in the bootloader, and name the builds of
- * `firmware/` whose images the half holds. The function never writes a file,
+ * `firmware/sofle/` whose images the half holds. The function never writes a file,
  * a row, or a byte to the drive. The read-back stays in memory.
  *
  * @param command The command.
  * @param place The world to act on.
  * @returns The lines, the warnings, and the exit code.
- * @throws Error When a file of `firmware/` does not agree with its manifest or
+ * @throws Error When a file of `firmware/sofle/` does not agree with its manifest or
  *   does not parse (the check comes before the wait for the drive), when no
  *   single open drive stands, when the drive has no `CURRENT.UF2`, when the
  *   read-back does not parse, when the read-back does not cover an image and
@@ -2216,7 +2216,7 @@ interface FakeBuild {
  * Write a fake build: three small `.uf2` files with different bytes, and a
  * `MANIFEST.md` with the true SHA-256 values.
  *
- * @param firmwareRoot The `firmware/` directory of the test.
+ * @param firmwareRoot The `firmware/sofle/` directory of the test.
  * @param name The name of the build directory.
  * @param commit The commit that the manifest names.
  * @param builtAt The `Built` value of the manifest.
@@ -2257,7 +2257,7 @@ function writeFakeBuild(
   return { name, dir, commit, bytes };
 }
 
-/** Make a link in the `firmware/` directory, as `latest` is. */
+/** Make a link in the `firmware/sofle/` directory, as `latest` is. */
 function writeLink(firmwareRoot: string, linkName: string, target: string): void {
   symlinkSync(target, join(firmwareRoot, linkName));
 }
@@ -2273,7 +2273,7 @@ const NO_MANIFEST_FILE_NAMES: Readonly<Record<FirmwareName, string>> = {
  * Write a build that has no `MANIFEST.md`: three small `.uf2` files with the
  * original file names of the artifact.
  *
- * @param firmwareRoot The `firmware/` directory of the test.
+ * @param firmwareRoot The `firmware/sofle/` directory of the test.
  * @param name The name of the build directory.
  * @param fileNames The file name of each image. The default is the set of `firmware/6ff5669/`.
  * @returns The facts of the build. Its commit is `no manifest`.
@@ -2540,7 +2540,7 @@ function testBlocksOf(file: Buffer): TestBlock[] {
  * starting at 0x26000, with payload bytes that differ between images and
  * between builds. `MANIFEST.md` holds the true SHA-256 values.
  *
- * @param firmwareRoot The `firmware/` directory of the test.
+ * @param firmwareRoot The `firmware/sofle/` directory of the test.
  * @param name The name of the build directory.
  * @param commit The commit that the manifest names.
  * @param seed A text that the payload bytes depend on. The default is the name
@@ -3082,15 +3082,15 @@ async function selfTest(): Promise<void> {
     // A stop happens before the wait, thus no half stands in for the drive.
     const outside = join(t.root, "outside");
     writeFakeBuild(outside, "build");
-    writeLink(t.firmwareRoot, "escape", join("..", "outside", "build"));
+    writeLink(t.firmwareRoot, "escape", join("..", "..", "outside", "build"));
     writeFakeBuild(t.firmwareRoot, "a|b");
     writeFakeBuild(t.firmwareRoot, "a`b");
     const logBefore = readFileSync(logPath, "utf8");
     const stops: ReadonlyArray<readonly [string, RegExp, string]> = [
-      [join("outside", "build"), /directory of firmware\//, "a path outside firmware/"],
-      ["escape", /directory of firmware\//, "a link that leaves firmware/"],
-      ["..", /directory of firmware\//, "the parent of firmware/"],
-      [".", /directory of firmware\//, "firmware/ itself"],
+      [join("outside", "build"), /directory of firmware\/sofle\//, "a path outside firmware/"],
+      ["escape", /directory of firmware\/sofle\//, "a link that leaves firmware/"],
+      ["..", /directory of firmware\/sofle\//, "the parent of firmware/"],
+      [".", /directory of firmware\/sofle\//, "firmware/ itself"],
       ["a|b", /a\|b/, "a name with a pipe"],
       ["a`b", /a`b/, "a name with a backtick"],
       ["not-there", /not-there/, "a name that does not exist"],
@@ -4739,11 +4739,11 @@ async function selfTest(): Promise<void> {
     assert.equal(pinWarnings(status(both.place)).length, 2, "two unknown pins give two warnings");
   });
 
-  // --- status warning 4: firmware/latest is newer than the build of a half -----
+  // --- status warning 4: firmware/sofle/latest is newer than the build of a half -----
   await withRoot(async (t) => {
     const older = writeFakeBuild(t.firmwareRoot, "2026-10-01-1111111", "1".repeat(40), "2026-10-01T10:00:00Z");
     const newer = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040", COMMIT_A, "2026-10-09T14:08:57Z");
-    const newerWarnings = (): string[] => status(t.place).warnings.filter((warning) => warning.includes("firmware/latest"));
+    const newerWarnings = (): string[] => status(t.place).warnings.filter((warning) => warning.includes("firmware/sofle/latest"));
     const bothHalves = (build: FakeBuild, overrides: Partial<FlashRow> = {}): void =>
       writeLog(t, [
         statusRow("left", build, "2026-10-09T20:00:00Z", { commit: COMMIT_A, ...overrides }),
@@ -4794,7 +4794,7 @@ async function selfTest(): Promise<void> {
     assert.match(skipped[0], /right half/, "the warning stays for the other half");
   });
 
-  // --- status warning 5: a half does not run firmware/last-known-good ---------
+  // --- status warning 5: a half does not run firmware/sofle/last-known-good ---------
   await withRoot(async (t) => {
     const good = writeFakeBuild(t.firmwareRoot, "2026-10-01-1111111", "1".repeat(40), "2026-10-01T10:00:00Z");
     const fresh = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
@@ -6075,7 +6075,7 @@ export interface RunResult {
 }
 
 /**
- * Build the real world: the `/Volumes` of macOS, the `firmware/` of this
+ * Build the real world: the `/Volumes` of macOS, the `firmware/sofle/` of this
  * checkout, the real clock, and git. The real `say` prints a line to standard
  * output at once.
  *

@@ -4,7 +4,7 @@
  *
  * A `.uf2` file holds no keymap that a person can read. It also holds no
  * commit hash of this repository. Thus the file alone cannot give the image.
- * The `MANIFEST.md` that `scripts/get-firmware.ts` writes beside each build
+ * The `MANIFEST.md` that `scripts/get-firmware.ts sofle` writes beside each build
  * gives the link. It holds the full commit hash and the SHA-256 of each
  * `.uf2` file. This script uses that link.
  *
@@ -20,14 +20,14 @@
  *
  * The script proves the commit. It never guesses. The lookup order:
  *   - `--commit REV`: git resolves REV. The script needs no firmware.
- *   - No argument: the directory `firmware/latest`.
+ *   - No argument: the directory `firmware/sofle/latest`.
  *   - A directory with a `MANIFEST.md`: the manifest names the commit. Each
  *     `.uf2` file in the directory must have a SHA-256 that the manifest holds.
  *   - A directory with no manifest: the name of the directory must start with
  *     a commit hash, such as `2d3502e-vendor`. Git must know that hash.
  *   - A `.uf2` file: the manifest in the same directory decides. If the
  *     directory has no manifest, the script looks for the SHA-256 of the file in
- *     every `firmware/*\/MANIFEST.md`. Builds of different commits can share a
+ *     every `firmware/sofle/*\/MANIFEST.md`. Builds of different commits can share a
  *     file. The script then accepts the match only if each commit holds the
  *     same `config/sofle.keymap` and the same local files that it includes.
  *     The file must be the file of the central half at its commit. ZMK compiles
@@ -44,8 +44,8 @@
  * current directory.
  *
  * Usage:
- *   scripts/keymap-image.ts                              Show firmware/latest.
- *   scripts/keymap-image.ts firmware/2026-10-02-c588d45  Show a firmware directory.
+ *   scripts/keymap-image.ts                              Show firmware/sofle/latest.
+ *   scripts/keymap-image.ts firmware/sofle/2026-10-02-c588d45  Show a firmware directory.
  *   scripts/keymap-image.ts ~/Downloads/sofle_right.uf2  Show the .uf2 file of the central half, in a different directory.
  *   scripts/keymap-image.ts --commit 6ff5669             Show any commit. No firmware is needed.
  *   scripts/keymap-image.ts --layer NavNum               Show one layer only. Repeat the option for more layers.
@@ -100,7 +100,7 @@ import { fileURLToPath } from "node:url";
 
 import { parseKconfig, runsAsEntryPoint, YAML_TO_JSON } from "./firmware-test.ts";
 import {
-  FIRMWARE_ROOT,
+  firmwareDir,
   LATEST_LINK,
   MANIFEST_FILE,
   firmwareNames,
@@ -113,8 +113,8 @@ import {
   type Manifest,
 } from "./get-firmware.ts";
 
-/** This tool acts on the Sofle alone. */
-const FIRMWARE_DIR = FIRMWARE_ROOT;
+/** This tool acts on the Sofle alone, so its builds stand in `firmware/sofle/`. */
+const FIRMWARE_DIR = firmwareDir(SOFLE);
 
 /** The three names of the Sofle files. */
 const FIRMWARE_NAMES = firmwareNames(SOFLE);
@@ -388,7 +388,7 @@ export function runChild(command: string, args: readonly string[], options: Chil
  * @throws NoKeymap When the input names no keymap that the function can prove.
  *   A `.uf2` file that holds no keymap is one such case.
  * @throws Error When the input is not usable: a path that does not exist, a
- *   file that is not a `.uf2` file, or a missing `firmware/latest`.
+ *   file that is not a `.uf2` file, or a missing `firmware/sofle/latest`.
  */
 export function findKeymap(target: Target, root: string): Found {
   const realRoot = realpathSync(root);
@@ -405,7 +405,7 @@ export function findKeymap(target: Target, root: string): Found {
       const link = join(realRoot, FIRMWARE_DIR, LATEST_LINK);
       if (!existsSync(link)) {
         throw new Error(
-          `${link} does not exist. Run scripts/get-firmware.ts first, or name a firmware directory or a ${FIRMWARE_SUFFIX} file.`,
+          `${link} does not exist. Run scripts/get-firmware.ts sofle first, or name a firmware directory or a ${FIRMWARE_SUFFIX} file.`,
         );
       }
       return fromExistingPath(realpathSync(link), realRoot);
@@ -2182,7 +2182,7 @@ function testFindKeymap(f: Fixture): void {
 
 /** Test `shown` and `describe` against the fixture. */
 function testDescribe(f: Fixture): void {
-  assert.equal(shown(join(f.builds.c1, MANIFEST_FILE), f.root), `firmware/2026-01-01-${shortSha(f.c1)}/MANIFEST.md`);
+  assert.equal(shown(join(f.builds.c1, MANIFEST_FILE), f.root), `firmware/sofle/2026-01-01-${shortSha(f.c1)}/MANIFEST.md`);
   const outside = join(outsideDir(f, "shown"), "a.uf2");
   assert.equal(shown(outside, f.root), outside);
   assert.equal(shown(f.root, f.root), f.root);
@@ -2202,7 +2202,7 @@ function testDescribe(f: Fixture): void {
   // The route is a manifest.
   assert.deepEqual(describe(findKeymap({ kind: "latest" }, f.root), f.root, subjects), [
     `commit  ${shortSha(f.c3)}  third subject`,
-    `route   manifest firmware/2026-01-03-${shortSha(f.c3)}/MANIFEST.md`,
+    `route   manifest firmware/sofle/2026-01-03-${shortSha(f.c3)}/MANIFEST.md`,
   ]);
 
   // The route is a SHA-256 with two commits.
@@ -2212,8 +2212,8 @@ function testDescribe(f: Fixture): void {
     `commit  ${shortSha(f.c1)}  first subject`,
     `commit  ${shortSha(f.c2)}  second subject`,
     "note    these commits hold the same config/sofle.keymap",
-    `route   SHA-256 ${sha256Hex("left 1")} of ${left}, in firmware/2026-01-01-${shortSha(f.c1)}/MANIFEST.md, ` +
-      `firmware/2026-01-02-${shortSha(f.c2)}/MANIFEST.md`,
+    `route   SHA-256 ${sha256Hex("left 1")} of ${left}, in firmware/sofle/2026-01-01-${shortSha(f.c1)}/MANIFEST.md, ` +
+      `firmware/sofle/2026-01-02-${shortSha(f.c2)}/MANIFEST.md`,
   ]);
 
   // The route is a directory name.
@@ -2480,12 +2480,12 @@ function testWholeRuns(f: Fixture): void {
   const oldLayers = layersOf(f.root, f.c1, labelMap);
   const callsOf = (run: WholeRun, tool: string): string[] => run.log.filter((line) => line.startsWith(`${tool} `));
 
-  // W1: no argument shows firmware/latest, from any directory.
+  // W1: no argument shows firmware/sofle/latest, from any directory.
   const w1 = wholeRun(f, [], { cwd: outsideDir(f, "w1") });
   assert.equal(w1.status, 0, w1.stderr);
   const w1Lines = w1.stdout.split("\n");
   assert.ok(w1Lines.includes(`commit  ${shortSha(f.c3)}  c3`), w1.stdout);
-  assert.ok(w1Lines.includes(`route   manifest firmware/2026-01-03-${shortSha(f.c3)}/MANIFEST.md`), w1.stdout);
+  assert.ok(w1Lines.includes(`route   manifest firmware/sofle/2026-01-03-${shortSha(f.c3)}/MANIFEST.md`), w1.stdout);
   const w1Rsvg = callsOf(w1, "rsvg-convert");
   assert.equal(w1Rsvg.length, 1);
   assert.match(w1Rsvg[0], new RegExp(`-b ${PNG_BACKGROUND} -w ${PNG_WIDTH}`));
