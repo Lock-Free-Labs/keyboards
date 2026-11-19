@@ -304,8 +304,8 @@ export interface Move {
 
 /** What one run asks for. */
 export interface RunOptions {
-  /** The checkouts to read, and to change for a bump. */
-  readonly keyboards: readonly Keyboard[];
+  /** The checkout to read, and to change for a bump. */
+  readonly checkout: string;
   /** The branch of the fork whose head is the new pin. */
   readonly branch: string;
   /** Where git reads the fork. The command line always gives `FORK_URL`. A test gives a local repository. */
@@ -844,7 +844,7 @@ function counted(count: number, noun: string): string {
  */
 export function check(options: RunOptions): Report {
   const hash = resolveBranch(options.forkUrl, options.branch);
-  const plans = options.keyboards.map((keyboard) => planKeyboard(keyboard, hash));
+  const plans: KeyboardPlan[] = [];
   const stale = plans.flatMap((plan) =>
     plan.files
       .filter(changes)
@@ -928,7 +928,7 @@ function writeAtomically(path: string, text: string): void {
 export function bump(options: RunOptions): Report {
   const hash = resolveBranch(options.forkUrl, options.branch);
   const head = `${hash}, the head of ${options.branch} of ${options.forkUrl}`;
-  const plans = options.keyboards.map((keyboard) => planKeyboard(keyboard, hash));
+  const plans: KeyboardPlan[] = [];
   const changed = plans.flatMap((plan) => plan.files.filter(changes));
   if (changed.length === 0) return { code: EXIT_DONE, lines: [`Each pin is at ${head}. Nothing changed.`] };
 
@@ -1209,7 +1209,7 @@ function workflow(ref: string, owner: string = FORK_OWNER): string {
     "    steps:",
     "      - uses: actions/checkout@v4",
     "      - name: Test",
-    "        run: npx --yes tsx scripts/zmk-test.ts --self-test",
+    "        run: npx --yes tsx scripts/firmware-test.ts --self-test",
     "",
     "  # This job waits for no other job.",
     "  build:",
@@ -1619,30 +1619,27 @@ function selfTest(): void {
     }
     assert.equal(repositoryState(decoy), decoyBefore, "no git call reached the decoy");
 
-    // --- The whole run. Each case gets checkouts of its own. ---
-    const scenario = (corneSource: readonly [string, string], sofleSource: readonly [string, string], branch: string = "main") => {
-      const corneDir = makeCheckout("corne", ...corneSource);
-      const sofleDir = makeCheckout("sofle", ...sofleSource);
-      checkouts.push(corneDir, sofleDir);
-      const options: RunOptions = {
-        keyboards: keyboardsOf("/nowhere", corneDir, sofleDir),
-        branch,
-        forkUrl: fork.url,
-      };
-      return { corneDir, sofleDir, options };
+    // --- The whole run. Each case gets a checkout of its own. ---
+    // One checkout holds the two places: `config/west.yml` and the workflow.
+    const scenario = (source: readonly [string, string], branch: string = "main") => {
+      const dir = makeCheckout("repository", ...source);
+      checkouts.push(dir);
+      const options: RunOptions = { checkout: dir, branch, forkUrl: fork.url };
+      return { dir, options };
     };
     try {
-      // A bump moves all four places to the head, and a second bump changes nothing.
-      const ahead = scenario([corneWest(fork.second), workflow(fork.second)], [sofleWest(fork.first), workflow(fork.first)]);
+      // A bump moves the two places to the head, and a second bump changes nothing.
+      const ahead = scenario([corneWest(fork.first), workflow(fork.second)]);
       const stale = check(ahead.options);
       assert.equal(stale.code, EXIT_STALE, "the check finds the stale pins");
-      assert.equal(stale.lines.filter((line) => line.includes(`not ${shortRef(fork.third)}`)).length, 4, "the check names each of the four places");
-      const before = [filesOf(ahead.corneDir), filesOf(ahead.sofleDir)];
+      assert.equal(stale.lines.filter((line) => line.includes(`not ${shortRef(fork.third)}`)).length, 2, "the check names each of the two places");
+      assert.ok(stale.lines.some((line) => line.startsWith(join(ahead.dir, WEST_FILE))), "the check reads config/west.yml of the checkout");
+      assert.ok(stale.lines.some((line) => line.startsWith(join(ahead.dir, WORKFLOW_FILE))), "the check reads the workflow of the checkout");
+      const before = filesOf(ahead.dir);
       const done = bump(ahead.options);
       assert.equal(done.code, EXIT_DONE, "the bump is done");
-      assert.deepEqual(filesOf(ahead.corneDir), [corneWest(fork.third), workflow(fork.third)], "the Corne files");
-      assert.deepEqual(filesOf(ahead.sofleDir), [sofleWest(fork.third), workflow(fork.third)], "the Sofle files");
-      assert.equal(done.lines.filter((line) => line.includes(`→ ${shortRef(fork.third)}`)).length, 4, "a line for each change");
+      assert.deepEqual(filesOf(ahead.dir), [corneWest(fork.third), workflow(fork.third)], "the two files");
+      assert.equal(done.lines.filter((line) => line.includes(`→ ${shortRef(fork.third)}`)).length, 2, "a line for each change");
       assert.ok(done.lines.some((line) => line.includes(fork.third)), "the summary names the full hash");
       assert.ok(done.lines.some((line) => /flash both halves/i.test(line)), "the next steps name the flash of both halves");
       assert.ok(
@@ -1650,58 +1647,64 @@ function selfTest(): void {
         "the next steps name the command that flashes both halves of the Sofle, and its order",
       );
       assert.ok(!done.lines.some((line) => /right half[^.]*first/i.test(line)), "the next steps give no right-first order");
-      assert.notDeepEqual([filesOf(ahead.corneDir), filesOf(ahead.sofleDir)], before, "the files changed");
+      assert.ok(done.lines.some((line) => /commit and push this repository/.test(line)), "the next steps name this repository");
+      assert.ok(!done.lines.some((line) => /zmk-config/.test(line)), "the output names no child repository");
+      assert.notDeepEqual(filesOf(ahead.dir), before, "the files changed");
+      assert.deepEqual(
+        fixtureGit(ahead.dir, ["diff", "--name-only"]).split("\n"),
+        [WORKFLOW_FILE, WEST_FILE].sort(),
+        "the bump changed the two places and no other file",
+      );
       assert.equal(check(ahead.options).code, EXIT_DONE, "the check passes after the bump");
-      fixtureGit(ahead.corneDir, ["commit", "-q", "-a", "-m", "bump"]);
-      fixtureGit(ahead.sofleDir, ["commit", "-q", "-a", "-m", "bump"]);
+      fixtureGit(ahead.dir, ["commit", "-q", "-a", "-m", "bump"]);
       const again = bump(ahead.options);
       assert.equal(again.code, EXIT_DONE, "a second bump is done");
       assert.ok(again.lines.some((line) => /Nothing changed/.test(line)), "a second bump changes nothing");
 
       // A branch pin that a squash merge left behind gives a note, not a refusal.
-      const squashed = scenario([corneWest(fork.second), workflow(fork.second)], [sofleWest("side"), workflow("side")]);
+      const squashed = scenario([sofleWest("side"), workflow("side")]);
       const noted = bump(squashed.options);
       assert.equal(noted.code, EXIT_DONE, "a diverged pin is no refusal");
       assert.ok(noted.lines.some((line) => line.startsWith("note:") && line.includes("side") && /squash merge/.test(line)), "the note names the old pin");
-      assert.deepEqual(filesOf(squashed.sofleDir), [sofleWest(fork.third), workflow(fork.third)], "the Sofle moved");
+      assert.deepEqual(filesOf(squashed.dir), [sofleWest(fork.third), workflow(fork.third)], "the files moved");
 
-      // MUTATION: each refusal leaves every file of both checkouts as it was.
+      // MUTATION: each refusal leaves each file of the checkout as it was.
       const refusals: readonly [string, ReturnType<typeof scenario>, RegExp][] = [
         [
           "a move backward",
-          scenario([corneWest(fork.second), workflow(fork.second)], [sofleWest(fork.first), workflow(fork.first)], "old"),
+          scenario([corneWest(fork.second), workflow(fork.second)], "old"),
           /goes backward: .* drops 1 commit/,
         ],
         [
           "a tag pin that goes backward",
-          scenario([corneWest("pin-third"), workflow("pin-third")], [sofleWest(fork.first), workflow(fork.first)], "a/main"),
+          scenario([corneWest("pin-third"), workflow("pin-third")], "a/main"),
           /goes backward: .* drops 1 commit of pin-third/,
         ],
         [
           "a pin of upstream ZMK",
-          scenario([corneWest(fork.second), workflow(fork.second)], [sofleWest(fork.first, "zmkfirmware"), workflow(fork.first, "zmkfirmware")]),
-          /zmk-config-sofle: .*not from the fork/,
+          scenario([sofleWest(fork.first, "zmkfirmware"), workflow(fork.first, "zmkfirmware")]),
+          /not from the fork/,
         ],
         [
           "a branch that the fork does not hold",
-          scenario([corneWest(fork.second), workflow(fork.second)], [sofleWest(fork.first), workflow(fork.first)], "absent"),
+          scenario([corneWest(fork.second), workflow(fork.second)], "absent"),
           /has no branch absent/,
         ],
       ];
       for (const [name, refused, message] of refusals) {
-        const was = [filesOf(refused.corneDir), filesOf(refused.sofleDir)];
+        const was = filesOf(refused.dir);
         assert.throws(() => bump(refused.options), message, name);
-        assert.deepEqual([filesOf(refused.corneDir), filesOf(refused.sofleDir)], was, `${name} changes no file`);
+        assert.deepEqual(filesOf(refused.dir), was, `${name} changes no file`);
       }
 
       // A failed fetch of an old pin that goes backward stops the run and writes no file.
-      const offline = scenario([corneWest(fork.third), workflow(fork.third)], [sofleWest(fork.third), workflow(fork.third)], "a/main");
-      const offlineWas = [filesOf(offline.corneDir), filesOf(offline.sofleDir)];
+      const offline = scenario([corneWest(fork.third), workflow(fork.third)], "a/main");
+      const offlineWas = filesOf(offline.dir);
       assert.throws(() => withFailingFetch(fork.third, () => bump(offline.options)), /could not fetch the old pin/, "a failed fetch of an old pin");
-      assert.deepEqual([filesOf(offline.corneDir), filesOf(offline.sofleDir)], offlineWas, "a failed fetch changes no file");
+      assert.deepEqual(filesOf(offline.dir), offlineWas, "a failed fetch changes no file");
 
       // Two old pins that both go backward give one sentence, not two that run together.
-      const twice = scenario([corneWest(fork.third), workflow(fork.third)], [sofleWest(fork.second), workflow(fork.second)], "old");
+      const twice = scenario([corneWest(fork.third), workflow(fork.second)], "old");
       assert.throws(
         () => bump(twice.options),
         (error: unknown) => {
@@ -1717,35 +1720,34 @@ function selfTest(): void {
         "two moves backward",
       );
 
-      const dirtyRun = scenario([corneWest(fork.second), workflow(fork.second)], [sofleWest(fork.first), workflow(fork.first)]);
-      writeFileSync(join(dirtyRun.corneDir, WEST_FILE), `${corneWest(fork.second)}# work in progress\n`);
-      const dirtyWas = [filesOf(dirtyRun.corneDir), filesOf(dirtyRun.sofleDir)];
+      const dirtyRun = scenario([corneWest(fork.second), workflow(fork.second)]);
+      writeFileSync(join(dirtyRun.dir, WEST_FILE), `${corneWest(fork.second)}# work in progress\n`);
+      const dirtyWas = filesOf(dirtyRun.dir);
       assert.throws(() => bump(dirtyRun.options), /not committed: .*config\/west\.yml/, "a file with changes that are not committed");
-      assert.deepEqual([filesOf(dirtyRun.corneDir), filesOf(dirtyRun.sofleDir)], dirtyWas, "a dirty checkout changes no file");
+      assert.deepEqual(filesOf(dirtyRun.dir), dirtyWas, "a dirty checkout changes no file");
 
       // A checkout below the top of its repository reads as clean in `git status`, so the run refuses it.
       const belowTop = freshDir("below-top");
-      const belowSofle = makeCheckout("sofle", sofleWest(fork.first), workflow(fork.first));
-      checkouts.push(belowTop, belowSofle);
+      checkouts.push(belowTop);
       fixtureGit(belowTop, ["init", "-q"]);
       commitFile(belowTop, join("sub", WEST_FILE), corneWest(fork.second), "west");
       commitFile(belowTop, join("sub", WORKFLOW_FILE), workflow(fork.second), "workflow");
-      const belowCorne = join(belowTop, "sub");
-      writeFileSync(join(belowCorne, WEST_FILE), `${corneWest(fork.second)}# work in progress\n`);
-      const belowWas = [filesOf(belowCorne), filesOf(belowSofle)];
-      const belowOptions: RunOptions = { keyboards: keyboardsOf("/nowhere", belowCorne, belowSofle), branch: "main", forkUrl: fork.url };
+      const below = join(belowTop, "sub");
+      writeFileSync(join(below, WEST_FILE), `${corneWest(fork.second)}# work in progress\n`);
+      const belowWas = filesOf(below);
+      const belowOptions: RunOptions = { checkout: below, branch: "main", forkUrl: fork.url };
       assert.throws(() => bump(belowOptions), /is not the top of a git checkout/, "a checkout below the top of its repository");
-      assert.deepEqual([filesOf(belowCorne), filesOf(belowSofle)], belowWas, "a checkout below the top changes no file");
+      assert.deepEqual(filesOf(below), belowWas, "a checkout below the top changes no file");
 
-      const absent = scenario([corneWest(fork.second), workflow(fork.second)], [sofleWest(fork.first), workflow(fork.first)]);
-      rmSync(join(absent.sofleDir, WORKFLOW_FILE));
-      assert.throws(() => bump(absent.options), /zmk-config-sofle: .*build\.yml is absent/, "an absent file");
-      assert.deepEqual(filesOf(absent.corneDir), [corneWest(fork.second), workflow(fork.second)], "an absent file changes no file");
+      const absent = scenario([corneWest(fork.second), workflow(fork.second)]);
+      rmSync(join(absent.dir, WORKFLOW_FILE));
+      assert.throws(() => bump(absent.options), /build\.yml is absent/, "an absent file");
+      assert.equal(readFileSync(join(absent.dir, WEST_FILE), "utf8"), corneWest(fork.second), "an absent file changes no file");
 
       // A write that fails names each file that the run wrote before it, so exit 2 does not hide a partial bump.
-      const failLate = scenario([corneWest(fork.second), workflow(fork.second)], [sofleWest(fork.first), workflow(fork.first)]);
-      const lateDirectory = join(failLate.sofleDir, ".github", "workflows");
-      const lateFile = join(failLate.sofleDir, WORKFLOW_FILE);
+      const failLate = scenario([corneWest(fork.first), workflow(fork.first)]);
+      const lateDirectory = join(failLate.dir, ".github", "workflows");
+      const lateFile = join(failLate.dir, WORKFLOW_FILE);
       chmodSync(lateDirectory, 0o555);
       try {
         assert.throws(
@@ -1755,23 +1757,21 @@ function selfTest(): void {
             assert.ok(words.includes(`the write of ${lateFile} failed`), "the message names the failed write");
             const wrote = words.slice(words.indexOf("The script wrote "));
             assert.ok(wrote.startsWith("The script wrote "), "the message says what the script wrote");
-            assert.ok(!wrote.startsWith("The script wrote no file"), "the script wrote three files");
-            const written = [join(failLate.corneDir, WEST_FILE), join(failLate.corneDir, WORKFLOW_FILE), join(failLate.sofleDir, WEST_FILE)];
-            assert.equal(wrote, `The script wrote ${written.join(", ")}`, "the message names the three files, in order, and not the failed one");
+            assert.ok(!wrote.startsWith("The script wrote no file"), "the script wrote one file");
+            assert.equal(wrote, `The script wrote ${join(failLate.dir, WEST_FILE)}`, "the message names the file that the run wrote, and not the failed one");
             return true;
           },
-          "a write that fails after three writes",
+          "a write that fails after one write",
         );
       } finally {
         chmodSync(lateDirectory, 0o755);
       }
-      assert.deepEqual(filesOf(failLate.corneDir), [corneWest(fork.third), workflow(fork.third)], "the Corne keeps the files that the run wrote");
-      assert.deepEqual(filesOf(failLate.sofleDir), [sofleWest(fork.third), workflow(fork.first)], "the Sofle workflow keeps its old text");
+      assert.deepEqual(filesOf(failLate.dir), [corneWest(fork.third), workflow(fork.first)], "the checkout keeps the file that the run wrote, and the workflow keeps its old text");
 
-      const failFirst = scenario([corneWest(fork.second), workflow(fork.second)], [sofleWest(fork.first), workflow(fork.first)]);
-      const firstDirectory = join(failFirst.corneDir, "config");
-      const firstFile = join(failFirst.corneDir, WEST_FILE);
-      const firstWas = [filesOf(failFirst.corneDir), filesOf(failFirst.sofleDir)];
+      const failFirst = scenario([corneWest(fork.first), workflow(fork.first)]);
+      const firstDirectory = join(failFirst.dir, "config");
+      const firstFile = join(failFirst.dir, WEST_FILE);
+      const firstWas = filesOf(failFirst.dir);
       chmodSync(firstDirectory, 0o555);
       try {
         assert.throws(
@@ -1787,24 +1787,28 @@ function selfTest(): void {
       } finally {
         chmodSync(firstDirectory, 0o755);
       }
-      assert.deepEqual([filesOf(failFirst.corneDir), filesOf(failFirst.sofleDir)], firstWas, "a first write that fails changes no file");
+      assert.deepEqual(filesOf(failFirst.dir), firstWas, "a first write that fails changes no file");
     } finally {
       for (const dir of checkouts) rmSync(dir, { recursive: true, force: true });
     }
   });
 
   // --- The command line. ---
-  assert.deepEqual(parseArguments([]), { mode: BUMP_MODE, branch: undefined, root: undefined, corne: undefined, sofle: undefined }, "no argument means a bump");
+  assert.deepEqual(parseArguments([]), { mode: BUMP_MODE, branch: undefined, root: undefined }, "no argument means a bump");
   assert.deepEqual(
-    parseArguments([BRANCH_OPTION, "fix", CHECK_MODE, ROOT_OPTION, "/r", CORNE_OPTION, "/c", SOFLE_OPTION, "/s"]),
-    { mode: CHECK_MODE, branch: "fix", root: "/r", corne: "/c", sofle: "/s" },
+    parseArguments([BRANCH_OPTION, "fix", CHECK_MODE, ROOT_OPTION, "/r"]),
+    { mode: CHECK_MODE, branch: "fix", root: "/r" },
     "each option, with the mode between them",
   );
   assert.equal(parseArguments([SELF_TEST_MODE]).mode, SELF_TEST_MODE, "the self-test mode");
   const usageErrors: readonly [string, RegExp, readonly string[]][] = [
     ["a value is missing", /--branch takes a value/, [BRANCH_OPTION]],
     ["a value is an option", /--root takes a value/, [ROOT_OPTION, CHECK_MODE]],
-    ["an option stands twice", /--sofle stands twice/, [SOFLE_OPTION, "/a", SOFLE_OPTION, "/b"]],
+    ["an option stands twice", /--root stands twice/, [ROOT_OPTION, "/a", ROOT_OPTION, "/b"]],
+    ["--corne is no option", /--corne is no option of this script/, [CHECK_MODE, "--corne", "/c"]],
+    ["--sofle is no option", /--sofle is no option of this script/, [CHECK_MODE, "--sofle", "/s"]],
+    ["--corne first is no mode", /--corne is no mode and no option/, ["--corne", "/c", CHECK_MODE]],
+    ["--sofle first is no mode", /--sofle is no mode and no option/, ["--sofle", "/s", CHECK_MODE]],
     ["a word follows no option", /stray follows no option/, ["stray"]],
     ["a second mode", /--check is a second mode, and --bump is the mode already/, [BUMP_MODE, CHECK_MODE]],
     ["an unknown option after the mode", /--brnach is no option of this script/, [CHECK_MODE, "--brnach"]],
@@ -1813,12 +1817,18 @@ function selfTest(): void {
   for (const [name, message, args] of usageErrors) {
     assert.throws(() => parseArguments(args), message, name);
   }
-  assert.deepEqual(
-    keyboardsOf("/root", undefined, undefined).map((keyboard) => keyboard.dir),
-    ["/root/zmk-config-corne", "/root/zmk-config-sofle"],
-    "the checkouts below the root",
-  );
-  assert.equal(keyboardsOf("/root", undefined, "/elsewhere/sofle")[1].dir, "/elsewhere/sofle", "--sofle replaces the checkout");
+  // The script stops with exit code 2 on --corne and on --sofle, before it
+  // reads a file or the network. The child gets no `GIT_` variable.
+  const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  for (const option of ["--corne", "--sofle"]) {
+    const ran = spawnSync(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), CHECK_MODE, option, "/nowhere"], {
+      encoding: "utf8",
+      timeout: 60_000,
+      env: cleanEnv,
+    });
+    assert.equal(ran.status, EXIT_BROKEN, `${option} stops the run with exit code 2`);
+    assert.match(ran.stderr, new RegExp(`${option} is no option of this script`), `${option} is an unknown option`);
+  }
   assert.equal(failureReport(new Error("words"), false), "words", "a failure gives its words");
   assert.match(failureReport("text", false), /is not an Error/, "a thrown value that is not an Error");
   assert.equal(runsAsEntryPoint("/a", "/b", (path) => path), false, "two files");
@@ -1859,7 +1869,7 @@ function main(): void {
     const here = resolve(dirname(fileURLToPath(import.meta.url)), "..");
     const root = given.root !== undefined ? resolve(given.root) : here;
     const options: RunOptions = {
-      keyboards: keyboardsOf(root, given.corne, given.sofle),
+      checkout: root,
       branch: given.branch ?? DEFAULT_BRANCH,
       forkUrl: FORK_URL,
     };
