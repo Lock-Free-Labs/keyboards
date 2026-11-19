@@ -1952,14 +1952,20 @@ function selfTest(): void {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, text);
   };
+  // A keyboard whose positions come from one file: the keymap and the test keymap both include it.
+  const writeGoodKeyboard = (root: string, name: string, test = "", keymap = ""): void => {
+    touch(join(root, "config", `${name}-homerow-mods.dtsi`), "#include \"homerow-mods.dtsi\"\n");
+    touch(join(root, "config", `${name}.keymap`), `${keymap}#include "${name}-homerow-mods.dtsi"\n`);
+    touch(join(root, "tests", "keyboards", name, HRM_KEYMAP_NAME), `${test}#include "../../../config/${name}-homerow-mods.dtsi"\n`);
+  };
   const hrmRoot = uniqueTempDir();
   try {
     const t = join(hrmRoot, "tests");
     touch(join(t, "hrm-a", SNAPSHOT_MARKER));
     touch(join(t, "hrm-b", SNAPSHOT_MARKER));
     touch(join(t, "tps43-x", SNAPSHOT_MARKER));
-    touch(join(t, "keyboards", "sofle", HRM_KEYMAP_NAME));
-    touch(join(t, "keyboards", "corne", HRM_KEYMAP_NAME));
+    writeGoodKeyboard(hrmRoot, "sofle");
+    writeGoodKeyboard(hrmRoot, "corne");
     touch(join(t, "keyboards", "no-keymap", "readme.txt"));
     assert.deepEqual(discoverKeyboards(t), ["corne", "sofle"], "the keyboards are the sorted directories that hold the keymap");
     const everyCase = discoverCases(t);
@@ -1969,6 +1975,30 @@ function selfTest(): void {
       [],
       "a run with no hrm case needs no keyboard",
     );
+
+    // The positions must come from the one file of the keyboard.
+    const hrmCases = discoverCases(t).filter((testCase) => isHrmCase(testCase.name));
+    const testKeymap = join(t, "keyboards", "sofle", HRM_KEYMAP_NAME);
+    const keymap = join(hrmRoot, "config", "sofle.keymap");
+    const keymapGuardRoot = (): string[] => keyboardsFor(t, hrmCases);
+    writeGoodKeyboard(hrmRoot, "sofle", "#define HRM_RIGHT_HAND 6 7\n");
+    assert.throws(keymapGuardRoot, (error: Error) => error.message.includes(testKeymap), "a test keymap that defines a position fails");
+    writeGoodKeyboard(hrmRoot, "sofle", "", "#define HRM_THUMBS 50\n");
+    assert.throws(keymapGuardRoot, (error: Error) => error.message.includes(keymap), "a keymap that defines a position fails");
+    writeGoodKeyboard(hrmRoot, "sofle");
+    touch(testKeymap, '#include "../../../config/homerow-mods.dtsi"\n');
+    assert.throws(keymapGuardRoot, (error: Error) => error.message.includes(testKeymap), "a test keymap that includes the shared nodes directly fails");
+    writeGoodKeyboard(hrmRoot, "sofle");
+    touch(keymap, '#include "homerow-mods.dtsi"\n');
+    assert.throws(keymapGuardRoot, (error: Error) => error.message.includes(keymap), "a keymap that includes the shared nodes directly fails");
+    writeGoodKeyboard(hrmRoot, "sofle");
+    rmSync(join(hrmRoot, "config", "sofle-homerow-mods.dtsi"));
+    assert.throws(keymapGuardRoot, /sofle-homerow-mods\.dtsi/, "a missing file of positions fails");
+    writeGoodKeyboard(hrmRoot, "sofle");
+    rmSync(keymap);
+    assert.throws(keymapGuardRoot, /sofle\.keymap/, "a missing keymap fails");
+    writeGoodKeyboard(hrmRoot, "sofle");
+    assert.deepEqual(keymapGuardRoot(), ["corne", "sofle"], "the good tree passes the guard");
 
     touch(join(t, "keyboards", "Bad Name", HRM_KEYMAP_NAME));
     assert.throws(() => discoverKeyboards(t), /Bad Name/, "a keyboard name with a bad character fails");
@@ -1988,6 +2018,15 @@ function selfTest(): void {
   } finally {
     rmSync(hrmRoot, { recursive: true, force: true });
   }
+
+  // The real repository takes its key positions from one file for each keyboard.
+  const realRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const realTests = join(realRoot, TESTS_DIR);
+  assert.deepEqual(
+    keyboardsFor(realTests, discoverCases(realTests).filter((testCase) => isHrmCase(testCase.name))),
+    ["corne", "sofle"],
+    "the real repository passes the guard of the key positions",
+  );
 
   // The keyboard that accepts.
   assert.equal(acceptingKeyboard(["corne", "sofle"], true), "corne", "the first keyboard accepts");
