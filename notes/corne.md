@@ -657,9 +657,9 @@ output starts with `0222908`.
 
 ## Related repositories
 
-Two separate repositories stand in `~/code/keyboards` beside the files of this
-repository: `qmk_firmware` and `vial-qmk`. Neither one holds a keymap of mine
-for the Corne. `qmk_firmware` has only the `default` crkbd keymap. `vial-qmk`
-has the `vial` and `vial5col` crkbd keymaps that Vial ships. The wireless Corne
-uses the ZMK files of this repository only. The wireless Sofle uses the same
-files. See [`sofle.md`](sofle.md).
+One separate repository stands in `~/code/keyboards` beside the files of this
+repository: `vial-qmk`, the fork of Vial that builds the wired keyboards. It
+holds no keymap of mine for the wireless Corne. It has the `vial` and
+`vial5col` crkbd keymaps that Vial ships, for the wired Corne. The wireless
+Corne uses the ZMK files of this repository only. The wireless Sofle uses the
+same files. See [`sofle.md`](sofle.md).
