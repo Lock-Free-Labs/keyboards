@@ -935,7 +935,8 @@ export function bump(options: RunOptions): Report {
       `Each pin is at ${head} now.`,
       "Next: commit and push this repository, and get a green build.",
       "Then flash both halves of each keyboard from one build. " +
-        "For the wireless Sofle, run ./scripts/flash.ts both, which flashes the left half first. " +
+        `Run ${KEYBOARDS.map((keyboard) => `./scripts/flash.ts ${keyboard} both`).join(" and ")}. ` +
+        "Each command flashes the peripheral half first and the central half last. " +
         "The two halves must run the same ZMK.",
     ],
   };
