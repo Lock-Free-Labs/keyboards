@@ -2045,7 +2045,8 @@ interface BuildEntry {
  * A real directory with one or more `.uf2` files is a build. A link is never a
  * build of its own. A link names the build that it points to, when that build
  * stands in `firmware/<keyboard>/`. Each `.uf2` file goes through `chooseFile`,
- * thus a file that disagrees with its manifest stops the tool.
+ * thus a file that disagrees with its manifest stops the tool. A keyboard
+ * with no `firmware/<keyboard>/` has no build.
  *
  * @param board The keyboard whose builds the function lists.
  * @returns The builds, sorted by name.
@@ -2053,6 +2054,7 @@ interface BuildEntry {
  *   file does not agree with its manifest, or when a file does not parse as UF2.
  */
 function listBuilds(board: Board): BuildEntry[] {
+  if (!existsSync(board.root)) return [];
   const known: readonly string[] = firmwareNames(board.keyboard);
   const root = realpathSync(board.root);
   const entries = readdirSync(board.root).sort();
@@ -2117,6 +2119,124 @@ function compareImage(readBack: Uf2Blocks, image: Uf2Blocks): "uncovered" | "mat
     if (!(readBack.get(address) as Buffer).equals(payload)) return "differs";
   }
   return "match";
+}
+
+/** The images of some builds that a read-back holds, and the images that it does not cover. */
+interface MatchResult {
+  readonly matches: readonly Match[];
+  /** `<directory>/<image>` for each image that the read-back does not cover. */
+  readonly uncovered: readonly string[];
+}
+
+/**
+ * Compare a read-back with each image of some builds.
+ *
+ * @param readBack The blocks of `CURRENT.UF2`.
+ * @param builds The builds.
+ * @param prefix The text before the name of each build directory, in a match
+ *   and in an uncovered image: empty for the keyboard of the command, and
+ *   `firmware/<keyboard>/` for another keyboard.
+ * @returns The matches and the uncovered images, in the order of the builds.
+ */
+function matchBuilds(readBack: Uf2Blocks, builds: readonly BuildEntry[], prefix: string): MatchResult {
+  const matches: Match[] = [];
+  const uncovered: string[] = [];
+  for (const build of builds) {
+    const directory = `${prefix}${build.name}`;
+    for (const image of build.images) {
+      const verdict = compareImage(readBack, image.blocks);
+      if (verdict === "uncovered") uncovered.push(`${directory}/${image.image}`);
+      if (verdict === "match") matches.push({ directory, image: image.image, commit: image.commit, links: build.links });
+    }
+  }
+  return { matches, uncovered };
+}
+
+/** The builds of a keyboard that the command does not name. */
+interface OtherBuilds {
+  readonly board: Board;
+  /** The builds, each with the images of that keyboard alone. */
+  readonly builds: readonly BuildEntry[];
+}
+
+/**
+ * List the builds of each keyboard that the command does not name. Each build
+ * keeps the left and the right image alone. `settings_reset` is the same file
+ * for both keyboards, thus it names no keyboard, and the list leaves it out.
+ *
+ * Both keyboards use the nice!nano, and each half shows the same `NICENANO`
+ * drive with the same board ID. Only the bytes on the chip tell a half of one
+ * keyboard from a half of the other. These builds are the bytes of the other
+ * keyboard.
+ *
+ * @param keyboard The keyboard that the command names.
+ * @param place The world to read.
+ * @returns The builds of each other keyboard. A keyboard with no
+ *   `firmware/<keyboard>/` has no build.
+ * @throws Error When a file of another keyboard does not agree with its
+ *   manifest, maps to no image of that keyboard, or does not parse as UF2.
+ */
+function otherBuildsOf(keyboard: Keyboard, place: Place): OtherBuilds[] {
+  return KEYBOARDS.filter((other) => other !== keyboard).map((other) => {
+    const board = boardOf(other, place);
+    const builds = listBuilds(board).map((build) => ({
+      ...build,
+      images: build.images.filter((image) => image.image !== RESET_IMAGE),
+    }));
+    return { board, builds };
+  });
+}
+
+/** A match of a read-back with an image of a keyboard that the command does not name. */
+interface OtherMatch {
+  readonly board: Board;
+  readonly match: Match;
+}
+
+/**
+ * Compare a read-back with the builds of the other keyboards.
+ *
+ * @param readBack The blocks of `CURRENT.UF2`.
+ * @param others The builds of the other keyboards (see `otherBuildsOf`).
+ * @returns The matches, each with its keyboard, and the uncovered images. The
+ *   directory of each one starts with `firmware/<keyboard>/`.
+ */
+function matchOtherBuilds(readBack: Uf2Blocks, others: readonly OtherBuilds[]): { readonly matches: OtherMatch[]; readonly uncovered: string[] } {
+  const matches: OtherMatch[] = [];
+  const uncovered: string[] = [];
+  for (const { board, builds } of others) {
+    const result = matchBuilds(readBack, builds, `${board.label}/`);
+    matches.push(...result.matches.map((match) => ({ board, match })));
+    uncovered.push(...result.uncovered);
+  }
+  return { matches, uncovered };
+}
+
+/**
+ * Read `CURRENT.UF2` from an open drive, with the bounds of `readWithLimits`,
+ * and parse it. The bytes stay in memory.
+ *
+ * @param drive The path of the open drive.
+ * @param place The world to act on.
+ * @returns The blocks of the read-back.
+ * @throws Error When the drive has no `CURRENT.UF2`, when the read stops, or
+ *   when the read-back does not parse.
+ */
+async function readBackOf(drive: string, place: Place): Promise<Uf2Blocks> {
+  const readBackPath = join(drive, READBACK_FILE);
+  if (!existsSync(readBackPath)) throw new Error(`${drive} has no ${READBACK_FILE}, thus the script cannot read the half`);
+  return parseUf2(await readWithLimits(readBackPath, place.readTimeoutMs), readBackPath, READBACK_FAMILY);
+}
+
+/**
+ * The words that tell the person that the half runs an image of another keyboard.
+ *
+ * @param keyboard The keyboard that the command names.
+ * @param other The match of the other keyboard.
+ * @returns The sentences, with no line break.
+ */
+function otherKeyboardText(keyboard: Keyboard, other: OtherMatch): string {
+  return `The half runs ${other.match.image} of ${other.match.directory}, an image of the ${KEYBOARD_NAME[other.board.keyboard]}, and the command names the ${KEYBOARD_NAME[keyboard]}.`;
 }
 
 /** Write a number as `0x` and upper-case hex digits. */
@@ -2201,40 +2321,41 @@ export async function identify(command: IdentifyCommand, place: Place): Promise<
   const board = boardOf(keyboard, place);
   const script = commandOf(keyboard);
   const rows = readLog(board);
-  // Read and check every file of firmware/<keyboard>/ before the wait. A person
-  // must not put the half in the bootloader to learn that a file is bad.
+  // Read and check every file of firmware/ before the wait. A person must not
+  // put the half in the bootloader to learn that a file is bad.
   const builds = listBuilds(board);
+  const others = otherBuildsOf(keyboard, place);
   const drive = await waitForDrive(place, command.half);
-  const readBackPath = join(drive, READBACK_FILE);
-  if (!existsSync(readBackPath)) throw new Error(`${drive} has no ${READBACK_FILE}, thus the script cannot read the half`);
-  const readBack = parseUf2(await readWithLimits(readBackPath, place.readTimeoutMs), readBackPath, READBACK_FAMILY);
+  const readBack = await readBackOf(drive, place);
   const addresses = [...readBack.keys()];
   const lines = [
     `read ${READBACK_FILE} from ${drive}: ${readBack.size} blocks, ${hexAddress(Math.min(...addresses))} to ${hexAddress(Math.max(...addresses) + UF2_PAYLOAD_SIZE)}`,
   ];
   const warnings: string[] = [];
 
-  const matches: Match[] = [];
-  const uncovered: string[] = [];
-  for (const build of builds) {
-    for (const image of build.images) {
-      const verdict = compareImage(readBack, image.blocks);
-      if (verdict === "uncovered") uncovered.push(`${build.name}/${image.image}`);
-      if (verdict === "match") matches.push({ directory: build.name, image: image.image, commit: image.commit, links: build.links });
-    }
-  }
-  if (matches.length === 0 && uncovered.length > 0) {
+  const { matches, uncovered: ownUncovered } = matchBuilds(readBack, builds, "");
+  const foreign = matchOtherBuilds(readBack, others);
+  const uncovered = [...ownUncovered, ...foreign.uncovered];
+  if (matches.length === 0 && foreign.matches.length === 0 && uncovered.length > 0) {
     throw new Error(
       `${READBACK_FILE} does not cover ${uncovered.sort().join(", ")}, thus the script cannot say that no build matches`,
     );
   }
-  for (const match of matches) {
+  for (const match of [...matches, ...foreign.matches.map((found) => found.match)]) {
     const commit = match.commit === NO_MANIFEST ? NO_MANIFEST : shortSha(match.commit);
     const links = match.links.length > 0 ? `  (${match.links.join(", ")})` : "";
     lines.push(`${MATCH_WORD}  ${match.image}  ${match.directory}  ${commit}${links}`);
   }
+  if (foreign.matches.length > 0) {
+    const [found] = foreign.matches;
+    warnings.push(
+      `${otherKeyboardText(keyboard, found)} To read a half of the ${KEYBOARD_NAME[found.board.keyboard]}, run ${commandOf(found.board.keyboard)} ${IDENTIFY_OPTION}.`,
+    );
+    return { lines, warnings, exitCode: 1 };
+  }
   if (matches.length === 0) {
-    lines.push(`no build in ${board.label}/ matches the bytes of the half`);
+    const searched = [board, ...others.map((entry) => entry.board)].map((entry) => `${entry.label}/`).join(" or in ");
+    lines.push(`no build in ${searched} matches the bytes of the half`);
     return { lines, warnings, exitCode: 1 };
   }
 
