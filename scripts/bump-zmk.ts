@@ -1323,8 +1323,15 @@ function withDirs<T>(dirs: readonly string[], action: () => T): T {
   }
 }
 
-/** Run the tests of this script. It throws at the first failure. */
-function selfTest(): void {
+/**
+ * Run the tests of this script. It rejects at the first failure.
+ *
+ * Only the self-test loads `flash.ts`, thus a fault there cannot stop
+ * `--check` or a bump.
+ */
+async function selfTest(): Promise<void> {
+  const { parseArgs: parseFlashArgs } = await import("./flash.ts");
+
   // --- The hash type. ---
   assert.equal(commitHash(CORNE_PIN), CORNE_PIN, "a full hash is a hash");
   for (const bad of ["a3df7cd", CORNE_PIN.toUpperCase(), `${CORNE_PIN}0`, "", SOFLE_BRANCH]) {
@@ -1592,16 +1599,25 @@ function selfTest(): void {
       assert.equal(done.lines.filter((line) => line.includes(`→ ${shortRef(fork.third)}`)).length, 2, "a line for each change");
       assert.ok(done.lines.some((line) => line.includes(fork.third)), "the summary names the full hash");
       assert.ok(done.lines.some((line) => /flash both halves/i.test(line)), "the next steps name the flash of both halves");
-      for (const keyboard of KEYBOARDS) {
-        assert.ok(
-          done.lines.some((line) => line.includes(`./scripts/flash.ts ${keyboard} both`)),
-          `the next steps name the command that flashes both halves of the ${keyboard}`,
-        );
-      }
-      const flashWords = done.lines.flatMap((line) => [...line.matchAll(/\.\/scripts\/flash\.ts (\S+)/g)].map((match) => match[1] ?? ""));
-      assert.ok(
-        flashWords.length > 0 && flashWords.every((word) => (KEYBOARDS as readonly string[]).includes(word)),
-        "each flash.ts command names its keyboard, because flash.ts refuses a command with no keyboard",
+      // The parser of flash.ts reads each printed command. A command ends
+      // before " and " and the next command, or at the full stop.
+      const readByFlash = (words: readonly string[]): string => {
+        try {
+          const command = parseFlashArgs(words);
+          return `${command.kind} ${"keyboard" in command ? command.keyboard : ""}`;
+        } catch (error) {
+          return `refused: ${error instanceof Error ? error.message : String(error)}`;
+        }
+      };
+      const flashCommands = done.lines.flatMap((line) =>
+        [...line.matchAll(/\.\/scripts\/flash\.ts (.+?)(?= and \.\/scripts\/flash\.ts |\.(?: |$))/g)].map((match) =>
+          (match[1] ?? "").split(" "),
+        ),
+      );
+      assert.deepEqual(
+        flashCommands.map(readByFlash),
+        KEYBOARDS.map((keyboard) => `both ${keyboard}`),
+        "flash.ts reads each printed command as a flash of both halves of one keyboard",
       );
       assert.ok(done.lines.some((line) => /peripheral half first and the central half last/.test(line)), "the next steps give the order of both");
       assert.ok(done.lines.some((line) => /commit and push this repository/.test(line)), "the next steps name this repository");
@@ -1805,7 +1821,7 @@ function selfTest(): void {
  * throw leaves through Node, which prints the stack over the message and exits
  * 1 — the code that means a stale pin.
  */
-function main(): void {
+async function main(): Promise<void> {
   const wantStack = process.env[STACK_VARIABLE] !== undefined;
   if (yamlModule instanceof Error) {
     console.error(failureReport(yamlModule, wantStack));
@@ -1833,7 +1849,7 @@ function main(): void {
     let report: Report;
     switch (given.mode) {
       case SELF_TEST_MODE:
-        selfTest();
+        await selfTest();
         process.exitCode = EXIT_DONE;
         return;
       case CHECK_MODE:
@@ -1858,4 +1874,4 @@ function main(): void {
 
 // An import must not set an exit code or change a checkout, so the run happens
 // only when this file is the program.
-if (runsAsEntryPoint(process.argv[1], fileURLToPath(import.meta.url))) main();
+if (runsAsEntryPoint(process.argv[1], fileURLToPath(import.meta.url))) void main();
