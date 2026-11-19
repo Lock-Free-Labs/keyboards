@@ -1122,7 +1122,7 @@ function checkFlashes(commands: readonly FlashCommand[], dir: BuildDir, board: B
  *
  * The guard finds only a build that stands in `firmware/<other keyboard>/`.
  * When that directory holds no build, the guard says so and lets the flash
- * continue: it cannot tell the keyboard, and a stop would block every flash
+ * continue: it cannot tell the keyboard, and a stop there blocks every flash
  * until the other keyboard has a build. A half that runs `settings_reset` or
  * a build that no directory holds passes the guard.
  *
