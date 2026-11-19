@@ -669,6 +669,77 @@ this rule.
 [Procedure: run the firmware tests](#procedure-run-the-firmware-tests) names
 the test of each rule.
 
+#### How to go back to the old rules
+
+Two tags of this repository mark the rules before issue
+timmattison/keyboards#35. A tag keeps the rules in git. This repository also
+keeps a build of each in `firmware/`.
+
+| Tag | Commit | Rules | A build with these rules |
+| --- | --- | --- | --- |
+| `hrm-original` | `e86a645` | One `hm` node for all eight keys: `tap-preferred`, `global-quick-tap` with `quick-tap-ms = <180>`, and no trigger positions. ZMK is pinned at `5b51501`. | `firmware/2026-10-09-8b50040`, which `firmware/last-known-good` points at |
+| `hrm-before-split` | `1c4ac48` | `hml` and `hmr` for all eight keys: `balanced`, the trigger lists of each hand, `hold-trigger-on-release`, and no idle rule. ZMK comes from the fork, pinned at `128d801`. | `firmware/2026-10-12-0e6bfa6`. Both halves ran it from 2026-10-12. |
+
+Both builds have the right half as the central half.
+
+**Try the old rules with a saved build.** This way needs no commit, and it
+is the fast way to compare the rules for a day.
+
+- For the rules of `hrm-original`: run `scripts/flash.ts both --firmware
+  firmware/2026-10-09-8b50040`. That build has another ZMK pin, so flash both
+  halves. See [Procedure: flash both halves](#procedure-flash-both-halves).
+- For the rules of `hrm-before-split`: run `scripts/flash.ts right --firmware
+  firmware/2026-10-12-0e6bfa6`. That build has the same ZMK pin as the split
+  rules, so the right half is sufficient.
+
+To go back to the current rules after a trial:
+
+1. Run `./scripts/get-firmware.ts --branch main`. It gets the newest build of
+   `main` and points `firmware/latest` at it.
+2. Run `./scripts/flash.ts both` after a trial of `hrm-original`, because the
+   ZMK pin moves back. Run `./scripts/flash.ts right` after a trial of
+   `hrm-before-split`.
+
+Do not skip step 1. Without a `--firmware` value, `flash.ts` flashes
+`firmware/latest`. On 2026-11-19, that link named `2026-10-12-0e6bfa6`, the
+build of `hrm-before-split`, and no build in `firmware/` held the current
+rules.
+
+A saved build also holds the keymap of its day. A keymap change after that day
+is not in the build.
+
+**Go back to the old rules for good.**
+
+1. Make a worktree from `main`.
+2. Change `config/homerow-mods.dtsi`. Keep the four nodes, the keymap, and the
+   ZMK pin.
+   - For the rules of `hrm-before-split`: set the flavor of `hml` and `hmr` to
+     `"balanced"`.
+   - For the rules of `hrm-original`: set the flavor of each node to
+     `"tap-preferred"`, add `require-prior-idle-ms = <180>;` to each node, and
+     remove `hold-trigger-key-positions` and `hold-trigger-on-release`. ZMK
+     reads the old `global-quick-tap` as `require-prior-idle-ms`.
+   - For a part of the rules: set the flavor of `hsl` and `hsr` to
+     `"tap-preferred"`. Then all eight keys use time alone, and a fast `J`+`1`
+     types "j1" again.
+
+   `git show hrm-before-split:config/homerow-mods.dtsi` and
+   `git show hrm-original:config/sofle.keymap` show the old nodes.
+3. Change the `tests/hrm-*` cases. They hold the current rules, so some of
+   them fail. Each case that fails names a behavior that comes back.
+
+   Change the text that states the current rules too: the header of
+   `config/homerow-mods.dtsi`, and [Home row mods](#home-row-mods) in this
+   file, with its tables and its subsections. For the rules of
+   `hrm-original`, remove the paragraph of the header that forbids
+   `global-quick-tap` and `require-prior-idle-ms`.
+4. Make the same change on the wireless Corne and on the wired Sofle.
+   "How to go back to the old rules" in `zmk-config-corne/NOTES.md` gives the
+   wired steps.
+5. Run `./check-parity.sh` in timmattison/keyboards. It must exit 0.
+6. Flash the right half. A change of `config/homerow-mods.dtsi` alone needs no
+   flash of the left half.
+
 ### The encoders
 
 | Encoder | Clockwise | Counterclockwise |
