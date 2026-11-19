@@ -106,7 +106,10 @@ remote points to the vendor. Thus a vendor fix can merge in.
   the commit. With no option, the branch is the branch of the checkout.
 - `scripts/flash.ts` in that repository flashes one half and adds a row to
   `firmware/flash-log.md` (timmattison/keyboards#24).
-  `./scripts/flash.ts --status` shows the firmware that each half runs now.
+  `./scripts/flash.ts --status` shows the last row of each half in that log.
+  `./scripts/flash.ts --identify` reads the firmware back from a half in the
+  bootloader, and names the build in `firmware/` that the half runs
+  (timmattison/keyboards#27).
 - The keymap is `config/sofle.keymap`. The options are `config/sofle.conf`.
 
 The right half is the central half (timmattison/keyboards#15). It holds the
