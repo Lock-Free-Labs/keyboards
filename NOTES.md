@@ -291,6 +291,97 @@ modifiers. Stop the dictation software first.
 - [ ] Tap `L`. Less than 180 ms later, press and hold `L`. The `l` repeats.
 - [ ] Hold `J` and tap Space. Shift+Space shows.
 
+#### How to go back to the old rules
+
+Two tags of this repository mark the rules before issue
+timmattison/keyboards#35. A tag keeps the rules in git, not a firmware file.
+This repository keeps no firmware, and GitHub keeps each build for 90 days
+only.
+
+| Tag | Commit | Rules |
+| --- | --- | --- |
+| `hrm-original` | `f0b6568` | One `hm` node for all eight keys: `tap-preferred`, `global-quick-tap` with `quick-tap-ms = <180>`, and no trigger positions. ZMK came from `main` of `zmkfirmware/zmk`, with no pin. |
+| `hrm-before-split` | `c441b27` | `hml` and `hmr` for all eight keys: `balanced`, the trigger lists of each hand, `hold-trigger-on-release`, and no idle rule. ZMK came from the fork, pinned at `timmattison/zmk@a3df7cd`. [The fork of ZMK](#the-fork-of-zmk) tells how the pin works. |
+
+Do not flash a new build of `hrm-original`. That commit names ZMK `main` with
+no pin, so a build today takes a different ZMK, and the build can fail. Put
+the old values into the current `config/homerow-mods.dtsi` instead. The
+procedure below gives the steps.
+
+**Keep the firmware that runs now.** Do this before each flash that changes
+the rules:
+
+1. Do steps 4 and 5 of
+   [Procedure: flash the firmware](#procedure-flash-the-firmware) for the
+   left half.
+2. Copy `CURRENT.UF2` from the `NICENANO` drive to a folder outside the
+   repository, for example `~/keyboard-firmware/corne/2026-11-19-left.uf2`.
+   The bootloader makes this file from the flash, so it holds the firmware
+   that runs now.
+3. Disconnect the half. Do steps 1 and 2 again for the right half.
+
+To restore that firmware, copy the file of a half to the `NICENANO` drive of
+the same half. Nobody tested a restore from `CURRENT.UF2` on this keyboard
+yet. Issue timmattison/keyboards#27 gives how the bootloader makes the file.
+
+**Go back to the old rules.**
+
+1. Make a worktree from `master`.
+2. Change `config/homerow-mods.dtsi`. Keep the four nodes, the keymap, and the
+   ZMK pin.
+   - For the rules of `hrm-before-split`: set the flavor of `hml` and `hmr` to
+     `"balanced"`.
+   - For the rules of `hrm-original`: set the flavor of each node to
+     `"tap-preferred"`, add `require-prior-idle-ms = <180>;` to each node, and
+     remove `hold-trigger-key-positions` and `hold-trigger-on-release`. ZMK
+     reads the old `global-quick-tap` as `require-prior-idle-ms`.
+   - For a part of the rules: set the flavor of `hsl` and `hsr` to
+     `"tap-preferred"`. Then Shift also waits for the 200 ms tapping term, as
+     Control, Alt, and GUI do now. A fast `J`+`1` types "j1" again. The
+     trigger lists of each hand stay. Thus a fast tap of `/` inside a hold of
+     `J` still types "j/", also when `J` stays down past the tapping term.
+     The rules of `hrm-original` gave "?" there. The test
+     `hrm-right-gui-same-hand-stays-letters` shows this rule on `K` now.
+
+   `git show hrm-before-split:config/homerow-mods.dtsi` and
+   `git show hrm-original:config/corne.keymap` show the old nodes.
+3. Change the `tests/hrm-*` cases. They hold the current rules, so some of
+   them fail. Each case that fails names a behavior that comes back.
+4. Make the same change on the wireless Sofle and on the wired Sofle, as
+   `CLAUDE.md` of timmattison/keyboards says.
+   - For the rules of `hrm-before-split`, remove `PERMISSIVE_HOLD_SHIFT_ONLY`
+     from `keyboards/sofle/keymaps/bertotrackpad/config.h` of `vial-qmk`.
+     Then build the firmware, and flash both halves. Then turn on Permissive
+     Hold and Chordal Hold in Vial, and set Flow Tap to 0.
+   - For the rules of `hrm-original`, turn off Permissive Hold and Chordal
+     Hold in Vial, and set Flow Tap to 180 ms. The wired Sofle needs no new
+     firmware for these rules.
+   - For a part of the rules, turn off Permissive Hold and turn on Chordal
+     Hold in Vial, and set Flow Tap to 0. The wired Sofle needs no new
+     firmware for these rules.
+5. Save the Vial settings to the keyboard. Then export the layout from Vial
+   as `vial/<ISO date>-wired.vil` of timmattison/keyboards. Commit the export,
+   and push it. The parity check reads the newest dated export, not the
+   keyboard. Thus the check sees a Vial change only after an export.
+6. Run the parity check on the worktrees, in timmattison/keyboards. It must
+   exit 0. `./check-parity.sh` reads the main checkouts, which still hold the
+   rules of `master`.
+
+   ```sh
+   ./scripts/keymap-parity.ts --check --root ~/code/keyboards \
+     --keymap <the worktree of zmk-config-corne>/config/corne.keymap \
+     --sofle-keymap <the worktree of zmk-config-sofle>/config/sofle.keymap
+   ```
+
+7. Open a PR from the branch of the worktree, and merge it into `master`.
+   `./scripts/get-firmware.ts` downloads a build of `master` only, so a build
+   of the branch never gets to the keyboard.
+8. When the build of the merge is green, pull `master` in the main checkout.
+   Then do steps 2 thru 7 of
+   [Procedure: flash the firmware](#procedure-flash-the-firmware) in the main
+   checkout. A change of `config/homerow-mods.dtsi` alone needs no flash of
+   the right half.
+
 ### The keys that are not on a normal Corne
 
 The outer columns hold `TAB`, `ESCAPE`, and `GRAVE` on the left. They hold
