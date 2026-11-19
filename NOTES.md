@@ -1687,9 +1687,14 @@ the row says `no manifest` in place of the commit.
 
 `firmware/flash-log.md` records each flash of each half. Each row gives the UTC
 time, the half, the image, the firmware directory, the commit of the build, the
-SHA-256 of the file, and the source of the row. The last row of a half shows
+SHA-256 of the file, and the source of the row. The last row of a half records
 the firmware that the half runs now. The two halves often run different builds,
 because most changes need a flash of the right half only.
+
+A row is a record, not a proof. A row is wrong when a person flashes with `cp`
+and adds no row, puts a different file on the drive, or writes a `by hand` row
+from memory. To read the firmware from the half itself, obey
+[Procedure: find the firmware on a half](#procedure-find-the-firmware-on-a-half).
 
 The source of a row is `tool` or `by hand`. The tool writes a row with the
 source `tool` when it flashes the half. It writes a row with the source
@@ -1800,13 +1805,201 @@ of the left half, the log keeps that row. Each stop exits with code 2.
 
 The tool waits for `INFO_UF2.TXT` on the drive. The UF2 standard puts this file
 on each bootloader drive, and the file also shows that macOS completed the
-mount. Nobody has seen the tool flash this board yet. If an open drive of this
-board shows no `INFO_UF2.TXT`, flash with `cp`, add a row with
-`--already-flashed`, and open an issue.
+mount. On 2026-10-12 the tool flashed both halves of this board, and the log
+holds a `tool` row for each one. If an open drive of this board shows no
+`INFO_UF2.TXT`, flash with `cp`, add a row with `--already-flashed`, and open
+an issue.
 
 Run `./scripts/flash.ts --self-test` to run the tests of the tool. They use a
 temporary directory for the drive and for `firmware/`. They never touch
 `/Volumes` or the `firmware/` of the checkout.
+
+## Procedure: find the firmware on a half
+
+The flash log records each flash, but it does not read the half.
+`./scripts/flash.ts --identify` reads the firmware back from a half in the
+bootloader. It compares the bytes with each image of each build in
+`firmware/`, and it names each build that the half holds. The bytes on the chip
+are the proof (timmattison/keyboards#27).
+
+The procedure does not flash, and it does not change the log or the drive. Do
+it for one half at a time.
+
+1. Connect the half to the computer with USB. Connect one half only.
+2. Double-tap the reset button of the half. The `NICENANO` drive opens. See
+   [Which method reaches which half](#which-method-reaches-which-half).
+3. Run the tool, and name the half that you connected in step 1. For the left
+   half, run the first command. For the right half, run the second command.
+
+   ```sh
+   ./scripts/flash.ts left --identify
+   ./scripts/flash.ts right --identify
+   ```
+
+   The tool waits 60 seconds for the drive, thus you can also do step 3 before
+   step 2. During the wait, it shows the seconds that remain each 10 seconds.
+   The lines name the half that you named.
+4. Read the output. See [Read the output of `--identify`](#read-the-output-of---identify).
+5. Press the reset button of the half one time, or disconnect the half. The
+   half stays in the bootloader until then.
+6. Do steps 1 to 5 for the other half.
+
+When you name the half, the tool also finds a half that runs the image of the
+other half.
+
+With no half, `./scripts/flash.ts --identify` takes the half from the image.
+`sofle_left` gives the left half, and `sofle_right` gives the right half. Thus
+a left half that runs `sofle_right` reads as the right half, and the tool gives
+no warning. Use the form with no half only for a half whose side you do not
+know. Its wait lines say "the half". The image `settings_reset` does not name
+a half. For that image, the tool tells you to run it again with `left` or
+`right`.
+
+### Read the output of `--identify`
+
+This is the output for the right half on 2026-10-12, after the flash of that
+day:
+
+```text
+read CURRENT.UF2 from /Volumes/NICENANO: 2752 blocks, 0x1000 to 0xAD000
+match  sofle_right  2026-10-10-54d3b06  54d3b06
+match  sofle_right  2026-10-12-0e6bfa6  0e6bfa6  (latest)
+log    right  2026-10-12T22:23:56Z  sofle_right  2026-10-12-0e6bfa6  tool  (agrees)
+Press the reset button of the half one time, or disconnect the half. The half stays in the bootloader until then.
+```
+
+This is the output of `./scripts/flash.ts left --identify` for the left half.
+The read-back is the copy of the drive of the half in
+`backup/sofle-pre-2026-11-18/left/` of `timmattison/keyboards`. The log has no
+flash after 2026-10-12, thus the copy holds the bytes that the chip holds.
+`<copy>` replaces the temporary directory that held the copy.
+
+```text
+read CURRENT.UF2 from <copy>/NICENANO: 2752 blocks, 0x1000 to 0xAD000
+match  sofle_left  2026-10-09-8b50040  8b50040  (last-known-good)
+match  sofle_left  2026-10-10-54d3b06  54d3b06
+match  sofle_left  2026-10-12-0e6bfa6  0e6bfa6  (latest)
+log    left  2026-10-12T22:23:21Z  sofle_left  2026-10-12-0e6bfa6  tool  (agrees)
+Press the reset button of the half one time, or disconnect the half. The half stays in the bootloader until then.
+```
+
+Both halves run the build `2026-10-12-0e6bfa6`, and `firmware/flash-log.md`
+agrees with each half. Both halves have bootloader 0.6.0 (`INFO_UF2.TXT`:
+`UF2 Bootloader 0.6.0`, `SoftDevice: S140 version 6.1.1`, `Date: Jun 19 2021`).
+
+- The `read` line gives the range of the flash that `CURRENT.UF2` covers.
+- Each `match` line gives an image, a build directory that holds it, the short
+  commit, and the links that point to that directory. A link such as `latest`
+  is never a line of its own.
+- Different builds often hold the same bytes, and the tool names each one. The
+  `sofle_right` of `54d3b06` and `0e6bfa6` is the same. The `sofle_left` of
+  `8b50040`, `54d3b06`, and `0e6bfa6` is the same. `settings_reset` is the same
+  in nine directories.
+- The `log` line gives the last row of the half in `firmware/flash-log.md`.
+  `(agrees)` means that a match has the image and the directory of the row.
+  `(differs)` means that no match has them. `no row` means that the log has no
+  row for the half.
+
+Each warning starts with `warning: `. The warnings come after the other lines,
+and the line that tells you to press the reset button comes last.
+
+| Exit code | Meaning | What to do |
+| --- | --- | --- |
+| 0 | A build matches, and the last row of the half agrees. | Nothing. |
+| 1 | The match does not agree with the last row of the half, or the half has no row. | Run the `--already-flashed` command that the warning gives. It adds the correct row. Add `--flashed-at` with the time of the flash when you know it. Else the row gets the clock time. See [Add a row for a flash that has no row](#add-a-row-for-a-flash-that-has-no-row). |
+| 1 | The half runs the image of the other half. Both halves then try to be the same half. | Flash the half with its own image, with the command that the warning gives. |
+| 1 | The bytes do not tell which half this is. The half runs `settings_reset`. | Run the tool again with `left` or `right`. |
+| 1 | The bytes match no build in `firmware/`. | The half runs a build that `firmware/` does not hold. Get that build with `./scripts/get-firmware.ts` and run the tool again, or flash the half. |
+| 2 | The tool stopped. It wrote nothing. | See [When `--identify` stops](#when---identify-stops). |
+
+The tool never adds a row. A read is not a flash, and a read does not know the
+time of the flash. Thus a person decides each row, the same as for
+`--already-flashed`.
+
+### When `--identify` stops
+
+The tool checks each file of `firmware/` and the log before it waits for the
+drive. Thus a bad file stops the tool before you put the half in the
+bootloader.
+
+| Message | Cause | What to do |
+| --- | --- | --- |
+| No drive that starts with `NICENANO` appeared | The half did not open its drive in 60 seconds. | Double-tap the reset button of the half, and run the tool again. |
+| More than one drive starts with `NICENANO` | Two halves are in the bootloader, or macOS kept an old mount point. | Disconnect one half. Look in `/Volumes` for an old `NICENANO` directory. |
+| The drive has no `INFO_UF2.TXT` | A directory named `NICENANO` is in `/Volumes`, but it is not an open bootloader drive. | Find the half, double-tap its reset button, and run the tool again. |
+| The drive has no `CURRENT.UF2` | The bootloader does not show the flash as a file. | Record the version of the bootloader from `INFO_UF2.TXT`, and open an issue. The tool cannot read this half. |
+| A block of a file: a magic number is wrong, the family flag is not set, the family ID is not the ID of that file (`0x239a00b3` in `CURRENT.UF2`, `0xada52840` in an image), the payload is not 256 bytes, the address is not a multiple of 256, an address stands twice, or the file is not a whole number of 512-byte blocks | `CURRENT.UF2` or an image of `firmware/` does not have the UF2 form of the nRF52840 that the tool reads. The tool cannot prove "no match" against a file that it cannot read. | For an image of `firmware/`: `git restore firmware/<directory>`, or get the build again. For `CURRENT.UF2`: run the tool again. If the stop stays, record the version of the bootloader, and open an issue. |
+| `CURRENT.UF2` does not cover an image | No image that `CURRENT.UF2` covers matches, and `CURRENT.UF2` does not cover all of one or more images. A partial cover cannot prove "no match". An older bootloader can size `CURRENT.UF2` from the last flash. | Record the size of `CURRENT.UF2` and the version of the bootloader, and open an issue. |
+| The read did not end in 30000 ms | The drive did not give the bytes in 30 seconds. | Disconnect the half. Connect it, double-tap the reset button, and run the tool again. |
+| The file holds more than 4194304 bytes | `CURRENT.UF2` is larger than two times a UF2 file of the whole flash of the nRF52840 (2 MiB). The drive is not the bootloader of a nice!nano. | Make sure that the drive is the drive of the half. |
+| `cat` could not read the file | The read failed. A reset of the half during the read causes this. | Double-tap the reset button of the half, and run the tool again. |
+| The file does not agree with its manifest | A file of `firmware/` differs from its `MANIFEST.md`. | `git restore firmware/<directory>`, or get the build again. |
+| A file is not an image that this tool knows | A `.uf2` file of `firmware/` maps to none of `sofle_left`, `sofle_right`, and `settings_reset`. A file that the tool skips can hide a match. | Remove the file, or move it out of `firmware/`. |
+| A flash log line does not parse | See "A flash log line does not parse" in [When the tool stops](#when-the-tool-stops). | Fix the line. |
+| `--identify` cannot stand with `both` | `--identify` reads the drive of one half. | Name `left` or `right`. Do the procedure one time for each half. |
+
+### How the tool compares the bytes
+
+The bootloader of the nice!nano is a fork of the Adafruit nRF52 bootloader.
+When the computer reads `CURRENT.UF2`, the bootloader makes each block of the
+file from the flash. In `src/usb/uf2/ghostfat.c` and `src/usb/uf2/uf2cfg.h` of
+that bootloader at `master`, the file covers `0x1000` (`USER_FLASH_START`) to
+`0xED000` (`USER_FLASH_END`). That is 3776 blocks, or 1,933,312 bytes.
+Bootloader 0.6.0 on this board gives a smaller file: 2752 blocks, or 1,409,024
+bytes, from `0x1000` to `0xAD000`. That range holds each image of `firmware/`,
+because the longest image ends at `0x82D00`. See
+[Read the output of `--identify`](#read-the-output-of---identify).
+
+The bootloader writes its board ID, `0x239A00B3`, in the family ID field of
+each block of `CURRENT.UF2`. The board ID is `CFG_UF2_BOARD_APP_ID`: the USB
+VID `0x239A` and the PID `0x00B3`. Each image in `firmware/` carries the family
+ID of the nRF52840, `0xADA52840`. The tool requires the correct ID in each
+file. Any other ID stops it.
+
+The ZMK board `nice_nano` at `5b51501` puts the partitions here:
+
+| Partition | Start | End |
+| --- | --- | --- |
+| `sd_partition` (the SoftDevice) | `0x00000` | `0x26000` |
+| `code_partition` (ZMK) | `0x26000` | `0xEC000` |
+| `storage_partition` (the settings and the Bluetooth bonds) | `0xEC000` | `0xF4000` |
+| `boot_partition` | `0xF4000` | `0x100000` |
+
+Each image in `firmware/` starts at `0x26000`, with the family ID
+`0xADA52840` and payloads of 256 bytes. Three facts come from this layout:
+
+1. `CURRENT.UF2` and an image do not start at the same address, and their block
+   headers are different. Thus `cmp` or a SHA-256 of the two files can never
+   match. The tool compares the payload bytes, address by address.
+2. A UF2 flash writes only the pages of the new image. The bytes after the end
+   of the image keep the old firmware. Thus the tool compares only the
+   addresses that an image covers.
+3. At `master`, `CURRENT.UF2` holds the first page of `storage_partition`
+   (`0xEC000` to `0xED000`). That page can hold Bluetooth bond keys.
+   Bootloader 0.6.0 on this board stops at `0xAD000`, thus its `CURRENT.UF2`
+   does not hold that page. A newer bootloader does.
+
+An image matches when each of its blocks stands in `CURRENT.UF2` at the same
+address with the same 256 bytes. An image that `CURRENT.UF2` does not cover
+fully is never compared, and it never counts as "no match". The tool compares
+each `.uf2` file of each directory of `firmware/`. It resolves the links, thus
+`latest` and `last-known-good` name a directory and never add one.
+
+### The limits of `--identify`
+
+| Limit | Reason |
+| --- | --- |
+| The tool keeps the bytes of `CURRENT.UF2` in memory only. It never writes them to a file, to the log, or to the output. | The `CURRENT.UF2` of a newer bootloader holds the first page of `storage_partition`. That page can hold Bluetooth bond keys. |
+| The tool never adds a row. When the match does not agree with the last row of the half, it gives the `--already-flashed` command, with `--firmware`, that adds the correct row. | A read is not a flash, and a read does not know the time of the flash. |
+| The tool never writes to the drive. | A write to the drive is a flash. |
+| The half must be in the bootloader. | In normal mode, the USB descriptors of ZMK give no build ID. The left half is the peripheral, thus it does not connect as a USB keyboard at all. A build ID in the firmware is a different change. |
+| The tool names only the builds that `firmware/` holds. | It compares bytes with files. A build that is not in `firmware/` gives no match. |
+| The read has a bound of 30 seconds. The tool reads `CURRENT.UF2` through a child `cat` process, and it kills that process at the bound. | A read in the thread pool of Node also blocks the exit of the process. On 2026-10-12 a read of a FIFO with no writer showed this: `process.exit()` did not end the process. A child process does not hold the parent. |
+| The tool reads the wireless Sofle only. | `zmk-config-corne` has no `flash.ts`. |
+
+Run `./scripts/flash.ts --self-test` to run the tests. Each test makes a fake
+`CURRENT.UF2` in a new temporary directory. The fake starts at `0x1000`, and it
+holds other bytes before and after the image.
 
 ## The tests after the flash
 
@@ -2022,6 +2215,7 @@ The commit messages and the issues of timmattison/keyboards are the record.
 | The flash log, timmattison/keyboards#24 | Flash each half with `scripts/flash.ts`. The copy and the record are one step, thus no flash leaves no record. Record each flash as one row at the end of `firmware/flash-log.md`. The row gives the SHA-256 of the file, because that value names the file exactly. Compare the file with `MANIFEST.md` before the copy, and write the row only after the drive closes. A person names the half, because both halves open a drive with the same name. Each checkout keeps its own log, and a flash records its row on the branch of its checkout. `--status` gives a warning when a different worktree holds a newer row of a half. It also gives a warning when that row is a different row and the times cannot order it, for example a date only and a full time on the same day. The parser refuses rows of a half that stand out of time order. `--status` gives a warning when the halves run different ZMK pins. The tool never moves `firmware/last-known-good`, and it never commits the log. |
 | The split home row mods, timmattison/keyboards#35 | A fast "smile" typed Alt+M, because `balanced` gave Alt when `M` went down and came up under `S`. Give Control, Alt, and GUI (`hml` and `hmr`) the `tap-preferred` flavor, so that they give their modifier only after the 200 ms tapping term. Move Shift to `hsl` and `hsr`, and keep them `balanced`, so that "why?" and a fast "!" still work. Add no idle rule. Make the same change on the wireless Corne, and give Permissive Hold to the Shift keys only on the wired Sofle. Flash the right half only. |
 | The flash of both halves, timmattison/keyboards#28 | Add `./scripts/flash.ts both`. It flashes the left half, then the right half, with the files of one build, and it never waits for a key press, because a person cannot type while a half is in its bootloader. The left half is first, because the right half is the central half and still types during the flash of the left half. Do every check for both halves before the first copy, so a fault in the right file cannot leave the halves on two builds. After a stop that follows the copy to the left half, keep the row of the left half when the tool wrote it. If the left half took its file, or part of it, tell which half runs the build, and give the command that finishes the work. If the drive of the left half does not close, no half changed, thus give only the message of the stop. Refuse `--settings-reset` and `--already-flashed` with `both`. Show each wait at the time of the wait: the drive, the half, the reset button, and the bound, then the seconds that remain each 10 seconds, then the wait for the drive to close. |
+| The read-back, timmattison/keyboards#27 | Prove the firmware of a half from the bytes on the chip, not from the log. `./scripts/flash.ts --identify` reads `CURRENT.UF2` from the bootloader drive, and it compares the payload of each image of each build in `firmware/` address by address, over the addresses that the image covers. It names every directory that matches, because different builds often hold the same bytes. It fails closed: a block that does not parse, or an image that the read-back does not cover when nothing matches, stops it. It keeps the read-back in memory only, because the read-back holds the first page of the settings. It never adds a row and never writes to the drive. It reads through a child `cat` with a bound of 30 seconds, because a read in the thread pool of Node also blocks the exit of the process. |
 
 Each change merges into `main` as one commit, so this table names the issue of
 each change and no commit of its branch. `git log --oneline 2d3502e..main`

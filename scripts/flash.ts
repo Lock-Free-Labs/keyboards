@@ -11,7 +11,8 @@
  * This script copies one firmware file to the `NICENANO` drive of one half. It
  * then adds one row to `firmware/flash-log.md`. The row holds the time, the
  * half, the image, the build directory, the commit, and the SHA-256 of the
- * file. The last row of a half is the firmware that the half runs now.
+ * file. The last row of a half records the firmware that the half runs now.
+ * A row is a record, not a proof. `--identify` gives the proof.
  *
  * `both` flashes the left half, then the right half, with the files of one
  * build. It never waits for a key press, because a person cannot type while a
@@ -39,6 +40,15 @@
  * copy all the same, the message gives the row and the command that adds it.
  * Every wait has a bound.
  *
+ * `--identify` does not flash and does not add a row. It reads `CURRENT.UF2`
+ * from the drive of a half in the bootloader, and it compares the bytes with
+ * each image of each build in `firmware/`. The bytes on the chip are the proof.
+ * It never writes a file, a row, or a byte to the drive. The bytes of
+ * `CURRENT.UF2` stay in memory, because they can hold the first page of the
+ * settings, and that page can hold Bluetooth bond keys. The read has a bound
+ * of 30 seconds. When the match does not agree with the log, the output gives
+ * the `--already-flashed` command that adds the correct row.
+ *
  * Usage:
  *   scripts/flash.ts right                    Flash firmware/latest/sofle_right.uf2.
  *   scripts/flash.ts left                     Flash firmware/latest/sofle_left.uf2.
@@ -52,11 +62,15 @@
  *   scripts/flash.ts right --already-flashed [--flashed-at TIME]
  *                                             Write a "by hand" row. Copy nothing.
  *   scripts/flash.ts --status                 Show the last row of each half.
+ *   scripts/flash.ts [left|right] --identify  Read the half in the bootloader. Name the build it runs.
  *   scripts/flash.ts --self-test              Run the tests of this script.
  *
  * The exit code is the answer, and each code means one thing:
- *   0  The flash or the record is done. For --status: no warning.
- *   1  --status only: the status shows at least one warning.
+ *   0  The flash or the record is done. For --status: no warning. For
+ *      --identify: a build matches, and it agrees with the last row of the half.
+ *   1  --status: the status shows at least one warning. --identify: the bytes
+ *      match no build, or the match does not agree with the log, or the half
+ *      is not known, or the half runs the image of the other half.
  *   2  The script stopped. It did not do the work, or it cannot answer.
  *      The message tells why. One stop comes after the copy: the half took the
  *      file, and the log did not take the row. The message then gives the
@@ -65,7 +79,7 @@
  *      gives the command that finishes the work.
  */
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import {
   accessSync,
@@ -76,11 +90,13 @@ import {
   existsSync,
   fchmodSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -135,6 +151,9 @@ export const ALREADY_FLASHED_OPTION = "--already-flashed";
 /** The option that gives the time of the flash that an `--already-flashed` row records. */
 export const FLASHED_AT_OPTION = "--flashed-at";
 
+/** The option that reads the bytes of a half in the bootloader and names the build that the half runs. */
+export const IDENTIFY_OPTION = "--identify";
+
 /** The name of the log, in the `firmware/` directory. */
 export const FLASH_LOG_FILE = "flash-log.md";
 
@@ -146,6 +165,9 @@ export const OPEN_TIMEOUT_MS = 60_000;
 
 /** The most time to wait for the drive to close after the copy, in milliseconds. */
 export const CLOSE_TIMEOUT_MS = 30_000;
+
+/** The most time to read `CURRENT.UF2` from the drive, in milliseconds. */
+export const READ_TIMEOUT_MS = 30_000;
 
 /** The time between two looks at the drive, in milliseconds. */
 export const POLL_MS = 250;
@@ -195,10 +217,18 @@ export interface BothCommand {
   readonly firmware: string | null;
 }
 
+/** A read of the chip: find the build that the half in the bootloader runs. */
+export interface IdentifyCommand {
+  readonly kind: "identify";
+  /** The half that the person named, or null when the image must name it. */
+  readonly half: Half | null;
+}
+
 /** What the command line asks for. */
 export type Command =
   | { readonly kind: "self-test" }
   | { readonly kind: "status" }
+  | IdentifyCommand
   | FlashCommand
   | BothCommand
   | AlreadyFlashedCommand;
@@ -238,6 +268,8 @@ export interface Place {
   readonly openTimeoutMs: number;
   /** The most time to wait for the drive to close after the copy. */
   readonly closeTimeoutMs: number;
+  /** The most time to read `CURRENT.UF2` from the drive. */
+  readonly readTimeoutMs: number;
   /** The time between two looks at the drive. */
   readonly pollMs: number;
   /** Prints one line at once, at the time of the event. */
@@ -269,7 +301,7 @@ const RIGHT_WORD = "right";
 const BOTH_WORD = "both";
 
 /** The short help in the message of an error. */
-const USAGE = `Usage: run the script with ${LEFT_WORD}, ${RIGHT_WORD}, or ${BOTH_WORD}, or with ${STATUS_OPTION} or ${SELF_TEST_OPTION}. Read the header of the script for the options.`;
+const USAGE = `Usage: run the script with ${LEFT_WORD}, ${RIGHT_WORD}, or ${BOTH_WORD}, or with ${STATUS_OPTION}, ${IDENTIFY_OPTION}, or ${SELF_TEST_OPTION}. Read the header of the script for the options.`;
 
 /** A time: a day, or a day and a UTC time of day. */
 const TIME_FORM = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})Z)?$/;
@@ -297,7 +329,7 @@ export function isRealTime(value: string): boolean {
  * @returns The work that the command line asks for. The words `left`,
  *   `right`, and `both` share one slot: the command line names one of them.
  * @throws Error When an argument is not one that this script reads, or when
- *   `both` stands with `--settings-reset` or `--already-flashed`.
+ *   `both` stands with `--settings-reset`, `--already-flashed`, or `--identify`.
  */
 export function parseArgs(args: readonly string[]): Command {
   if (args.length === 0) throw new Error(USAGE);
@@ -314,6 +346,7 @@ export function parseArgs(args: readonly string[]): Command {
   let firmware: string | null = null;
   let alreadyFlashed = false;
   let flashedAt: string | null = null;
+  let identify = false;
 
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
@@ -325,6 +358,9 @@ export function parseArgs(args: readonly string[]): Command {
     } else if (arg === SETTINGS_RESET_OPTION) {
       if (settingsReset) throw new Error(`${arg} stands twice`);
       settingsReset = true;
+    } else if (arg === IDENTIFY_OPTION) {
+      if (identify) throw new Error(`${arg} stands twice`);
+      identify = true;
     } else if (arg === ALREADY_FLASHED_OPTION) {
       if (alreadyFlashed) throw new Error(`${arg} stands twice`);
       alreadyFlashed = true;
@@ -349,6 +385,24 @@ export function parseArgs(args: readonly string[]): Command {
     }
   }
 
+  if (identify) {
+    if (half === BOTH_WORD) {
+      throw new Error(
+        `${IDENTIFY_OPTION} cannot stand with ${BOTH_WORD}. It reads one half at a time. Name ${LEFT_WORD} or ${RIGHT_WORD}, or name no half.`,
+      );
+    }
+    const clash = settingsReset
+      ? SETTINGS_RESET_OPTION
+      : firmware !== null
+        ? FIRMWARE_OPTION
+        : alreadyFlashed
+          ? ALREADY_FLASHED_OPTION
+          : flashedAt !== null
+            ? FLASHED_AT_OPTION
+            : null;
+    if (clash !== null) throw new Error(`${IDENTIFY_OPTION} cannot stand with ${clash}`);
+    return { kind: "identify", half };
+  }
   if (half === null) {
     throw new Error(`name the half to flash, ${LEFT_WORD} or ${RIGHT_WORD}, or name ${BOTH_WORD}. ${USAGE}`);
   }
@@ -391,7 +445,9 @@ const FLASH_LOG_HEADER = [
   "",
   "`scripts/flash.ts` writes this file. Each row is one flash of one half. The",
   "tool adds each row at the end of the table, and it never changes a row. The",
-  "last row of a half shows the firmware that the half runs now.",
+  "last row of a half records the firmware that the half runs now. A row is a",
+  "record, not a proof. To read the firmware from the half itself, run",
+  `\`${SCRIPT_COMMAND} ${LEFT_WORD} ${IDENTIFY_OPTION}\` or \`${SCRIPT_COMMAND} ${RIGHT_WORD} ${IDENTIFY_OPTION}\`.`,
   "",
   `Run \`${SCRIPT_COMMAND} ${STATUS_OPTION}\` to see the last row of each half. The tool`,
   "writes a row with the source `tool` when it flashes the half. It writes a row",
@@ -693,13 +749,15 @@ function seconds(ms: number): string {
  * it says the time that remains once for each `place.tickMs`.
  *
  * @param place The world to act on.
- * @param half The half that the person puts in the bootloader.
+ * @param half The half that the person puts in the bootloader, or null when
+ *   the person named no half. Then the lines say "the half".
  * @returns The path of the open drive.
  * @throws Error When the bound ends and no single open drive stands.
  */
-async function waitForDrive(place: Place, half: Half): Promise<string> {
+async function waitForDrive(place: Place, half: Half | null): Promise<string> {
+  const whose = half === null ? "the half" : `the ${half} half`;
   place.say(
-    `waiting up to ${seconds(place.openTimeoutMs)} for the ${DRIVE_PREFIX} drive of the ${half} half. Double-tap the reset button of the ${half} half.`,
+    `waiting up to ${seconds(place.openTimeoutMs)} for the ${DRIVE_PREFIX} drive of ${whose}. Double-tap the reset button of ${whose}.`,
   );
   const names = (): string[] => {
     try {
@@ -721,7 +779,7 @@ async function waitForDrive(place: Place, half: Half): Promise<string> {
     {
       everyMs: place.tickMs,
       say: (remainingMs) => {
-        place.say(`still waiting for the ${DRIVE_PREFIX} drive of the ${half} half. ${seconds(remainingMs)} remain.`);
+        place.say(`still waiting for the ${DRIVE_PREFIX} drive of ${whose}. ${seconds(remainingMs)} remain.`);
       },
     },
   );
@@ -1645,6 +1703,395 @@ function pinWarnings(place: Place, left: FlashRow | undefined, right: FlashRow |
 }
 
 // ---------------------------------------------------------------------------
+// identify: which build does the half in the bootloader run?
+// ---------------------------------------------------------------------------
+
+/** The UF2 file that the bootloader makes from the flash, in the drive. */
+export const READBACK_FILE = "CURRENT.UF2";
+
+/**
+ * The most bytes that the read of `CURRENT.UF2` keeps. The whole flash of the
+ * nRF52840 is 1 MiB, and the same flash in 256-byte UF2 blocks is 2 MiB.
+ */
+const READ_LIMIT_BYTES = 4 * 1024 * 1024;
+
+/** The size of one UF2 block, in bytes. */
+const UF2_BLOCK_SIZE = 512;
+
+/** The size of the payload of each block that this tool accepts, in bytes. */
+const UF2_PAYLOAD_SIZE = 256;
+
+/** The offset of the payload in a UF2 block. */
+const UF2_PAYLOAD_OFFSET = 32;
+
+/** The first magic number of a UF2 block. */
+const UF2_MAGIC_START_0 = 0x0a324655;
+
+/** The second magic number of a UF2 block. */
+const UF2_MAGIC_START_1 = 0x9e5d5157;
+
+/** The magic number at the end of a UF2 block. */
+const UF2_MAGIC_END = 0x0ab16f30;
+
+/** The flag that says the family ID field holds a family ID. */
+const UF2_FLAG_FAMILY_ID = 0x00002000;
+
+/** The ID that the family ID field of each block of a UF2 file must hold, and who gives it. */
+interface Uf2Family {
+  readonly id: number;
+  /** The words that name the owner of the ID in the message of a stop. */
+  readonly owner: string;
+}
+
+/** Each image of `firmware/` carries the family ID of the nRF52840. */
+const IMAGE_FAMILY: Uf2Family = { id: 0xada52840, owner: "an image of the nRF52840 has" };
+
+/**
+ * The bootloader of the nice!nano writes its board ID in the family ID field of
+ * each block of `CURRENT.UF2`, not the family ID of the nRF52840. The board ID
+ * is `CFG_UF2_BOARD_APP_ID` of the Adafruit nRF52 bootloader: the USB VID
+ * 0x239A and the PID 0x00B3. Bootloader 0.6.0 on the real board gave it on
+ * 2026-10-12.
+ */
+const READBACK_FAMILY: Uf2Family = { id: 0x239a00b3, owner: "the bootloader of the nice!nano gives" };
+
+/** Where the fields stand in a UF2 block, as byte offsets. */
+const UF2_FIELD = { magic0: 0, magic1: 4, flags: 8, address: 12, size: 16, family: 28, magicEnd: UF2_BLOCK_SIZE - 4 } as const;
+
+/** The word that starts the line of a match in the output of `identify`. */
+const MATCH_WORD = "match";
+
+/** The word that starts the line about the flash log in the output of `identify`. */
+const LOG_WORD = "log";
+
+/** The end of the name of a firmware file. */
+const UF2_EXTENSION = ".uf2";
+
+/** The reminder that ends the output. The half stays in the bootloader until the person acts. */
+const RESET_REMINDER =
+  "Press the reset button of the half one time, or disconnect the half. The half stays in the bootloader until then.";
+
+/** The radix of a hex number. */
+const HEX_RADIX = 16;
+
+/** What `identify` gives back. */
+export interface IdentifyReport {
+  /** The lines for standard output. `run` prints these first, then the warnings, then `RESET_REMINDER`. */
+  readonly lines: readonly string[];
+  /** One full sentence for each thing that needs a person. */
+  readonly warnings: readonly string[];
+  /** 0 when a build matches and agrees with the log. 1 for every other answer. */
+  readonly exitCode: 0 | 1;
+}
+
+/** The blocks of a UF2 file: the payload of each address. */
+type Uf2Blocks = ReadonlyMap<number, Buffer>;
+
+/**
+ * Parse the bytes of a UF2 file into a map from the address of a block to its
+ * payload. The function accepts only the form that the nRF52840 files have.
+ *
+ * @param bytes The bytes of the file.
+ * @param label The name of the file, for the message of a stop.
+ * @param family The ID that the family ID field of each block must hold:
+ *   `IMAGE_FAMILY` for an image, `READBACK_FAMILY` for `CURRENT.UF2`.
+ * @returns The payload of each block, by address.
+ * @throws Error When the length is 0 or not a multiple of 512, when a magic
+ *   number is wrong, when the family flag is not set or the family ID is not
+ *   `family`, when the payload size is not 256, when an address is not a
+ *   multiple of 256, or when an address stands twice. The message names the
+ *   file and the block.
+ */
+function parseUf2(bytes: Buffer, label: string, family: Uf2Family): Uf2Blocks {
+  if (bytes.length === 0 || bytes.length % UF2_BLOCK_SIZE !== 0) {
+    throw new Error(`${label} has ${bytes.length} bytes, and that is not a whole number of ${UF2_BLOCK_SIZE}-byte UF2 blocks`);
+  }
+  const blocks = new Map<number, Buffer>();
+  for (let number = 0; number * UF2_BLOCK_SIZE < bytes.length; number++) {
+    const at = number * UF2_BLOCK_SIZE;
+    const word = (field: number): number => bytes.readUInt32LE(at + field);
+    const fail = (why: string): Error => new Error(`${label}, block ${number}: ${why}`);
+    if (
+      word(UF2_FIELD.magic0) !== UF2_MAGIC_START_0 ||
+      word(UF2_FIELD.magic1) !== UF2_MAGIC_START_1 ||
+      word(UF2_FIELD.magicEnd) !== UF2_MAGIC_END
+    ) {
+      throw fail("a magic number is wrong, thus this is not a UF2 block");
+    }
+    if ((word(UF2_FIELD.flags) & UF2_FLAG_FAMILY_ID) === 0) throw fail("the family flag is not set");
+    if (word(UF2_FIELD.family) !== family.id) {
+      throw fail(`the family ID is 0x${word(UF2_FIELD.family).toString(HEX_RADIX)}, and ${family.owner} 0x${family.id.toString(HEX_RADIX)}`);
+    }
+    if (word(UF2_FIELD.size) !== UF2_PAYLOAD_SIZE) {
+      throw fail(`the payload has ${word(UF2_FIELD.size)} bytes, and this tool reads only ${UF2_PAYLOAD_SIZE}`);
+    }
+    const address = word(UF2_FIELD.address);
+    if (address % UF2_PAYLOAD_SIZE !== 0) throw fail(`the address 0x${address.toString(HEX_RADIX)} is not a multiple of ${UF2_PAYLOAD_SIZE}`);
+    if (blocks.has(address)) throw fail(`the address 0x${address.toString(HEX_RADIX)} stands twice`);
+    blocks.set(address, bytes.subarray(at + UF2_PAYLOAD_OFFSET, at + UF2_PAYLOAD_OFFSET + UF2_PAYLOAD_SIZE));
+  }
+  return blocks;
+}
+
+/** One image of one build directory, with its parsed blocks. */
+interface BuildImage {
+  readonly image: FirmwareName;
+  readonly commit: string;
+  readonly blocks: Uf2Blocks;
+}
+
+/** One real build directory of `firmware/`. */
+interface BuildEntry {
+  /** The name of the directory, relative to `firmware/`. */
+  readonly name: string;
+  /** The links of `firmware/` that point to the directory, sorted. */
+  readonly links: string[];
+  readonly images: BuildImage[];
+}
+
+/**
+ * List the build directories of `firmware/` with their images, and the links
+ * that point to each one.
+ *
+ * A real directory with one or more `.uf2` files is a build. A link is never a
+ * build of its own. A link names the build that it points to, when that build
+ * stands in `firmware/`. Each `.uf2` file goes through `chooseFile`, thus a file
+ * that disagrees with its manifest stops the tool.
+ *
+ * @param place The world to read.
+ * @returns The builds, sorted by name.
+ * @throws Error When a `.uf2` file maps to no image, when a file does not
+ *   agree with its manifest, or when a file does not parse as UF2.
+ */
+function listBuilds(place: Place): BuildEntry[] {
+  const root = realpathSync(place.firmwareRoot);
+  const entries = readdirSync(place.firmwareRoot).sort();
+  const builds: BuildEntry[] = [];
+  for (const name of entries) {
+    const dir = join(place.firmwareRoot, name);
+    if (!lstatSync(dir).isDirectory()) continue;
+    const files = readdirSync(dir).filter((file) => file.endsWith(UF2_EXTENSION));
+    if (files.length === 0) continue;
+    const hasManifest = existsSync(join(dir, MANIFEST_FILE));
+    const images = new Set<FirmwareName>();
+    for (const file of files) {
+      const image = hasManifest ? file.slice(0, -UF2_EXTENSION.length) : shieldOf(file);
+      if (!(FIRMWARE_NAMES as readonly string[]).includes(image)) {
+        throw new Error(`${join(dir, file)} is not an image that this tool knows, and a file that the tool skips can hide a match`);
+      }
+      images.add(image as FirmwareName);
+    }
+    builds.push({
+      name,
+      links: [],
+      images: [...images].sort().map((image) => {
+        const chosen = chooseFile(dir, image);
+        return { image, commit: chosen.commit, blocks: parseUf2(chosen.bytes, chosen.path, IMAGE_FAMILY) };
+      }),
+    });
+  }
+  for (const name of entries) {
+    const path = join(place.firmwareRoot, name);
+    if (!lstatSync(path).isSymbolicLink()) continue;
+    const target = realPathOrNull(path);
+    if (target === null) continue;
+    const inside = relative(root, target);
+    const build = builds.find((candidate) => candidate.name === inside);
+    if (build !== undefined) build.links.push(name);
+  }
+  return builds;
+}
+
+/** One image of one build that the read-back holds. */
+interface Match {
+  readonly directory: string;
+  readonly image: FirmwareName;
+  readonly commit: string;
+  readonly links: readonly string[];
+}
+
+/**
+ * Tell if the read-back holds an image: a block at every address of the image,
+ * with equal payload bytes. Bytes of the read-back outside the image do not count.
+ *
+ * @param readBack The blocks of `CURRENT.UF2`.
+ * @param image The blocks of the image.
+ * @returns "uncovered" when the read-back lacks a block of the image, "match"
+ *   when every block is equal, and "differs" otherwise.
+ */
+function compareImage(readBack: Uf2Blocks, image: Uf2Blocks): "uncovered" | "match" | "differs" {
+  for (const address of image.keys()) {
+    if (!readBack.has(address)) return "uncovered";
+  }
+  for (const [address, payload] of image) {
+    if (!(readBack.get(address) as Buffer).equals(payload)) return "differs";
+  }
+  return "match";
+}
+
+/** Write a number as `0x` and upper-case hex digits. */
+function hexAddress(value: number): string {
+  return `0x${value.toString(HEX_RADIX).toUpperCase()}`;
+}
+
+/**
+ * Read a file through a child `cat` process, with a time limit and a size limit.
+ * A file that never ends (a FIFO with no writer, or a drive that hangs) blocks
+ * a read for ever. A read in the thread pool of Node also blocks the exit of
+ * the process. A child process has no such fault: the function kills it and
+ * lets it go, thus the parent holds nothing and exits at once.
+ *
+ * @param path The path of the file.
+ * @param timeoutMs The most time to wait for the end of the file.
+ * @returns The bytes of the file. They stay in memory.
+ * @throws Error When the time limit ends, when the file holds more than
+ *   `READ_LIMIT_BYTES` bytes, when `cat` does not start, or when `cat` exits
+ *   with an error. The message names the file.
+ */
+function readWithLimits(path: string, timeoutMs: number): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    const child = spawn("cat", ["--", path], { stdio: ["ignore", "pipe", "pipe"] });
+    const chunks: Buffer[] = [];
+    const complaints: Buffer[] = [];
+    let kept = 0;
+    let settled = false;
+    const abandon = (error: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.kill("SIGKILL");
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
+      reject(error);
+    };
+    const timer = setTimeout(
+      () => abandon(new Error(`the read of ${path} did not end in ${timeoutMs} ms, thus the script stops. Disconnect the half and try again.`)),
+      timeoutMs,
+    );
+    child.stdout.on("data", (chunk: Buffer) => {
+      kept += chunk.length;
+      if (kept > READ_LIMIT_BYTES) {
+        abandon(new Error(`${path} holds more than ${READ_LIMIT_BYTES} bytes, and that is more than the flash of the half`));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    child.stderr.on("data", (chunk: Buffer) => complaints.push(chunk));
+    child.on("error", (error) => abandon(new Error(`the script cannot start cat to read ${path}: ${error.message}`)));
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0) {
+        resolve(Buffer.concat(chunks));
+        return;
+      }
+      reject(new Error(`cat could not read ${path}: ${Buffer.concat(complaints).toString("utf8").trim() || `exit code ${code}`}`));
+    });
+  });
+}
+
+/**
+ * Read `CURRENT.UF2` from the half in the bootloader, and name the builds of
+ * `firmware/` whose images the half holds. The function never writes a file,
+ * a row, or a byte to the drive. The read-back stays in memory.
+ *
+ * @param command The command.
+ * @param place The world to act on.
+ * @returns The lines, the warnings, and the exit code.
+ * @throws Error When a file of `firmware/` does not agree with its manifest or
+ *   does not parse (the check comes before the wait for the drive), when no
+ *   single open drive stands, when the drive has no `CURRENT.UF2`, when the
+ *   read-back does not parse, when the read-back does not cover an image and
+ *   no image matches, or when the log does not parse.
+ */
+export async function identify(command: IdentifyCommand, place: Place): Promise<IdentifyReport> {
+  const rows = readLog(place);
+  // Read and check every file of firmware/ before the wait. A person must not
+  // put the half in the bootloader to learn that a file is bad.
+  const builds = listBuilds(place);
+  const drive = await waitForDrive(place, command.half);
+  const readBackPath = join(drive, READBACK_FILE);
+  if (!existsSync(readBackPath)) throw new Error(`${drive} has no ${READBACK_FILE}, thus the script cannot read the half`);
+  const readBack = parseUf2(await readWithLimits(readBackPath, place.readTimeoutMs), readBackPath, READBACK_FAMILY);
+  const addresses = [...readBack.keys()];
+  const lines = [
+    `read ${READBACK_FILE} from ${drive}: ${readBack.size} blocks, ${hexAddress(Math.min(...addresses))} to ${hexAddress(Math.max(...addresses) + UF2_PAYLOAD_SIZE)}`,
+  ];
+  const warnings: string[] = [];
+
+  const matches: Match[] = [];
+  const uncovered: string[] = [];
+  for (const build of builds) {
+    for (const image of build.images) {
+      const verdict = compareImage(readBack, image.blocks);
+      if (verdict === "uncovered") uncovered.push(`${build.name}/${image.image}`);
+      if (verdict === "match") matches.push({ directory: build.name, image: image.image, commit: image.commit, links: build.links });
+    }
+  }
+  if (matches.length === 0 && uncovered.length > 0) {
+    throw new Error(
+      `${READBACK_FILE} does not cover ${uncovered.sort().join(", ")}, thus the script cannot say that no build matches`,
+    );
+  }
+  for (const match of matches) {
+    const commit = match.commit === NO_MANIFEST ? NO_MANIFEST : shortSha(match.commit);
+    const links = match.links.length > 0 ? `  (${match.links.join(", ")})` : "";
+    lines.push(`${MATCH_WORD}  ${match.image}  ${match.directory}  ${commit}${links}`);
+  }
+  if (matches.length === 0) {
+    lines.push(`no build in ${FIRMWARE_DIR}/ matches the bytes of the half`);
+    return { lines, warnings, exitCode: 1 };
+  }
+
+  const images = new Set(matches.map((match) => match.image));
+  const own = (half: Half): FirmwareName => (half === LEFT_WORD ? "sofle_left" : "sofle_right");
+  const other = (half: Half): FirmwareName => own(half === LEFT_WORD ? RIGHT_WORD : LEFT_WORD);
+  const derived: Half | null =
+    images.size !== 1 ? null : images.has("sofle_left") ? LEFT_WORD : images.has("sofle_right") ? RIGHT_WORD : null;
+  const half = command.half ?? derived;
+  if (half === null) {
+    warnings.push(
+      `The bytes do not say which half this is. Run the script again with the half: ${SCRIPT_COMMAND} ${LEFT_WORD} ${IDENTIFY_OPTION} or ${SCRIPT_COMMAND} ${RIGHT_WORD} ${IDENTIFY_OPTION}.`,
+    );
+    return { lines, warnings, exitCode: 1 };
+  }
+  const usable = matches.filter((match) => match.image !== other(half));
+  if (usable.length === 0) {
+    warnings.push(
+      `The ${half} half runs ${other(half)}, the image of the other half. Flash the half with its own image: ${SCRIPT_COMMAND} ${half}.`,
+    );
+    return { lines, warnings, exitCode: 1 };
+  }
+
+  const last = rows.filter((row) => row.half === half).at(-1);
+  if (last !== undefined && usable.some((match) => match.image === last.image && match.directory === last.directory)) {
+    lines.push(`${LOG_WORD}    ${half}  ${last.time}  ${last.image}  ${last.directory}  ${last.source}  (agrees)`);
+    return { lines, warnings, exitCode: 0 };
+  }
+
+  lines.push(
+    last === undefined
+      ? `${LOG_WORD}    ${half}  no row`
+      : `${LOG_WORD}    ${half}  ${last.time}  ${last.image}  ${last.directory}  ${last.source}  (differs)`,
+  );
+  const preferred = (names: readonly string[]): Match | undefined =>
+    names.flatMap((link) => usable.filter((match) => match.links.includes(link)))[0];
+  // The last name is the last in code-unit order. A locale order changes from one machine to another.
+  const chosen =
+    preferred([LATEST_LINK, LAST_KNOWN_GOOD_LINK]) ??
+    [...usable].sort((a, b) => (a.directory < b.directory ? -1 : a.directory > b.directory ? 1 : 0)).at(-1) as Match;
+  const inChosen = usable.filter((match) => match.directory === chosen.directory);
+  const pick = inChosen.find((match) => match.image === own(half)) ?? inChosen[0];
+  const reset = pick.image === RESET_IMAGE ? ` ${SETTINGS_RESET_OPTION}` : "";
+  warnings.push(
+    `The ${half} half runs ${pick.image} of ${pick.directory}, and the last row of the ${half} half in the flash log does not say so. Add the row with ${SCRIPT_COMMAND} ${half}${reset} ${ALREADY_FLASHED_OPTION} ${FIRMWARE_OPTION} ${pick.directory}. Add ${FLASHED_AT_OPTION} <time> when you know the time of the flash. The row gets the clock time otherwise.`,
+  );
+  return { lines, warnings, exitCode: 1 };
+}
+
+// ---------------------------------------------------------------------------
 // The self-test
 // ---------------------------------------------------------------------------
 
@@ -1671,6 +2118,28 @@ const SIM_POLL_MS = 2;
 
 /** A simulated half stops by itself after this time. */
 const SIM_BOUND_MS = 5_000;
+
+/** The time that a test waits for a read before it fails the test, in milliseconds. */
+const TEST_READ_GUARD_MS = 3_000;
+
+/**
+ * Feed an empty file to a FIFO that a blocked reader waits on. The reader then
+ * sees the end of the file and returns. A test calls this after it fails, thus
+ * the blocked read cannot hold the exit of the self-test.
+ *
+ * @param fifo The path of the FIFO.
+ */
+function unblockFifo(fifo: string): void {
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
+      return;
+    } catch {
+      Atomics.wait(pause, 0, 0, 50);
+    }
+  }
+}
 
 /** The directory and the `Place` of one test. */
 interface TestRoot {
@@ -1701,6 +2170,7 @@ async function withRoot(body: (t: TestRoot) => Promise<void>): Promise<void> {
       volumes,
       openTimeoutMs: TEST_TIMEOUT_MS,
       closeTimeoutMs: TEST_TIMEOUT_MS,
+      readTimeoutMs: TEST_TIMEOUT_MS,
       pollMs: TEST_POLL_MS,
       tickMs: TEST_TICK_MS,
       say: (line) => {
@@ -1959,6 +2429,274 @@ function simulateBoth(
   };
 }
 
+/** A second commit hash that the fake builds name. Its short form is `0e6bfa6`. */
+const COMMIT_B = "0e6bfa6b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f";
+
+/** The size of one UF2 block in a test file. */
+const TEST_UF2_BLOCK = 512;
+
+/** The size of the payload of one block in a test file. */
+const TEST_UF2_PAYLOAD = 256;
+
+/** The address where each fake image starts, as the real images do. */
+const TEST_IMAGE_START = 0x26000;
+
+/** The first address of a fake `CURRENT.UF2`, as the bootloader gives it. */
+const TEST_READBACK_START = 0x1000;
+
+/** The end of the last block of a fake `CURRENT.UF2`, as the bootloader gives it. */
+const TEST_READBACK_END = 0xed000;
+
+/**
+ * The family ID of each block of a fake `CURRENT.UF2`: the board ID of the
+ * nice!nano, as bootloader 0.6.0 on the real board gives it. The test writes
+ * the number, and it does not take `READBACK_FAMILY` from the tool.
+ */
+const TEST_READBACK_FAMILY = 0x239a00b3;
+
+/** The number of blocks of each fake image. The images have different sizes. */
+const TEST_IMAGE_BLOCKS: Readonly<Record<FirmwareName, number>> = { sofle_left: 3, sofle_right: 4, settings_reset: 2 };
+
+/** One block of a fake UF2 file: an address and a payload of 256 bytes. */
+interface TestBlock {
+  readonly address: number;
+  readonly payload: Buffer;
+}
+
+/**
+ * Make 256 bytes that depend on a seed text. Two seeds give two different payloads.
+ *
+ * @param seed The text.
+ * @returns 256 bytes.
+ */
+function seededPayload(seed: string): Buffer {
+  const parts: Buffer[] = [];
+  for (let counter = 0; parts.length * 32 < TEST_UF2_PAYLOAD; counter++) {
+    parts.push(createHash("sha256").update(`${seed} ${counter}`).digest());
+  }
+  return Buffer.concat(parts).subarray(0, TEST_UF2_PAYLOAD);
+}
+
+/**
+ * Write the bytes of a UF2 file, as the real files have them: flags 0x2000, a
+ * family ID, and the number of the block and of all blocks.
+ *
+ * @param blocks The blocks, in file order.
+ * @param family The family ID of each block. The default is 0xADA52840, the
+ *   family ID of the nRF52840 that each image carries.
+ * @returns The bytes of the file.
+ */
+function renderTestUf2(blocks: readonly TestBlock[], family: number = 0xada52840): Buffer {
+  const file = Buffer.alloc(blocks.length * TEST_UF2_BLOCK);
+  blocks.forEach((block, index) => {
+    const at = index * TEST_UF2_BLOCK;
+    file.writeUInt32LE(0x0a324655, at);
+    file.writeUInt32LE(0x9e5d5157, at + 4);
+    file.writeUInt32LE(0x2000, at + 8);
+    file.writeUInt32LE(block.address, at + 12);
+    file.writeUInt32LE(TEST_UF2_PAYLOAD, at + 16);
+    file.writeUInt32LE(index, at + 20);
+    file.writeUInt32LE(blocks.length, at + 24);
+    file.writeUInt32LE(family, at + 28);
+    block.payload.copy(file, at + 32);
+    file.writeUInt32LE(0x0ab16f30, at + TEST_UF2_BLOCK - 4);
+  });
+  return file;
+}
+
+/**
+ * Read the blocks of a fake UF2 file by offset. The test does not use the
+ * parser of the tool for this, because the test must not trust the code that it tests.
+ *
+ * @param file The bytes of a file that `renderTestUf2` wrote.
+ * @returns The blocks, in file order.
+ */
+function testBlocksOf(file: Buffer): TestBlock[] {
+  const blocks: TestBlock[] = [];
+  for (let at = 0; at < file.length; at += TEST_UF2_BLOCK) {
+    blocks.push({
+      address: file.readUInt32LE(at + 12),
+      payload: Buffer.from(file.subarray(at + 32, at + 32 + TEST_UF2_PAYLOAD)),
+    });
+  }
+  return blocks;
+}
+
+/**
+ * Write a fake build whose three images are real UF2 files: a few blocks each,
+ * starting at 0x26000, with payload bytes that differ between images and
+ * between builds. `MANIFEST.md` holds the true SHA-256 values.
+ *
+ * @param firmwareRoot The `firmware/` directory of the test.
+ * @param name The name of the build directory.
+ * @param commit The commit that the manifest names.
+ * @param seed A text that the payload bytes depend on. The default is the name
+ *   of the build. Two builds with one seed hold equal payloads.
+ * @param blockCounts The number of blocks of an image, for each image that the
+ *   test names. An image that the test does not name has `TEST_IMAGE_BLOCKS` blocks.
+ * @returns The facts of the build. `bytes` holds the UF2 file of each image.
+ */
+function writeFakeUf2Build(
+  firmwareRoot: string,
+  name: string,
+  commit: string = COMMIT_B,
+  seed: string = name,
+  blockCounts: Partial<Record<FirmwareName, number>> = {},
+): FakeBuild {
+  const dir = join(firmwareRoot, name);
+  mkdirSync(dir, { recursive: true });
+  const bytes = {} as Record<FirmwareName, Buffer>;
+  const files: FileFact[] = [];
+  for (const image of FIRMWARE_NAMES) {
+    const blocks: TestBlock[] = [];
+    for (let index = 0; index < (blockCounts[image] ?? TEST_IMAGE_BLOCKS[image]); index++) {
+      blocks.push({
+        address: TEST_IMAGE_START + index * TEST_UF2_PAYLOAD,
+        payload: seededPayload(`${seed} ${image} ${index}`),
+      });
+    }
+    const data = renderTestUf2(blocks);
+    bytes[image] = data;
+    writeFileSync(join(dir, `${image}.uf2`), data);
+    files.push({ name: image, original: `${image}-nice_nano@2.0.0__zmk-zmk.uf2`, bytes: data.length, sha256: shaOf(data) });
+  }
+  writeFileSync(
+    join(dir, MANIFEST_FILE),
+    renderManifest({
+      directory: name,
+      repo: "timmattison/zmk-config-sofle",
+      commit,
+      subject: "test build",
+      branch: "main",
+      runId: 1,
+      runUrl: "https://github.com/timmattison/zmk-config-sofle/actions/runs/1",
+      builtAt: TEST_BUILT_AT,
+      artifactId: 1,
+      files,
+      head: "HEAD is this commit, and the working tree is clean",
+    }),
+  );
+  return { name, dir, commit, bytes };
+}
+
+/**
+ * Make a fake `CURRENT.UF2`: one block of 256 bytes for each address from
+ * `start` to `end`, with filler bytes that differ from every image, and the
+ * payloads of one image laid over the filler at their addresses. Each block
+ * carries 0x239A00B3, the board ID that the bootloader of the nice!nano gives.
+ *
+ * @param images The UF2 file of the image to lay over the filler, or null for filler only.
+ *   A list lays its files in order, thus a later file covers an earlier one.
+ * @param start The first address. The default is 0x1000.
+ * @param end The end of the last block. The default is 0xED000.
+ * @returns The bytes of the file.
+ */
+function makeReadBack(images: Buffer | readonly Buffer[] | null, start: number = TEST_READBACK_START, end: number = TEST_READBACK_END): Buffer {
+  const blocks = new Map<number, Buffer>();
+  for (let address = start; address < end; address += TEST_UF2_PAYLOAD) {
+    blocks.set(address, seededPayload(`filler ${address}`));
+  }
+  const files = images === null ? [] : Buffer.isBuffer(images) ? [images] : images;
+  for (const file of files) {
+    for (const block of testBlocksOf(file)) blocks.set(block.address, block.payload);
+  }
+  return renderTestUf2(
+    [...blocks].map(([address, payload]) => ({ address, payload })),
+    TEST_READBACK_FAMILY,
+  );
+}
+
+/**
+ * Make the fake drive of a half in the bootloader: `INFO_UF2.TXT` and `CURRENT.UF2`.
+ *
+ * @param volumes The `volumes` directory of the test.
+ * @param readBack The bytes of `CURRENT.UF2`, or null for a drive with no `CURRENT.UF2`.
+ * @returns The path of the drive.
+ */
+function writeFakeDrive(volumes: string, readBack: Buffer | null): string {
+  const drive = join(volumes, DRIVE_PREFIX);
+  mkdirSync(drive, { recursive: true });
+  writeFileSync(join(drive, UF2_INFO_FILE), "UF2 Bootloader\n");
+  if (readBack !== null) writeFileSync(join(drive, "CURRENT.UF2"), readBack);
+  return drive;
+}
+
+/**
+ * Make a row of the flash log for an image of a fake build, as the tool writes it.
+ *
+ * @param build The fake build.
+ * @param half The half of the row.
+ * @param image The image of the row.
+ * @returns The row. Its time is fixed and its source is `tool`.
+ */
+function testRow(build: FakeBuild, half: Half, image: FirmwareName): FlashRow {
+  return {
+    time: "2026-10-12T22:23:56Z",
+    half,
+    image,
+    directory: build.name,
+    commit: build.commit,
+    sha256: shaOf(build.bytes[image]),
+    source: "tool",
+  };
+}
+
+/** The address of the first page of `storage_partition`, where the bond keys stand. */
+const TEST_STORAGE_ADDRESS = 0xec000;
+
+/** The address of a filler block that also holds the marker. */
+const TEST_MARKER_FILLER_ADDRESS = 0x3000;
+
+/** 16 bytes that are not text. A test looks for them in the output of the tool. */
+const TEST_MARKER = Buffer.from([0x5a, 0xc3, 0x96, 0xe1, 0x7d, 0x2b, 0xf4, 0x88, 0x1c, 0xa9, 0x63, 0xd0, 0x3e, 0xb7, 0x45, 0x9f]);
+
+/**
+ * Put the marker at the start of the payload of two blocks of a fake
+ * `CURRENT.UF2`: the first block of `storage_partition` and one filler block.
+ *
+ * @param readBack The bytes of a fake `CURRENT.UF2` that holds both addresses.
+ * @returns New bytes. The input stays as it is.
+ */
+function markReadBack(readBack: Buffer): Buffer {
+  const blocks = testBlocksOf(readBack).map((block) => {
+    if (block.address !== TEST_STORAGE_ADDRESS && block.address !== TEST_MARKER_FILLER_ADDRESS) return block;
+    const payload = Buffer.from(block.payload);
+    TEST_MARKER.copy(payload, 0);
+    return { address: block.address, payload };
+  });
+  return renderTestUf2(blocks, TEST_READBACK_FAMILY);
+}
+
+/**
+ * Describe every path under a directory: its type, size, mode, and the SHA-256
+ * of a file, or the target text of a link. Two equal lists mean that nothing
+ * under the directory changed, and that nothing was added or removed.
+ *
+ * @param root The directory.
+ * @returns One line for each path, sorted by path.
+ */
+function snapshotTree(root: string): string[] {
+  const lines: string[] = [];
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir).sort()) {
+      const path = join(dir, name);
+      const info = lstatSync(path);
+      const where = relative(root, path);
+      const mode = (info.mode & 0o7777).toString(8);
+      if (info.isSymbolicLink()) {
+        lines.push(`${where}\tlink\t${mode}\t${readlinkSync(path)}`);
+      } else if (info.isDirectory()) {
+        lines.push(`${where}\tdirectory\t${mode}`);
+        walk(path);
+      } else {
+        lines.push(`${where}\tfile\t${info.size}\t${mode}\t${shaOf(readFileSync(path))}`);
+      }
+    }
+  };
+  walk(root);
+  return lines;
+}
+
 /** One stop of the tool, and what the test proves about it. */
 interface StopCase {
   /** The flash, the flash of both halves, or the record that must stop. */
@@ -2119,6 +2857,20 @@ async function selfTest(): Promise<void> {
     "a settings reset can be a record too",
   );
 
+  assert.deepEqual(parseArgs(["--identify"]), { kind: "identify", half: null }, "--identify alone names no half");
+  for (const half of ["left", "right"] as const) {
+    assert.deepEqual(
+      parseArgs([half, "--identify"]),
+      { kind: "identify", half },
+      `${half} before --identify names the ${half} half`,
+    );
+    assert.deepEqual(
+      parseArgs(["--identify", half]),
+      { kind: "identify", half },
+      `${half} after --identify names the ${half} half`,
+    );
+  }
+
   const refused: ReadonlyArray<readonly [readonly string[], RegExp, string]> = [
     [[], /usage/i, "no argument"],
     [["--status", "right"], /--status must stand alone/, "--status with a half"],
@@ -2147,6 +2899,19 @@ async function selfTest(): Promise<void> {
     [["right", "--already-flashed", "--flashed-at", "2026-10-09T25:00:00Z"], /25:00:00/, "an hour that does not exist"],
     [["right", "--already-flashed", "--flashed-at", "2026-10-09T10:00:00"], /10:00:00/, "a time with no Z"],
     [["right", "--already-flashed", "--flashed-at", "2026-10-09T10:00:00+02:00"], /\+02:00/, "a local time"],
+    [["--identify", "--identify"], /--identify stands twice/, "--identify twice"],
+    [["--identify", "--settings-reset"], /--identify cannot stand with --settings-reset/, "--identify with --settings-reset"],
+    [["--identify", "--firmware", "x"], /--identify cannot stand with --firmware/, "--identify with --firmware"],
+    [["--identify", "--already-flashed"], /--identify cannot stand with --already-flashed/, "--identify with --already-flashed"],
+    [
+      ["--identify", "--flashed-at", "2026-10-09"],
+      /--identify cannot stand with --flashed-at/,
+      "--identify with --flashed-at",
+    ],
+    [["--identify", "--status"], /--status must stand alone/, "--identify with --status"],
+    [["--status", "--identify"], /--status must stand alone/, "--status before --identify"],
+    [["--identify", "--self-test"], /--self-test must stand alone/, "--identify with --self-test"],
+    [["left", "right", "--identify"], /one half/, "--identify with two halves"],
     [["bogus"], /bogus/, "an unknown word"],
     [["right", "--bogus"], /--bogus/, "an unknown option"],
     [["both", "left"], /one half/, "both and left"],
@@ -2155,6 +2920,8 @@ async function selfTest(): Promise<void> {
     [["both", "--settings-reset"], /--settings-reset cannot stand with both/, "both with --settings-reset"],
     [["--settings-reset", "both"], /--settings-reset cannot stand with both/, "--settings-reset before both"],
     [["both", "--already-flashed"], /--already-flashed cannot stand with both/, "both with --already-flashed"],
+    [["--identify", "both"], /--identify cannot stand with both[^]*one half/, "--identify with both"],
+    [["both", "--identify"], /--identify cannot stand with both[^]*one half/, "both before --identify"],
   ];
   for (const [args, message, label] of refused) {
     assert.throws(() => parseArgs(args), message, `parseArgs refuses ${label}`);
@@ -2169,7 +2936,9 @@ async function selfTest(): Promise<void> {
     "",
     "`scripts/flash.ts` writes this file. Each row is one flash of one half. The",
     "tool adds each row at the end of the table, and it never changes a row. The",
-    "last row of a half shows the firmware that the half runs now.",
+    "last row of a half records the firmware that the half runs now. A row is a",
+    "record, not a proof. To read the firmware from the half itself, run",
+    "`./scripts/flash.ts left --identify` or `./scripts/flash.ts right --identify`.",
     "",
     "Run `./scripts/flash.ts --status` to see the last row of each half. The tool",
     "writes a row with the source `tool` when it flashes the half. It writes a row",
@@ -2622,8 +3391,8 @@ async function selfTest(): Promise<void> {
     "the last row needs no newline",
   );
 
-  // The header is on line 11, the delimiter on line 12, the first row on line 13.
-  const firstRow = 13;
+  // The header is on line 13, the delimiter on line 14, the first row on line 15.
+  const firstRow = 15;
   const good = renderRow(rowTool);
   const refusedLogs: ReadonlyArray<readonly [string, number, string]> = [
     [`${good}\n| garbage |\n`, firstRow + 1, "a malformed row"],
@@ -2666,7 +3435,7 @@ async function selfTest(): Promise<void> {
     () => parseFlashLog(logHeader + `${good}\n${renderRow({ ...rowTool, time: "2026-10-09T20:00:00Z" })}\n`),
     (error: unknown) =>
       error instanceof Error &&
-      /earlier than the row of the right half on line 13/.test(error.message) &&
+      /earlier than the row of the right half on line 15/.test(error.message) &&
       error.message.includes("2026-10-09T20:00:00Z") &&
       error.message.includes("2026-10-09T20:15:03Z") &&
       error.message.includes("time order"),
@@ -2729,7 +3498,7 @@ async function selfTest(): Promise<void> {
     try {
       await assert.rejects(
         flash({ kind: "flash", half: "right", image: "sofle_right", firmware: null }, t.place),
-        /line 13:/,
+        /line 15:/,
         "a log that does not parse stops the flash, and the message names the line",
       );
       assert.equal(half.received(), null, "the stop comes before the copy: no file reached the drive");
@@ -3339,6 +4108,7 @@ async function selfTest(): Promise<void> {
         `  volumes: ${JSON.stringify(t.volumes)},`,
         `  openTimeoutMs: ${TEST_TIMEOUT_MS},`,
         `  closeTimeoutMs: ${TEST_TIMEOUT_MS},`,
+        `  readTimeoutMs: ${TEST_TIMEOUT_MS},`,
         `  pollMs: ${TEST_POLL_MS},`,
         `  tickMs: ${TEST_TICK_MS},`,
         `  say: () => {},`,
@@ -3826,7 +4596,7 @@ async function selfTest(): Promise<void> {
     const broken = await run(["--status"], t.place);
     assert.equal(broken.exitCode, 2, "--status with a log that does not parse exits 2");
     assert.deepEqual(broken.out, [], "--status that cannot answer prints nothing to standard output");
-    assert.match(broken.err.join("\n"), /line 13.*this line is not a row/s, "--status that cannot answer names the line");
+    assert.match(broken.err.join("\n"), /line 15.*this line is not a row/s, "--status that cannot answer names the line");
     assert.equal(readFileSync(logPath, "utf8"), bad, "--status never changes the log");
   });
 
@@ -4262,7 +5032,7 @@ async function selfTest(): Promise<void> {
     const found = checkoutWarnings(status(placeOf([{ path: a, branch: "broken" }])));
     assert.equal(found.length, 1, "a log that does not parse gives one warning");
     assert.ok(found[0].includes(a) && found[0].includes("branch broken"), "the warning names the checkout and the branch");
-    assert.match(found[0], /line 13/, "the warning holds the line number of the parser message");
+    assert.match(found[0], /line 15/, "the warning holds the line number of the parser message");
   });
 
   await withOthers(async (t, build, _other, placeOf) => {
@@ -4408,6 +5178,7 @@ async function selfTest(): Promise<void> {
   assert.equal(real.cwd, process.cwd(), "the real working directory is the working directory");
   assert.equal(real.volumes, "/Volumes", "the real drives mount in /Volumes");
   assert.equal(real.openTimeoutMs, 60_000, "the drive gets 60 seconds to open");
+  assert.equal(real.readTimeoutMs, 30_000, "the read of CURRENT.UF2 gets 30 seconds");
   assert.equal(real.closeTimeoutMs, 30_000, "the drive gets 30 seconds to close");
   assert.equal(real.pollMs, 250, "the script looks at the drive four times a second");
   assert.equal(real.tickMs, 10_000, "the script says the time that remains every 10 seconds");
@@ -4462,6 +5233,745 @@ async function selfTest(): Promise<void> {
     assert.deepEqual(refusedRun.out, [], "a stop prints nothing to standard output");
     assert.ok(refusedRun.err.join("\n").includes("one half"), "the stop says why");
   });
+
+  // --- identify ------------------------------------------------------------
+  // A copy of the reminder line on purpose: the test must not read the constant
+  // of the code that it tests.
+  const resetReminder =
+    "Press the reset button of the half one time, or disconnect the half. The half stays in the bootloader until then.";
+  // A read-back that holds the right image of the build that the log names:
+  // the match agrees with the last row of the right half, and the exit code is 0.
+  await withRoot(async (t) => {
+    writeFakeUf2Build(t.firmwareRoot, "2026-10-09-8b50040", COMMIT_A);
+    const build = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    writeLink(t.firmwareRoot, LATEST_LINK, build.name);
+    const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
+    const rightRow: FlashRow = {
+      time: "2026-10-12T22:23:56Z",
+      half: "right",
+      image: "sofle_right",
+      directory: build.name,
+      commit: build.commit,
+      sha256: shaOf(build.bytes.sofle_right),
+      source: "tool",
+    };
+    writeFileSync(logPath, logHeader + rowsText([rightRow]));
+    const readBack = makeReadBack(build.bytes.sofle_right);
+    const drive = writeFakeDrive(t.volumes, readBack);
+    const logBefore = readFileSync(logPath, "utf8");
+
+    const done = await run(["--identify"], t.place);
+    assert.deepEqual(done.err, [], "identify: a match that agrees prints nothing to standard error");
+    assert.equal(done.exitCode, 0, "identify: a right read-back that agrees with the log exits 0");
+    assert.ok(
+      done.out.includes("match  sofle_right  2026-10-12-0e6bfa6  0e6bfa6  (latest)"),
+      `identify: one match line names the image, the directory, the commit, and the link: ${JSON.stringify(done.out)}`,
+    );
+    assert.equal(
+      done.out.filter((line) => line.startsWith("match ")).length,
+      1,
+      "identify: the older build, whose bytes differ, gives no match line",
+    );
+    assert.ok(
+      done.out.some((line) => line.startsWith("log    right  2026-10-12T22:23:56Z  sofle_right  2026-10-12-0e6bfa6") && line.endsWith("(agrees)")),
+      "identify: a line says that the last row of the right half agrees",
+    );
+    assert.equal(done.out.at(-1), resetReminder, "identify: the last line tells the person to reset or disconnect the half");
+    assert.equal(readFileSync(logPath, "utf8"), logBefore, "identify: the tool does not change the log");
+    assert.deepEqual(readFileSync(join(drive, "CURRENT.UF2")), readBack, "identify: the tool does not change the drive");
+  });
+
+  // The half comes from the image when no half is named: a sofle_left read-back
+  // gives the left half, and the last left row agrees.
+  await withRoot(async (t) => {
+    const build = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "left", "sofle_left")]));
+    writeFakeDrive(t.volumes, makeReadBack(build.bytes.sofle_left));
+
+    const done = await run(["--identify"], t.place);
+    assert.deepEqual(done.err, [], "identify: a left read-back prints nothing to standard error");
+    assert.equal(done.exitCode, 0, "identify: a left read-back that agrees with the log exits 0");
+    assert.deepEqual(
+      done.out.filter((line) => line.startsWith("match ")),
+      ["match  sofle_left  2026-10-12-0e6bfa6  0e6bfa6"],
+      "identify: the left read-back gives one match line, for sofle_left",
+    );
+    assert.ok(
+      done.out.some((line) => line.startsWith("log    left  2026-10-12T22:23:56Z  sofle_left  2026-10-12-0e6bfa6") && line.endsWith("(agrees)")),
+      `identify: with no half named, the log line names the left half from the image: ${JSON.stringify(done.out)}`,
+    );
+  });
+
+  // A settings_reset read-back with a named half: the match line names
+  // settings_reset, and the last row of that half agrees.
+  await withRoot(async (t) => {
+    const build = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "settings_reset")]));
+    writeFakeDrive(t.volumes, makeReadBack(build.bytes.settings_reset));
+
+    const done = await run(["right", "--identify"], t.place);
+    assert.deepEqual(done.err, [], "identify: a settings_reset read-back prints nothing to standard error");
+    assert.equal(done.exitCode, 0, "identify: a settings_reset read-back that agrees with the last right row exits 0");
+    assert.deepEqual(
+      done.out.filter((line) => line.startsWith("match ")),
+      ["match  settings_reset  2026-10-12-0e6bfa6  0e6bfa6"],
+      "identify: the match line names settings_reset",
+    );
+    assert.ok(
+      done.out.some((line) => line.startsWith("log    right  ") && line.includes("settings_reset") && line.endsWith("(agrees)")),
+      `identify: the log line for settings_reset agrees: ${JSON.stringify(done.out)}`,
+    );
+  });
+
+  // Old bytes after the end of the image do not stop a match. The old build has
+  // a longer sofle_right. The new image lies over the old one, and the tail of
+  // the old image stays after the end of the new one.
+  await withRoot(async (t) => {
+    const old = writeFakeUf2Build(t.firmwareRoot, "2026-10-09-8b50040", COMMIT_A, "old", { sofle_right: 6 });
+    const next = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B, "next", { sofle_right: 4 });
+    writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(next, "right", "sofle_right")]));
+    writeFakeDrive(t.volumes, makeReadBack([old.bytes.sofle_right, next.bytes.sofle_right]));
+
+    const done = await run(["--identify"], t.place);
+    assert.deepEqual(done.err, [], "identify: a read-back with an old tail prints nothing to standard error");
+    assert.equal(done.exitCode, 0, "identify: a read-back with an old tail after the new image exits 0");
+    assert.deepEqual(
+      done.out.filter((line) => line.startsWith("match ")),
+      ["match  sofle_right  2026-10-12-0e6bfa6  0e6bfa6"],
+      "identify: old bytes after the end of the image leave one match line, for the new build",
+    );
+  });
+
+  // The comparison reads every byte of the image. One changed byte in the first
+  // block, or in the last block, gives no match.
+  await withRoot(async (t) => {
+    const build = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "sofle_right")]));
+    const image = build.bytes.sofle_right;
+    const firstPayloadByte = 32;
+    const lastPayloadByte = image.length - 512 + 32 + 255;
+    for (const [where, offset] of [
+      ["first payload byte of the first block", firstPayloadByte],
+      ["last payload byte of the last block", lastPayloadByte],
+    ] as const) {
+      const changed = Buffer.from(image);
+      changed[offset] ^= 0xff;
+      rmSync(join(t.volumes, DRIVE_PREFIX), { recursive: true, force: true });
+      writeFakeDrive(t.volumes, makeReadBack(changed));
+
+      const done = await run(["right", "--identify"], t.place);
+      assert.deepEqual(done.err, [], `identify: a changed ${where} prints nothing to standard error`);
+      assert.equal(done.exitCode, 1, `identify: a changed ${where} exits 1`);
+      assert.deepEqual(
+        done.out.filter((line) => line.startsWith("match ")),
+        [],
+        `identify: a changed ${where} gives no match line`,
+      );
+      assert.ok(
+        done.out.some((line) => line.startsWith("no build in ") && line.includes("matches")),
+        `identify: a changed ${where} gives a line that says no build matches: ${JSON.stringify(done.out)}`,
+      );
+    }
+  });
+
+  // Two directories with equal bytes both show. A link shows beside its
+  // directory, and never as a directory of its own.
+  await withRoot(async (t) => {
+    const first = writeFakeUf2Build(t.firmwareRoot, "2026-10-09-8b50040", COMMIT_A, "same");
+    const second = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B, "same");
+    writeLink(t.firmwareRoot, LATEST_LINK, second.name);
+    writeLink(t.firmwareRoot, LAST_KNOWN_GOOD_LINK, first.name);
+    writeFakeDrive(t.volumes, makeReadBack(first.bytes.sofle_right));
+    for (const build of [first, second]) {
+      writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "sofle_right")]));
+      const done = await run(["--identify"], t.place);
+      assert.deepEqual(done.err, [], `identify: equal builds with a row for ${build.name} print nothing to standard error`);
+      assert.equal(done.exitCode, 0, `identify: a row for ${build.name} agrees when two directories hold equal bytes`);
+      assert.deepEqual(
+        done.out.filter((line) => line.startsWith("match ")),
+        [
+          "match  sofle_right  2026-10-09-8b50040  8b50040  (last-known-good)",
+          "match  sofle_right  2026-10-12-0e6bfa6  0e6bfa6  (latest)",
+        ],
+        "identify: two directories with equal bytes give two match lines, and each link stands beside its directory",
+      );
+      assert.ok(
+        done.out.every((line) => !line.startsWith("match ") || ![LATEST_LINK, LAST_KNOWN_GOOD_LINK].includes(line.split("  ")[2])),
+        "identify: no match line names a link in the column of the directory",
+      );
+    }
+  });
+
+  // A file that the tool cannot parse stops the tool. The tool cannot say
+  // "no match" about bytes that it cannot read. Each case has one defect in
+  // an otherwise good read-back, and the stop names the file and the reason.
+  const defectBlock = 5;
+  const defectAt = defectBlock * 512;
+  const dropLastByte = (file: Buffer): Buffer => file.subarray(0, file.length - 1);
+  const patchWord = (offset: number, value: number) => (file: Buffer): Buffer => {
+    const copy = Buffer.from(file);
+    copy.writeUInt32LE(value, defectAt + offset);
+    return copy;
+  };
+  const copyAddress = (file: Buffer): Buffer => {
+    const copy = Buffer.from(file);
+    copy.writeUInt32LE(copy.readUInt32LE(defectAt - 512 + 12), defectAt + 12);
+    return copy;
+  };
+  const unparsable: ReadonlyArray<readonly [string, (file: Buffer) => Buffer, RegExp]> = [
+    ["the first magic number is wrong", patchWord(0, 0), /block 5: a magic number is wrong/],
+    ["the second magic number is wrong", patchWord(4, 0), /block 5: a magic number is wrong/],
+    ["the last magic number is wrong", patchWord(508, 0), /block 5: a magic number is wrong/],
+    ["the payload size is 255", patchWord(16, 255), /block 5: the payload has 255 bytes/],
+    ["the payload size is 512", patchWord(16, 512), /block 5: the payload has 512 bytes/],
+    ["an address is not a multiple of 256", patchWord(12, 0x26080), /block 5: the address 0x26080 is not a multiple of 256/],
+    ["the family ID is another one", patchWord(28, 0xe48bff56), /block 5: the family ID is 0xe48bff56/],
+    ["the family flag is not set", patchWord(8, 0), /block 5: the family flag is not set/],
+    ["the length is not a multiple of 512", dropLastByte, /not a whole number of 512-byte UF2 blocks/],
+    ["the file is empty", () => Buffer.alloc(0), /has 0 bytes/],
+    ["an address stands twice", copyAddress, /block 5: the address 0x[0-9a-f]+ stands twice/],
+  ];
+  for (const [defect, damage, reason] of unparsable) {
+    await withRoot(async (t) => {
+      const build = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+      writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "sofle_right")]));
+      writeFakeDrive(t.volumes, damage(makeReadBack(build.bytes.sofle_right)));
+
+      const done = await run(["--identify"], t.place);
+      const message = done.err.join("\n");
+      assert.equal(done.exitCode, 2, `identify: a read-back where ${defect} exits 2`);
+      assert.deepEqual(done.out, [], `identify: a read-back where ${defect} prints nothing to standard output`);
+      assert.ok(message.includes(READBACK_FILE), `identify: the stop for a read-back where ${defect} names ${READBACK_FILE}: ${message}`);
+      assert.match(message, reason, `identify: the stop for a read-back where ${defect} says why`);
+    });
+  }
+
+  // An image of firmware/ that does not parse stops the tool too, when the
+  // read-back is good. The manifest agrees with the bad file, thus
+  // `chooseFile` accepts the file and the parse is the only guard.
+  await withRoot(async (t) => {
+    const build = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    const bad = Buffer.from(build.bytes.sofle_left);
+    bad.writeUInt32LE(0xe48bff56, 28);
+    const imagePath = join(build.dir, "sofle_left.uf2");
+    writeFileSync(imagePath, bad);
+    const manifestPath = join(build.dir, MANIFEST_FILE);
+    writeFileSync(manifestPath, readFileSync(manifestPath, "utf8").replace(shaOf(build.bytes.sofle_left), shaOf(bad)));
+    writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "sofle_right")]));
+    writeFakeDrive(t.volumes, makeReadBack(build.bytes.sofle_right));
+
+    const done = await run(["--identify"], t.place);
+    assert.equal(done.exitCode, 2, "identify: an image of firmware/ that does not parse exits 2");
+    assert.deepEqual(done.out, [], "identify: an image that does not parse leaves standard output empty");
+    assert.ok(
+      done.err.join("\n").includes(imagePath) && /family ID is 0xe48bff56/.test(done.err.join("\n")),
+      `identify: the stop names the bad image file and the reason: ${JSON.stringify(done.err)}`,
+    );
+  });
+
+  // The bootloader of the nice!nano writes its board ID, 0x239A00B3, in the
+  // family ID field of each block of CURRENT.UF2. Each image of firmware/
+  // carries the family ID of the nRF52840, 0xADA52840. Bootloader 0.6.0 on the
+  // real board showed this on 2026-10-12. Each file must carry its own ID.
+  const withFamily = (file: Buffer, family: number): Buffer => {
+    const copy = Buffer.from(file);
+    for (let at = 0; at < copy.length; at += TEST_UF2_BLOCK) copy.writeUInt32LE(family, at + 28);
+    return copy;
+  };
+  const readBackFamilies: ReadonlyArray<readonly [number, 0 | 2, string]> = [
+    [TEST_READBACK_FAMILY, 0, "the board ID of the nice!nano"],
+    [0xada52840, 2, "the family ID of the nRF52840"],
+  ];
+  for (const [family, exitCode, what] of readBackFamilies) {
+    await withRoot(async (t) => {
+      const build = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+      writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "sofle_right")]));
+      writeFakeDrive(t.volumes, withFamily(makeReadBack(build.bytes.sofle_right), family));
+
+      const done = await run(["--identify"], t.place);
+      assert.equal(done.exitCode, exitCode, `identify: a read-back with ${what} exits ${exitCode}: ${JSON.stringify(done.err)}`);
+      if (exitCode === 2) {
+        assert.match(
+          done.err.join("\n"),
+          /CURRENT\.UF2, block 0: the family ID is 0xada52840, and the bootloader of the nice!nano gives 0x239a00b3/,
+          `identify: the stop for a read-back with ${what} names both IDs`,
+        );
+      }
+    });
+  }
+  await withRoot(async (t) => {
+    const build = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    const bad = withFamily(build.bytes.sofle_left, TEST_READBACK_FAMILY);
+    const imagePath = join(build.dir, "sofle_left.uf2");
+    writeFileSync(imagePath, bad);
+    const manifestPath = join(build.dir, MANIFEST_FILE);
+    writeFileSync(manifestPath, readFileSync(manifestPath, "utf8").replace(shaOf(build.bytes.sofle_left), shaOf(bad)));
+    writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "sofle_right")]));
+    writeFakeDrive(t.volumes, makeReadBack(build.bytes.sofle_right));
+
+    const done = await run(["--identify"], t.place);
+    assert.equal(done.exitCode, 2, "identify: an image with the board ID of the nice!nano exits 2");
+    assert.match(
+      done.err.join("\n"),
+      /sofle_left\.uf2, block 0: the family ID is 0x239a00b3, and an image of the nRF52840 has 0xada52840/,
+      `identify: the stop for an image with the board ID names both IDs: ${JSON.stringify(done.err)}`,
+    );
+  });
+
+  // A .uf2 file that maps to no image stops the tool: a file that the tool
+  // skips can hide a match.
+  await withRoot(async (t) => {
+    const build = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    writeFileSync(join(build.dir, "extra.uf2"), build.bytes.sofle_right);
+    writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "sofle_right")]));
+    writeFakeDrive(t.volumes, makeReadBack(build.bytes.sofle_right));
+
+    const done = await run(["--identify"], t.place);
+    assert.equal(done.exitCode, 2, "identify: a .uf2 file that maps to no image exits 2");
+    assert.deepEqual(done.out, [], "identify: a .uf2 file that maps to no image leaves standard output empty");
+    assert.ok(done.err.join("\n").includes("extra.uf2"), `identify: the stop names the file: ${JSON.stringify(done.err)}`);
+  });
+
+  // A read-back that does not cover an image never gives "no match". The stop
+  // names each image as directory/image, sorted, and prints nothing to standard output.
+  await withRoot(async (t) => {
+    const old = writeFakeUf2Build(t.firmwareRoot, "2026-10-09-8b50040", COMMIT_A);
+    const next = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(next, "right", "sofle_right")]));
+    writeFakeDrive(t.volumes, makeReadBack(null, 0x1000, 0x26100));
+
+    const done = await run(["--identify"], t.place);
+    assert.equal(done.exitCode, 2, "identify: a read-back that ends before every image exits 2");
+    assert.deepEqual(done.out, [], "identify: a read-back that does not cover the images prints nothing to standard output");
+    const expected = [old.name, next.name].flatMap((name) => ["settings_reset", "sofle_left", "sofle_right"].map((image) => `${name}/${image}`));
+    assert.ok(
+      done.err.join("\n").includes(`does not cover ${expected.join(", ")}`),
+      `identify: the stop names each uncovered image as directory/image, sorted: ${JSON.stringify(done.err)}`,
+    );
+  });
+
+  // An image that the read-back does not cover does not block a match. The
+  // read-back ends inside sofle_left and sofle_right, and it holds settings_reset.
+  await withRoot(async (t) => {
+    const old = writeFakeUf2Build(t.firmwareRoot, "2026-10-09-8b50040", COMMIT_A, "old");
+    const next = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B, "next", { settings_reset: 1 });
+    writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(next, "right", "settings_reset")]));
+    writeFakeDrive(t.volumes, makeReadBack(next.bytes.settings_reset, 0x1000, 0x26100));
+
+    const done = await run(["right", "--identify"], t.place);
+    assert.deepEqual(done.err, [], "identify: an uncovered image leaves standard error empty when another image matches");
+    assert.equal(done.exitCode, 0, "identify: an uncovered image does not block a match that agrees with the log");
+    assert.deepEqual(
+      done.out.filter((line) => line.startsWith("match ")),
+      ["match  settings_reset  2026-10-12-0e6bfa6  0e6bfa6"],
+      "identify: the match shows, and the uncovered images give no line",
+    );
+  });
+
+  // A bad build directory stops the tool before the wait for the drive. The
+  // person must not put the half in the bootloader to learn that a file is bad.
+  await withRoot(async (t) => {
+    const build = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    const imagePath = join(build.dir, "sofle_left.uf2");
+    const changed = Buffer.from(build.bytes.sofle_left);
+    changed[40] ^= 0xff;
+    writeFileSync(imagePath, changed);
+    writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "sofle_right")]));
+
+    const done = await run(["--identify"], t.place);
+    const message = done.err.join("\n");
+    assert.equal(done.exitCode, 2, "identify: a file that disagrees with its manifest exits 2 when no drive stands");
+    assert.deepEqual(done.out, [], "identify: the stop before the wait prints nothing to standard output");
+    assert.ok(
+      message.includes(imagePath) && message.includes("does not agree with its manifest"),
+      `identify: with no drive, the stop names the file that disagrees with its manifest: ${JSON.stringify(done.err)}`,
+    );
+  });
+
+  // The log and the half. A match that does not agree with the last row of the
+  // half gives exit 1 and the command that adds the right row. The command
+  // must work: the test runs the words of the warning through `run`.
+  const earlierRow = (build: FakeBuild, half: Half, image: FirmwareName): FlashRow => ({
+    ...testRow(build, half, image),
+    time: "2026-10-09T14:20:00Z",
+  });
+  const commandOfWarning = (out: readonly string[]): string[] => {
+    const found = out.filter((line) => line.startsWith("warning: ") && line.includes("./scripts/flash.ts"));
+    assert.equal(found.length, 1, `identify: one warning gives a command: ${JSON.stringify(out)}`);
+    const text = /\.\/scripts\/flash\.ts (\S+(?: \S+)*?)\. Add /.exec(found[0]);
+    assert.ok(text !== null, `identify: the warning holds a command that ends with a full stop: ${found[0]}`);
+    return (text as RegExpExecArray)[1].split(" ");
+  };
+  await withRoot(async (t) => {
+    const older = writeFakeUf2Build(t.firmwareRoot, "2026-10-09-8b50040", COMMIT_A);
+    const newer = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
+    writeFileSync(logPath, logHeader + rowsText([earlierRow(older, "right", "sofle_right")]));
+    writeFakeDrive(t.volumes, makeReadBack(newer.bytes.sofle_right));
+
+    const done = await run(["--identify"], t.place);
+    assert.deepEqual(done.err, [], "identify: a disagreement prints nothing to standard error");
+    assert.equal(done.exitCode, 1, "identify: a match that differs from the last row of the half exits 1");
+    assert.ok(
+      done.out.some((line) => line.startsWith("log    right  ") && line.endsWith("(differs)")),
+      `identify: the log line says that the row differs: ${JSON.stringify(done.out)}`,
+    );
+    const warnings = done.out.filter((line) => line.startsWith("warning: "));
+    assert.equal(warnings.length, 1, "identify: a disagreement gives one warning");
+    assert.ok(
+      warnings[0].includes("./scripts/flash.ts right --already-flashed --firmware 2026-10-12-0e6bfa6. "),
+      `identify: the warning gives the command with the newer build: ${warnings[0]}`,
+    );
+    assert.ok(warnings[0].includes("--flashed-at"), "identify: the warning names --flashed-at");
+    assert.equal(done.out.at(-1), resetReminder, "identify: a disagreement: the reminder is the last line, after the warning");
+
+    const record = await run(commandOfWarning(done.out), t.place);
+    assert.deepEqual(record.err, [], `identify: the command of the warning runs without a stop: ${JSON.stringify(record.err)}`);
+    assert.equal(record.exitCode, 0, "identify: the command of the warning exits 0");
+    const added = readLog(t.place).at(-1) as FlashRow;
+    assert.deepEqual(
+      [added.half, added.image, added.directory, added.source],
+      ["right", "sofle_right", newer.name, "by hand"],
+      "identify: the command adds a right row for the newer build with the source by hand",
+    );
+
+    const again = await run(["--identify"], t.place);
+    assert.equal(again.exitCode, 0, "identify: the read-back agrees after the command adds the row");
+    assert.ok(again.out.some((line) => line.endsWith("(agrees)")), "identify: the log line says (agrees) after the command");
+  });
+
+  // A half with no row in the log: the log line says so, and the warning gives
+  // the command for that half. A row of the other half does not count.
+  await withRoot(async (t) => {
+    const build = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([earlierRow(build, "left", "sofle_left")]));
+    writeFakeDrive(t.volumes, makeReadBack(build.bytes.sofle_right));
+
+    const done = await run(["--identify"], t.place);
+    assert.deepEqual(done.err, [], "identify: a half with no row prints nothing to standard error");
+    assert.equal(done.exitCode, 1, "identify: a half with no row exits 1");
+    assert.ok(done.out.includes("log    right  no row"), `identify: the log line says no row: ${JSON.stringify(done.out)}`);
+    assert.deepEqual(
+      commandOfWarning(done.out),
+      ["right", "--already-flashed", "--firmware", build.name],
+      "identify: the warning gives the command for the half that has no row",
+    );
+    assert.equal(done.out.at(-1), resetReminder, "identify: a half with no row: the reminder is the last line, after the warning");
+  });
+
+  // settings_reset: the command carries --settings-reset, and it works. The row
+  // that it adds has the image settings_reset.
+  await withRoot(async (t) => {
+    const older = writeFakeUf2Build(t.firmwareRoot, "2026-10-09-8b50040", COMMIT_A);
+    const newer = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([earlierRow(older, "right", "sofle_right")]));
+    writeFakeDrive(t.volumes, makeReadBack(newer.bytes.settings_reset));
+
+    const done = await run(["right", "--identify"], t.place);
+    assert.deepEqual(done.err, [], "identify: a settings_reset disagreement prints nothing to standard error");
+    assert.equal(done.exitCode, 1, "identify: a settings_reset read-back that differs from the last row exits 1");
+    const args = commandOfWarning(done.out);
+    assert.deepEqual(
+      args,
+      ["right", "--settings-reset", "--already-flashed", "--firmware", newer.name],
+      "identify: the command for settings_reset holds --settings-reset",
+    );
+
+    const record = await run(args, t.place);
+    assert.deepEqual(record.err, [], `identify: the settings_reset command runs without a stop: ${JSON.stringify(record.err)}`);
+    assert.equal(record.exitCode, 0, "identify: the settings_reset command exits 0");
+    const added = readLog(t.place).at(-1) as FlashRow;
+    assert.deepEqual(
+      [added.half, added.image, added.directory, added.source],
+      ["right", "settings_reset", newer.name, "by hand"],
+      "identify: the settings_reset command adds a row with the image settings_reset",
+    );
+  });
+
+  // The directory of the command. Builds with equal bytes all match. The
+  // command names the target of latest first, then the target of
+  // last-known-good, then the build whose name sorts last.
+  const chooseCases: ReadonlyArray<{
+    readonly label: string;
+    readonly links: Readonly<Record<string, number>>;
+    readonly expected: number;
+  }> = [
+    { label: "latest beats last-known-good and the order of names", links: { [LATEST_LINK]: 1, [LAST_KNOWN_GOOD_LINK]: 0 }, expected: 1 },
+    { label: "last-known-good beats the order of names when no latest stands", links: { [LAST_KNOWN_GOOD_LINK]: 0 }, expected: 0 },
+    { label: "the name that sorts last wins when no link stands", links: {}, expected: 2 },
+  ];
+  for (const chooseCase of chooseCases) {
+    await withRoot(async (t) => {
+      const builds = ["2026-10-09-aaaaaaa", "2026-10-10-bbbbbbb", "2026-10-11-ccccccc"].map((name) =>
+        writeFakeUf2Build(t.firmwareRoot, name, COMMIT_B, "same"),
+      );
+      const stale = writeFakeUf2Build(t.firmwareRoot, "2026-10-01-ddddddd", COMMIT_A, "other");
+      for (const [link, index] of Object.entries(chooseCase.links)) writeLink(t.firmwareRoot, link, builds[index].name);
+      writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([earlierRow(stale, "right", "sofle_right")]));
+      writeFakeDrive(t.volumes, makeReadBack(builds[0].bytes.sofle_right));
+
+      const done = await run(["--identify"], t.place);
+      assert.equal(done.exitCode, 1, `identify: ${chooseCase.label}: a row of another build exits 1`);
+      assert.deepEqual(
+        commandOfWarning(done.out),
+        ["right", "--already-flashed", "--firmware", builds[chooseCase.expected].name],
+        `identify: ${chooseCase.label}`,
+      );
+    });
+  }
+
+  // The last name is the last in code-unit order, not in the order of a locale.
+  // `build-B` (0x42) sorts before `build-a` (0x61) in code units. A locale
+  // order puts `build-B` last, and it changes from one machine to another.
+  await withRoot(async (t) => {
+    const upper = writeFakeUf2Build(t.firmwareRoot, "build-B", COMMIT_B, "same");
+    const lower = writeFakeUf2Build(t.firmwareRoot, "build-a", COMMIT_B, "same");
+    const stale = writeFakeUf2Build(t.firmwareRoot, "build-0", COMMIT_A, "other");
+    writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([earlierRow(stale, "right", "sofle_right")]));
+    writeFakeDrive(t.volumes, makeReadBack(upper.bytes.sofle_right));
+
+    const done = await run(["--identify"], t.place);
+    assert.equal(done.exitCode, 1, "identify: builds named by case: a row of another build exits 1");
+    assert.deepEqual(
+      commandOfWarning(done.out),
+      ["right", "--already-flashed", "--firmware", lower.name],
+      "identify: the last name is the last in code-unit order, thus build-a sorts after build-B",
+    );
+  });
+
+  // The wrong half: a half that runs the image of the other half gets a
+  // warning and the command to flash its own image. No --already-flashed
+  // command stands in the output, because that option cannot record the fault.
+  for (const [half, wrong, other] of [
+    ["left", "sofle_right", "right"],
+    ["right", "sofle_left", "left"],
+  ] as const) {
+    await withRoot(async (t) => {
+      const build = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+      writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([earlierRow(build, half, wrong === "sofle_left" ? "sofle_right" : "sofle_left")]));
+      writeFakeDrive(t.volumes, makeReadBack(build.bytes[wrong]));
+
+      const done = await run([half, "--identify"], t.place);
+      assert.deepEqual(done.err, [], `identify: the ${half} half with the ${other} image prints nothing to standard error`);
+      assert.equal(done.exitCode, 1, `identify: the ${half} half with the image of the ${other} half exits 1`);
+      const warnings = done.out.filter((line) => line.startsWith("warning: "));
+      assert.equal(warnings.length, 1, `identify: the wrong ${half} half gives one warning`);
+      assert.ok(
+        warnings[0].includes(`The ${half} half runs ${wrong}, the image of the other half.`) &&
+          warnings[0].includes(`./scripts/flash.ts ${half}.`),
+        `identify: the warning names the image of the other half and gives the command to flash the ${half} half: ${warnings[0]}`,
+      );
+      assert.ok(
+        done.out.every((line) => !line.includes("--already-flashed")),
+        `identify: the wrong ${half} half gives no --already-flashed command: ${JSON.stringify(done.out)}`,
+      );
+      assert.equal(done.out.at(-1), resetReminder, `identify: the wrong ${half} half: the reminder is the last line, after the warning`);
+    });
+  }
+
+  // A settings_reset read-back with no half named: the bytes do not say which
+  // half this is. The warning gives both commands and no --already-flashed command.
+  await withRoot(async (t) => {
+    const build = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([earlierRow(build, "right", "sofle_right")]));
+    writeFakeDrive(t.volumes, makeReadBack(build.bytes.settings_reset));
+
+    const done = await run(["--identify"], t.place);
+    assert.deepEqual(done.err, [], "identify: a settings_reset read-back with no half prints nothing to standard error");
+    assert.equal(done.exitCode, 1, "identify: a settings_reset read-back with no half exits 1");
+    const warnings = done.out.filter((line) => line.startsWith("warning: "));
+    assert.equal(warnings.length, 1, "identify: a settings_reset read-back with no half gives one warning");
+    assert.ok(
+      warnings[0].includes("./scripts/flash.ts left --identify") && warnings[0].includes("./scripts/flash.ts right --identify"),
+      `identify: the warning gives the command for each half: ${warnings[0]}`,
+    );
+    assert.ok(
+      done.out.every((line) => !line.includes("--already-flashed")),
+      `identify: no output line holds --already-flashed: ${JSON.stringify(done.out)}`,
+    );
+    assert.equal(done.out.at(-1), resetReminder, "identify: a settings_reset read-back with no half: the reminder is the last line, after the warning");
+  });
+
+  // The drive stops the tool. No drive, two drives, and a drive with no
+  // CURRENT.UF2 each give exit 2, no standard output, and a message that says why.
+  {
+    const stops: readonly {
+      readonly label: string;
+      readonly setup: (t: TestRoot) => void;
+      readonly message: RegExp;
+    }[] = [
+      { label: "no drive", setup: () => undefined, message: /no drive that starts with NICENANO/ },
+      {
+        label: "two drives",
+        setup: (t) => {
+          const readBack = makeReadBack(null);
+          for (const name of [DRIVE_PREFIX, `${DRIVE_PREFIX} 1`]) {
+            const drive = join(t.volumes, name);
+            mkdirSync(drive);
+            writeFileSync(join(drive, UF2_INFO_FILE), "UF2 Bootloader\n");
+            writeFileSync(join(drive, READBACK_FILE), readBack);
+          }
+        },
+        message: /more than one drive[^]*NICENANO, NICENANO 1/,
+      },
+      {
+        label: "a drive with no CURRENT.UF2",
+        setup: (t) => {
+          writeFakeDrive(t.volumes, null);
+        },
+        message: /NICENANO has no CURRENT\.UF2, thus the script cannot read the half/,
+      },
+    ];
+    for (const stop of stops) {
+      await withRoot(async (t) => {
+        writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+        stop.setup(t);
+        const done = await run(["--identify"], t.place);
+        assert.equal(done.exitCode, 2, `identify: ${stop.label} exits 2`);
+        assert.deepEqual(done.out, [], `identify: ${stop.label} prints nothing to standard output`);
+        assert.ok(stop.message.test(done.err.join("\n")), `identify: ${stop.label} says why: ${JSON.stringify(done.err)}`);
+      });
+    }
+  }
+
+  // --- identify: the tool shows the time that remains while it waits for the drive ---
+  // The lines name the half only when the person named it. With no half, the
+  // image names the half later, thus the lines say "the half".
+  for (const named of [null, "left", "right"] as const) {
+    await withRoot(async (t) => {
+      writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+      const place: Place = { ...t.place, openTimeoutMs: 500, tickMs: 100 };
+      const done = await run(named === null ? ["--identify"] : [named, "--identify"], place);
+      const whose = named === null ? "the half" : `the ${named} half`;
+      assert.equal(done.exitCode, 2, `identify ${named ?? "with no half"}: no drive exits 2`);
+      assert.deepEqual(
+        t.events,
+        [
+          `waiting up to 0.5 s for the NICENANO drive of ${whose}. Double-tap the reset button of ${whose}.`,
+          `still waiting for the NICENANO drive of ${whose}. 0.4 s remain.`,
+          `still waiting for the NICENANO drive of ${whose}. 0.3 s remain.`,
+          `still waiting for the NICENANO drive of ${whose}. 0.2 s remain.`,
+          `still waiting for the NICENANO drive of ${whose}. 0.1 s remain.`,
+        ],
+        `identify ${named ?? "with no half"}: the wait names ${whose}, with one line for each tick`,
+      );
+    });
+  }
+
+  // The read has a bound. A CURRENT.UF2 that no writer feeds (a FIFO) blocks a
+  // read for ever. The tool must give up after the bound, exit 2, and name the
+  // file and the bound. The test has its own guard, thus a tool with no bound
+  // fails the test and does not hang the self-test.
+  await withRoot(async (t) => {
+    writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    const drive = writeFakeDrive(t.volumes, null);
+    const fifo = join(drive, READBACK_FILE);
+    assert.equal(spawnSync("mkfifo", [fifo]).status, 0, "identify: mkfifo makes the slow CURRENT.UF2");
+    const started = Date.now();
+    let guard: NodeJS.Timeout | undefined;
+    const done = await Promise.race([
+      run(["--identify"], t.place),
+      new Promise<null>((resolve) => {
+        guard = setTimeout(() => resolve(null), TEST_READ_GUARD_MS);
+      }),
+    ]);
+    clearTimeout(guard);
+    if (done === null) {
+      unblockFifo(fifo);
+      assert.fail(`identify: a read that never ends did not stop within ${TEST_READ_GUARD_MS} ms`);
+    }
+    assert.equal(done.exitCode, 2, "identify: a read that passes its time limit exits 2");
+    assert.deepEqual(done.out, [], "identify: a read that passes its time limit prints nothing to standard output");
+    const message = done.err.join("\n");
+    assert.ok(message.includes(READBACK_FILE), `identify: the stop names ${READBACK_FILE}: ${message}`);
+    assert.ok(message.includes(`${TEST_TIMEOUT_MS} ms`), `identify: the stop names the bound of ${TEST_TIMEOUT_MS} ms: ${message}`);
+    assert.ok(Date.now() - started < TEST_TIMEOUT_MS * 4, "identify: the stop comes soon after the bound");
+  });
+
+  // The read keeps at most 4 MiB. A CURRENT.UF2 of 4 MiB and 512 bytes, which
+  // is valid UF2, stops the tool, and the message names the limit.
+  await withRoot(async (t) => {
+    writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    const blocks = (4 * 1024 * 1024) / TEST_UF2_BLOCK + 1;
+    const readBack = makeReadBack(null, TEST_READBACK_START, TEST_READBACK_START + blocks * TEST_UF2_PAYLOAD);
+    assert.equal(readBack.length, 4 * 1024 * 1024 + TEST_UF2_BLOCK, "identify: the oversize read-back is 4 MiB and one block");
+    writeFakeDrive(t.volumes, readBack);
+
+    const done = await run(["--identify"], t.place);
+    assert.equal(done.exitCode, 2, "identify: a read-back over the size limit exits 2");
+    assert.deepEqual(done.out, [], "identify: a read-back over the size limit prints nothing to standard output");
+    const message = done.err.join("\n");
+    assert.ok(message.includes(READBACK_FILE) && message.includes(String(4 * 1024 * 1024)), `identify: the stop names the file and the limit: ${message}`);
+  });
+
+  // A CURRENT.UF2 that cat cannot read (here, a directory) stops the tool with
+  // the words of cat.
+  await withRoot(async (t) => {
+    writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    const drive = writeFakeDrive(t.volumes, null);
+    mkdirSync(join(drive, READBACK_FILE));
+
+    const done = await run(["--identify"], t.place);
+    assert.equal(done.exitCode, 2, "identify: a CURRENT.UF2 that cat cannot read exits 2");
+    assert.deepEqual(done.out, [], "identify: a CURRENT.UF2 that cat cannot read prints nothing to standard output");
+    assert.ok(/cat could not read .*CURRENT\.UF2: .*directory/.test(done.err.join("\n")), `identify: the stop gives the words of cat: ${JSON.stringify(done.err)}`);
+  });
+
+  // The tool writes no file, and the read-back never reaches the output. Three
+  // worlds: an agreement (exit 0), a disagreement (exit 1), and a stop in the
+  // parse (exit 2). In each, nothing under the root changes (the log, the fake
+  // drive, and firmware/ included), and no line of the output holds the marker
+  // from the first page of storage_partition or from a filler block, in hex,
+  // in base64, or as raw bytes.
+  {
+    const worlds: readonly {
+      readonly label: string;
+      readonly exitCode: number;
+      readonly rows: (build: FakeBuild) => FlashRow[];
+      readonly damage: (readBack: Buffer) => Buffer;
+    }[] = [
+      { label: "an agreement", exitCode: 0, rows: (build) => [testRow(build, "right", "sofle_right")], damage: (readBack) => readBack },
+      { label: "a disagreement", exitCode: 1, rows: () => [], damage: (readBack) => readBack },
+      {
+        label: "a stop in the parse",
+        exitCode: 2,
+        rows: (build) => [testRow(build, "right", "sofle_right")],
+        damage: (readBack) => {
+          const bad = Buffer.from(readBack);
+          bad.writeUInt32LE(0x12345678, 3 * TEST_UF2_BLOCK + 28);
+          return bad;
+        },
+      },
+    ];
+    for (const world of worlds) {
+      await withRoot(async (t) => {
+        const build = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+        writeLink(t.firmwareRoot, LATEST_LINK, build.name);
+        writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText(world.rows(build)));
+        const marked = markReadBack(makeReadBack(build.bytes.sofle_right));
+        assert.ok(marked.includes(TEST_MARKER), `identify: ${world.label}: the read-back holds the marker`);
+        writeFakeDrive(t.volumes, world.damage(marked));
+        const before = snapshotTree(t.root);
+
+        const done = await run(["--identify"], t.place);
+        assert.equal(done.exitCode, world.exitCode, `identify: ${world.label} exits ${world.exitCode}: ${JSON.stringify([...done.out, ...done.err])}`);
+        assert.deepEqual(snapshotTree(t.root), before, `identify: ${world.label} writes no file and changes no file`);
+        const seen = [...done.out, ...done.err];
+        assert.ok(seen.length > 0, `identify: ${world.label} prints a line`);
+        const forms = [
+          TEST_MARKER.toString("hex"),
+          TEST_MARKER.toString("hex").toUpperCase(),
+          TEST_MARKER.toString("base64"),
+          TEST_MARKER.toString("latin1"),
+        ];
+        for (const line of seen) {
+          for (const form of forms) {
+            assert.ok(!line.includes(form), `identify: ${world.label}: no line holds the marker as ${JSON.stringify(form)}: ${JSON.stringify(line)}`);
+          }
+        }
+      });
+    }
+  }
 
   console.log("self-test: all assertions passed");
 }
@@ -4564,6 +6074,7 @@ export function realPlace(): Place {
     volumes: VOLUMES_DIR,
     openTimeoutMs: OPEN_TIMEOUT_MS,
     closeTimeoutMs: CLOSE_TIMEOUT_MS,
+    readTimeoutMs: READ_TIMEOUT_MS,
     pollMs: POLL_MS,
     tickMs: TICK_MS,
     say: (line) => console.log(line),
@@ -4600,6 +6111,11 @@ export async function run(args: readonly string[], place: Place): Promise<RunRes
         const report = status(place);
         const warnings = report.warnings.map((warning) => `${WARNING_PREFIX}${warning}`);
         return { exitCode: report.warnings.length > 0 ? 1 : 0, out: [...report.lines, ...warnings], err: [] };
+      }
+      case "identify": {
+        const report = await identify(command, place);
+        const warnings = report.warnings.map((warning) => `${WARNING_PREFIX}${warning}`);
+        return { exitCode: report.exitCode, out: [...report.lines, ...warnings, RESET_REMINDER], err: [] };
       }
       case "self-test":
         throw new Error(`${SELF_TEST_OPTION} runs from main, not from run`);

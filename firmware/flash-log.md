@@ -2,7 +2,9 @@
 
 `scripts/flash.ts` writes this file. Each row is one flash of one half. The
 tool adds each row at the end of the table, and it never changes a row. The
-last row of a half shows the firmware that the half runs now.
+last row of a half records the firmware that the half runs now. A row is a
+record, not a proof. To read the firmware from the half itself, run
+`./scripts/flash.ts left --identify` or `./scripts/flash.ts right --identify`.
 
 Run `./scripts/flash.ts --status` to see the last row of each half. The tool
 writes a row with the source `tool` when it flashes the half. It writes a row

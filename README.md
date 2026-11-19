@@ -3,6 +3,7 @@
 Flash firmware:
 Flash each half with `./scripts/flash.ts`, or flash both halves, the left half first, with `./scripts/flash.ts both`. The tool copies the file to the half and adds a row to `firmware/flash-log.md`.
 Obey [Procedure: flash the right half](NOTES.md#procedure-flash-the-right-half), [Procedure: flash the left half](NOTES.md#procedure-flash-the-left-half), and [Procedure: flash both halves](NOTES.md#procedure-flash-both-halves).
+To find the build that a half runs, read it from the half with `./scripts/flash.ts left --identify` or `./scripts/flash.ts right --identify`. Obey [Procedure: find the firmware on a half](NOTES.md#procedure-find-the-firmware-on-a-half).
 
 *My shops https://keyboard-hoarders.com & https://keyboardhoarders.etsy.com
 ![IMG_0823](https://github.com/user-attachments/assets/2ea9dfec-71c9-428f-aef8-a898e3273b3d)
