@@ -349,9 +349,9 @@ THE WIRELESS SOFLE CARRIES THE KEYMAP OF ITS LAST FLASH UNTIL I FLASH ITS RIGHT 
 FOR THE FIRST FLASH AFTER timmattison/keyboards#15, DO THE SWITCH PROCEDURE IN `notes/sofle.md`.
 IF I FLASH ONLY ONE HALF AT THAT TIME, THE HALVES DO NOT CONNECT.
 
-A worktree of this repository checks its own files. The script reads the
-keymaps, the exports, `build.yaml`, and `README.md` of the repository that holds
-the script:
+The script reads the keymaps and the Vial exports from the working tree that
+holds the script, and `vial-qmk/` from `--root`. Run the three commands that
+give no `--root` from `~/code/keyboards`:
 
 | Command | Result |
 | --- | --- |
