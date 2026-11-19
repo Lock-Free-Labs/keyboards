@@ -2,10 +2,10 @@
 /**
  * Keep every commit hash that the prose cites reachable from HEAD.
  *
- * `NOTES.md` cites a commit when the history holds something the file cannot
- * repeat. One row tells me to follow a commit to get four deleted behaviors
- * back. That row is a recovery instruction, and a recovery instruction that
- * names nothing is worse than no instruction at all.
+ * `notes/corne.md` and `notes/home-row-mods.md` cite a commit when the history
+ * holds something the file cannot repeat. One row tells me to follow a commit
+ * to get four deleted behaviors back. That row is a recovery instruction, and a
+ * recovery instruction that names nothing is worse than no instruction at all.
  *
  * A squash merge gives the merged work a new hash. A citation that a branch
  * wrote then points at a commit that the default branch never holds. That

@@ -64,7 +64,7 @@
 #else
             // The default macOS shortcuts, in the order of codes: Mission
             // Control, move right a Space, application windows, and move
-            // left a Space. See "The tests after the flash" in NOTES.md.
+            // left a Space. See "The tests after the flash" in notes/sofle.md.
             // The right half sends no swipe code now, because
             // sofle_right.overlay turns the swipes off. This mapper stays
             // for timmattison/keyboards#14.
@@ -85,14 +85,14 @@
         // track-remainders keeps the part that each division discards. Thus
         // small movements add up, and a slow movement still scrolls.
         //
-        // 8 passed the scroll tests of "The tests after the flash" in NOTES.md
-        // on 2026-10-02, on the firmware of run 37012990402. That build is ZMK
-        // v0.3 from before the move to ZMK main. The board tests on a 5b51501
-        // build are not done yet. tests/tps43-scroll passes on 5b51501. Google
-        // Maps zooms at a usable speed, and a slow movement still scrolls. Keep
-        // the multiplier at 1, because the scaler multiplies in 16-bit math. A
-        // change here needs a flash of the right half only. See "The scroll
-        // speed" in NOTES.md.
+        // 8 passed the scroll tests of "The tests after the flash" in
+        // notes/sofle.md on 2026-10-02, on the firmware of run 37012990402.
+        // That build is ZMK v0.3 from before the move to ZMK main. The board
+        // tests on a 5b51501 build are not done yet. tests/tps43-scroll passes
+        // on 5b51501. Google Maps zooms at a usable speed, and a slow movement
+        // still scrolls. Keep the multiplier at 1, because the scaler
+        // multiplies in 16-bit math. A change here needs a flash of the right
+        // half only. See "The scroll speed" in notes/sofle.md.
         //
         // touch_stopper is first, so the code INPUT_BTN_TOUCH stops before
         // any other processor and before the listener.

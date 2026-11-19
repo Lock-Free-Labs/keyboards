@@ -131,7 +131,7 @@ export const ALL_FIRMWARE_NAMES: readonly FirmwareName[] = [
  *
  * The right half is the central half (timmattison/keyboards#15). It runs the
  * keymap and the trackpad listener, so most changes need the right file alone.
- * `NOTES.md` names the changes that act on the left half.
+ * `notes/sofle.md` names the changes that act on the left half.
  */
 export const FLASH_TARGET: Record<FirmwareName, string> = {
   corne_left: "The left half",
@@ -1831,8 +1831,9 @@ function selfTest(): void {
   );
 
   // The manifest stands beside the files at the moment of the flash, so it
-  // carries the caution of the switch procedure in NOTES.md, which names no
-  // single file, and the settings_reset caution. The manifest covers both files.
+  // carries the caution of the switch procedure in notes/sofle.md, which names
+  // no single file, and the settings_reset caution. The manifest covers both
+  // files.
   assert.ok(text.includes("`NICENANO`"), "the manifest warns that both halves open one drive name");
   assert.ok(
     text.includes("CONNECT ONE HALF AT A TIME. FLASH EACH FILE TO ITS OWN HALF ONLY."),

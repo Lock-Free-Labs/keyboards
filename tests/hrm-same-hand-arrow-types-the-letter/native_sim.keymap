@@ -6,8 +6,8 @@
  * hold-trigger-on-release makes ZMK read the first release, so the keyboard
  * types "s" and the left arrow, not Alt and the left arrow.
  *
- * NOTES.md gives the cost and the ways around it. If this case fails, find
- * out what changed in ZMK before you change the snapshot.
+ * notes/home-row-mods.md gives the cost and the ways around it. If this case
+ * fails, find out what changed in ZMK before you change the snapshot.
  */
 
 #include "../hrm-keymap.dtsi"

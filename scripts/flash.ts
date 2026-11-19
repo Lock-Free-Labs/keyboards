@@ -155,7 +155,7 @@ export const SELF_TEST_OPTION = "--self-test";
 /** The option that selects `settings_reset.uf2` for either half. */
 export const SETTINGS_RESET_OPTION = "--settings-reset";
 
-/** The option that selects a build other than `firmware/latest`. */
+/** The option that selects a build other than `firmware/sofle/latest`. */
 export const FIRMWARE_OPTION = "--firmware";
 
 /** The option that adds a row for a flash that has no row. */
@@ -1637,7 +1637,7 @@ function fileOfLink(
 }
 
 /**
- * Warn when `firmware/latest` holds a newer build than a half runs.
+ * Warn when `firmware/sofle/latest` holds a newer build than a half runs.
  *
  * The check finds the file of the image in `latest`. The same SHA-256 means
  * the same firmware, whatever the directory name is. Else the check compares
