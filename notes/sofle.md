@@ -866,8 +866,10 @@ firmware of the Corne into `firmware/corne/`. See
 `scripts/keymap-image.ts` reads each manifest with `parseManifest` of this
 script.
 
-Git tracks `firmware/sofle/`, because the flash log names each build that a
-half ran. `.gitignore` keeps `firmware/corne/` out.
+Git tracks `firmware/sofle/` and `firmware/corne/`, because the flash log of
+each keyboard names each build that a half ran. `--identify` and
+[The guard against a half of the other keyboard](#the-guard-against-a-half-of-the-other-keyboard)
+also compare a half with those builds. Thus commit each build that a half runs.
 
 Before the first flash, also download the vendor baseline. It lets you go back
 to the vendor keymap:
