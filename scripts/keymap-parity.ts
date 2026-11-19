@@ -7860,6 +7860,20 @@ function selfTest(): void {
     ],
     "the Corne lists agree on the Corne and differ on the Sofle",
   );
+  const noFlag = checkHomeRowMods(
+    exportWith(allOn),
+    corneKeyboard(),
+    sofleKeyboard(),
+    fakeRead(bothKeyboardFiles()),
+    { ...wiredFirmware, permissiveHoldShiftOnly: false },
+  );
+  assert.deepEqual(
+    noFlag.differences
+      .filter((d) => d.text.includes('which needs "balanced"'))
+      .map((d) => `${d.keyboard} ${d.label}`),
+    [`${CORNE} hml`, `${CORNE} hmr`, `${SOFLE} hml`, `${SOFLE} hmr`],
+    "with no Shift-only flag, each tap-preferred node needs balanced on both keyboards",
+  );
   assert.throws(
     () =>
       checkHomeRowMods(
