@@ -30,11 +30,9 @@
  * The run conclusion is not the test. `build.yml` runs the tests of this
  * script next to the build, and a red test must never stop a firmware
  * download. So the script reads the `build /` jobs of each run, and it reads
- * them alone. A build job whose name holds a half of the other keyboard, such as
- * `corne_left` for the Sofle, does not count. Thus a red build of the Corne
- * alone does not stop a download of the Sofle. The merge job needs every build
- * though, so a red build of one keyboard leaves no `firmware` artifact, and the
- * run then takes `no firmware artifact`.
+ * them alone. The merge job needs every build. Thus a red build of either
+ * keyboard skips the merge job, the run takes `build not green`, and neither
+ * keyboard downloads from that run.
  *
  * The script takes the runs of a push or of a manual dispatch alone. The run
  * of a pull request builds a merge commit of the branch and its base. Its
@@ -253,28 +251,6 @@ export const BUILD_JOB_PREFIX = "build / ";
 export const FIRMWARE_ARTIFACT = "firmware";
 
 /**
- * Tell whether the name of a job names a half of another keyboard.
- *
- * The workflow writes the shield of each half into the name of its job, such
- * as `build / Build (nice_nano@2.0.0//zmk, corne_left nice_view_adapter nice_view)`.
- * The shield counts as a whole word, so no name of one keyboard matches the
- * name of another. The settings reset job names no keyboard, thus it counts
- * for each keyboard.
- *
- * @param jobName The name of one job.
- * @param keyboard The keyboard whose firmware the run must hold.
- * @returns True when the name holds `<other>_left` or `<other>_right`, for a
- *   keyboard other than `keyboard`.
- */
-function namesOtherKeyboard(jobName: string, keyboard: Keyboard): boolean {
-  return KEYBOARDS.filter((other) => other !== keyboard).some((other) =>
-    firmwareNames(other)
-      .filter((shield) => shield !== SETTINGS_RESET)
-      .some((shield) => new RegExp(`\\b${shield}\\b`).test(jobName)),
-  );
-}
-
-/**
  * Judge one run by its build jobs and its artifacts.
  *
  * The conclusion of the run as a whole answers a different question. It goes
@@ -290,20 +266,16 @@ function namesOtherKeyboard(jobName: string, keyboard: Keyboard): boolean {
  * `build not green`. A failure outranks a job in flight, because a failure is
  * known and a job in flight can still go either way.
  *
- * A build job of another keyboard does not count (see `namesOtherKeyboard`),
- * thus a red build of the Corne alone does not stop the download of the Sofle.
- * Note that the merge job needs every build. A red build of one keyboard thus
- * leaves no `firmware` artifact, and the run then takes `no firmware artifact`.
- * The rule holds for the jobs that stay green, and for the jobs that still run.
+ * The merge job needs every build, so a red build of either keyboard skips the
+ * merge job. The run then takes `build not green`, and neither keyboard
+ * downloads. While a build still runs, the job list can hold no merge job yet.
+ * The run then takes `build still runs`.
  *
  * @param facts The jobs and the artifacts of one run.
- * @param keyboard The keyboard whose firmware the run must hold.
  * @returns `usable` when the run holds firmware to download, or the reason.
  */
-export function judge(facts: RunFacts, keyboard: Keyboard): Verdict {
-  const build = facts.jobs.filter(
-    (job) => job.name.startsWith(BUILD_JOB_PREFIX) && !namesOtherKeyboard(job.name, keyboard),
-  );
+export function judge(facts: RunFacts): Verdict {
+  const build = facts.jobs.filter((job) => job.name.startsWith(BUILD_JOB_PREFIX));
   if (build.length === 0) return "no build job";
   if (build.some((job) => job.conclusion !== null && job.conclusion !== "success")) {
     return "build not green";
@@ -357,10 +329,9 @@ export function judgeEvent(event: string): Verdict | null {
  *
  * @param runs The runs to consider, in any order.
  * @param look A function that gives the jobs and the artifacts of one run.
- * @param keyboard The keyboard whose firmware the search wants.
  * @returns The winner, or a null winner, and the reason for every run above it.
  */
-export function search(runs: readonly Run[], look: (run: Run) => RunFacts, keyboard: Keyboard): Search {
+export function search(runs: readonly Run[], look: (run: Run) => RunFacts): Search {
   const order = [...runs].sort((left, right) => {
     if (left.createdAt !== right.createdAt) return left.createdAt < right.createdAt ? 1 : -1;
     return right.databaseId - left.databaseId;
@@ -374,7 +345,7 @@ export function search(runs: readonly Run[], look: (run: Run) => RunFacts, keybo
       continue;
     }
     const facts = look(candidate);
-    const verdict = judge(facts, keyboard);
+    const verdict = judge(facts);
     if (verdict !== "usable") {
       skipped.push({ run: candidate, verdict });
       continue;
@@ -1425,22 +1396,12 @@ function dropToolRun(result: ToolRun): void {
   rmSync(result.base, { recursive: true, force: true });
 }
 
-/** Judge a run for the Sofle, which most of the cases below use. */
-function judgeSofle(facts: RunFacts): Verdict {
-  return judge(facts, SOFLE);
-}
-
-/** Search for the Sofle, which most of the cases below use. */
-function searchSofle(runs: readonly Run[], look: (run: Run) => RunFacts): Search {
-  return search(runs, look, SOFLE);
-}
-
 function selfTest(): void {
   // --- judge ---------------------------------------------------------------
-  assert.equal(judgeSofle({ jobs: GREEN_JOBS, artifacts: [artifact()] }), "usable", "a green build is usable");
+  assert.equal(judge({ jobs: GREEN_JOBS, artifacts: [artifact()] }), "usable", "a green build is usable");
 
   assert.equal(
-    judgeSofle({
+    judge({
       jobs: [{ name: "Simplified Technical English", conclusion: "failure" }, ...GREEN_JOBS],
       artifacts: [artifact()],
     }),
@@ -1449,7 +1410,7 @@ function selfTest(): void {
   );
 
   assert.equal(
-    judgeSofle({
+    judge({
       jobs: GREEN_JOBS.map((job) =>
         job.name === "build / Merge Output Artifacts" ? { ...job, conclusion: "failure" } : job,
       ),
@@ -1460,7 +1421,7 @@ function selfTest(): void {
   );
 
   assert.equal(
-    judgeSofle({
+    judge({
       jobs: GREEN_JOBS.map((job) =>
         job.name === "build / Merge Output Artifacts" ? { ...job, conclusion: null } : job,
       ),
@@ -1471,7 +1432,7 @@ function selfTest(): void {
   );
 
   assert.equal(
-    judgeSofle({
+    judge({
       jobs: [
         { name: "build / Fetch Build Keyboards", conclusion: "success" },
         { name: "build / Build (nice_nano_v2, settings_reset)", conclusion: "failure" },
@@ -1486,12 +1447,12 @@ function selfTest(): void {
   // On ZMK `main`, the board in the name of each build job holds `//`. Only
   // the prefix makes a build job, so the rest of the name must never matter.
   assert.equal(
-    judgeSofle({ jobs: MAIN_GREEN_JOBS, artifacts: [artifact()] }),
+    judge({ jobs: MAIN_GREEN_JOBS, artifacts: [artifact()] }),
     "usable",
     "a green build of ZMK main is usable",
   );
   assert.equal(
-    judgeSofle({
+    judge({
       jobs: MAIN_GREEN_JOBS.map((job) => (job.name === MAIN_LEFT_JOB ? { ...job, conclusion: "failure" } : job)),
       artifacts: [artifact()],
     }),
@@ -1500,25 +1461,25 @@ function selfTest(): void {
   );
 
   assert.equal(
-    judgeSofle({ jobs: [{ name: "Keymap art", conclusion: "success" }], artifacts: [artifact()] }),
+    judge({ jobs: [{ name: "Keymap art", conclusion: "success" }], artifacts: [artifact()] }),
     "no build job",
     "a run without a build job is not usable",
   );
 
   assert.equal(
-    judgeSofle({ jobs: GREEN_JOBS, artifacts: [artifact({ name: "keymap-art" })] }),
+    judge({ jobs: GREEN_JOBS, artifacts: [artifact({ name: "keymap-art" })] }),
     "no firmware artifact",
     "another artifact is not the firmware",
   );
 
   assert.equal(
-    judgeSofle({ jobs: GREEN_JOBS, artifacts: [] }),
+    judge({ jobs: GREEN_JOBS, artifacts: [] }),
     "no firmware artifact",
     "a run with no artifact is not usable",
   );
 
   assert.equal(
-    judgeSofle({ jobs: GREEN_JOBS, artifacts: [artifact({ expired: true })] }),
+    judge({ jobs: GREEN_JOBS, artifacts: [artifact({ expired: true })] }),
     "firmware artifact expired",
     "an expired artifact is not usable",
   );
@@ -1546,7 +1507,7 @@ function selfTest(): void {
     return found;
   };
 
-  const picked = searchSofle([oldest, newest, middle], look);
+  const picked = search([oldest, newest, middle], look);
   assert.ok(picked.choice !== null, "a usable run is found");
   assert.equal(picked.choice.run.databaseId, 2, "the newest usable run wins, whatever the input order");
   assert.equal(picked.choice.artifact.name, FIRMWARE_ARTIFACT, "the firmware artifact comes back");
@@ -1556,21 +1517,21 @@ function selfTest(): void {
     "every run above the winner is named, with its reason",
   );
 
-  const twoArtifacts = searchSofle([newest], () => ({
+  const twoArtifacts = search([newest], () => ({
     jobs: GREEN_JOBS,
     artifacts: [artifact({ id: 1, name: "keymap-art" }), artifact()],
   }));
   assert.ok(twoArtifacts.choice !== null, "another artifact beside the firmware is fine");
   assert.equal(twoArtifacts.choice.artifact.id, 11072116787, "the firmware artifact is the one taken");
 
-  const tie = searchSofle([run(10, "2026-08-18T00:02:19Z"), run(11, "2026-08-18T00:02:19Z")], () => ({
+  const tie = search([run(10, "2026-08-18T00:02:19Z"), run(11, "2026-08-18T00:02:19Z")], () => ({
     jobs: GREEN_JOBS,
     artifacts: [artifact()],
   }));
   assert.ok(tie.choice !== null, "a tie still gives a run");
   assert.equal(tie.choice.run.databaseId, 11, "the higher run id breaks a tie on the timestamp");
 
-  const none = searchSofle([newest, middle], () => ({ jobs: GREEN_JOBS, artifacts: [] }));
+  const none = search([newest, middle], () => ({ jobs: GREEN_JOBS, artifacts: [] }));
   assert.equal(none.choice, null, "no usable run gives no choice");
   assert.deepEqual(
     none.skipped.map((skip) => [skip.run.databaseId, skip.verdict]),
@@ -1581,7 +1542,7 @@ function selfTest(): void {
     "a search that finds nothing still gives the reason for every run it read",
   );
 
-  const empty = searchSofle([], () => ({ jobs: [], artifacts: [] }));
+  const empty = search([], () => ({ jobs: [], artifacts: [] }));
   assert.equal(empty.choice, null, "an empty list gives no choice");
   assert.deepEqual(empty.skipped, [], "an empty list gives no reason");
 
@@ -1590,7 +1551,7 @@ function selfTest(): void {
   const pushRun = run(37030817726, "2026-10-02T15:59:23Z", FULL_SHA, "push");
   const pullRun = run(37030821965, "2026-10-02T15:59:25Z", FULL_SHA, "pull_request");
   const looked: number[] = [];
-  const merged = searchSofle([pullRun, pushRun], (candidate) => {
+  const merged = search([pullRun, pushRun], (candidate) => {
     looked.push(candidate.databaseId);
     return { jobs: GREEN_JOBS, artifacts: [artifact()] };
   });
@@ -1603,13 +1564,13 @@ function selfTest(): void {
   );
   assert.ok(!looked.includes(37030821965), "the tool reads no job and no artifact of a pull_request run");
 
-  const dispatched = searchSofle([run(20, "2026-10-02T15:59:23Z", FULL_SHA, "workflow_dispatch")], () => ({
+  const dispatched = search([run(20, "2026-10-02T15:59:23Z", FULL_SHA, "workflow_dispatch")], () => ({
     jobs: GREEN_JOBS,
     artifacts: [artifact()],
   }));
   assert.ok(dispatched.choice !== null, "a workflow_dispatch run is usable");
 
-  const scheduled = searchSofle([run(21, "2026-10-02T15:59:23Z", FULL_SHA, "schedule")], () => ({
+  const scheduled = search([run(21, "2026-10-02T15:59:23Z", FULL_SHA, "schedule")], () => ({
     jobs: GREEN_JOBS,
     artifacts: [artifact()],
   }));
@@ -1742,8 +1703,8 @@ function selfTest(): void {
   assert.equal(firmwareDir(SOFLE), "firmware/sofle", "the Sofle files go under firmware/sofle");
   assert.equal(FIRMWARE_ROOT, "firmware", "the root of the firmware is firmware");
 
-  // --- judge, for each keyboard --------------------------------------------
-  // A build job that names a shield of the other keyboard does not count.
+  // --- judge, for a run of both keyboards ----------------------------------
+  // The verdict reads every build job. It does not depend on the keyboard.
   const BOTH_JOBS: readonly Job[] = [
     { name: "build / Fetch Build Keyboards", conclusion: "success" },
     { name: "build / Build (nice_nano@2.0.0//zmk, corne_left nice_view_adapter nice_view, studio-rpc-usb-uart)", conclusion: "success" },
@@ -1755,63 +1716,35 @@ function selfTest(): void {
   ];
   const withJob = (name: string, conclusion: string | null): readonly Job[] =>
     BOTH_JOBS.map((job) => (job.name.includes(name) ? { ...job, conclusion } : job));
-  const verdictOf = (jobs: readonly Job[], keyboard: Keyboard): Verdict =>
-    judge({ jobs, artifacts: [artifact()] }, keyboard);
+  const verdictOf = (jobs: readonly Job[]): Verdict => judge({ jobs, artifacts: [artifact()] });
 
-  for (const keyboard of KEYBOARDS) {
-    assert.equal(verdictOf(BOTH_JOBS, keyboard), "usable", `a green run is usable for the ${keyboard}`);
-    assert.equal(
-      verdictOf(withJob("settings_reset", "failure"), keyboard),
-      "build not green",
-      `a red settings_reset job stops the ${keyboard}`,
-    );
-    assert.equal(
-      verdictOf(withJob("Fetch Build Keyboards", "failure"), keyboard),
-      "build not green",
-      `a red fetch job stops the ${keyboard}`,
-    );
-    assert.equal(
-      verdictOf(withJob("Merge Output Artifacts", "failure"), keyboard),
-      "build not green",
-      `a red merge job stops the ${keyboard}`,
-    );
-  }
+  assert.equal(verdictOf(BOTH_JOBS), "usable", "a green run is usable");
+  assert.equal(verdictOf(withJob("settings_reset", "failure")), "build not green", "a red settings_reset job stops the run");
+  assert.equal(verdictOf(withJob("Fetch Build Keyboards", "failure")), "build not green", "a red fetch job stops the run");
+  assert.equal(verdictOf(withJob("Merge Output Artifacts", "failure")), "build not green", "a red merge job stops the run");
+  assert.equal(verdictOf(withJob("corne_left", "failure")), "build not green", "a red build of the Corne stops the run");
+  assert.equal(verdictOf(withJob("sofle_left", "failure")), "build not green", "a red build of the Sofle stops the run");
+  assert.equal(verdictOf(withJob("corne_right", null)), "build still runs", "a build that still runs holds the run");
+
   // The merge job needs every build, so a red build skips it and the run has no artifact.
   const redCorneJobs: readonly Job[] = BOTH_JOBS.map((job) => {
     if (job.name.includes("corne_left")) return { ...job, conclusion: "failure" };
     if (job.name.includes("Merge Output Artifacts")) return { ...job, conclusion: "skipped" };
     return job;
   });
+  assert.equal(
+    judge({ jobs: redCorneJobs, artifacts: [] }),
+    "build not green",
+    "a red build of the Corne, with a skipped merge job, stops the run",
+  );
   // A build still runs, so the merge job is not in the job list yet.
   const runningCorneJobs: readonly Job[] = BOTH_JOBS.filter((job) => !job.name.includes("Merge Output Artifacts")).map(
     (job) => (job.name.includes("corne_right") ? { ...job, conclusion: null } : job),
   );
-  for (const keyboard of KEYBOARDS) {
-    assert.equal(
-      judge({ jobs: redCorneJobs, artifacts: [] }, keyboard),
-      "build not green",
-      `a red build of the Corne, with a skipped merge job, stops the ${keyboard}`,
-    );
-    assert.equal(
-      judge({ jobs: runningCorneJobs, artifacts: [] }, keyboard),
-      "build still runs",
-      `a Corne build that still runs, with no merge job yet, holds the ${keyboard}`,
-    );
-  }
   assert.equal(
-    verdictOf(withJob("corne_left", "failure"), CORNE),
-    "build not green",
-    "a red build of the Corne stops the Corne",
-  );
-  assert.equal(
-    verdictOf(withJob("sofle_left", "failure"), SOFLE),
-    "build not green",
-    "a red build of the Sofle stops the Sofle",
-  );
-  assert.equal(
-    verdictOf(withJob("corne_right", null), CORNE),
+    judge({ jobs: runningCorneJobs, artifacts: [] }),
     "build still runs",
-    "a Corne build that still runs holds the Corne",
+    "a Corne build that still runs, with no merge job yet, holds the run",
   );
 
   // The shield ends at the first hyphen, so the board after it must never
@@ -2507,7 +2440,7 @@ function getFirmware(keyboard: Keyboard, branchOption: string | null): void {
     );
   }
 
-  const { choice, skipped } = search(runs, (candidate) => runFacts(root, repo, candidate.databaseId), keyboard);
+  const { choice, skipped } = search(runs, (candidate) => runFacts(root, repo, candidate.databaseId));
 
   if (choice === null) {
     for (const skip of skipped) console.error(rejectionLine("run", skip));

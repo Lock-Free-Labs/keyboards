@@ -525,8 +525,9 @@ CAUTION: A FILE THAT THE TOOL CANNOT PLACE STOPS THE RUN.
 A RENAME THAT GUESSES IS HOW THE WRONG HALF GETS FLASHED.
 
 **The conclusion of the run is not the test.** The tool reads the `build /`
-jobs of each run, and it reads them alone. A build job of a half of the Sofle
-never counts for the Corne. A red `keymap-art`, `ste`, `hashes`, `tool-test`,
+jobs of each run, and it reads them alone. The merge job needs every build, so
+a red build of either keyboard skips it. The run then reads `build not green`,
+and neither keyboard downloads from it. A red `keymap-art`, `ste`, `hashes`, `tool-test`,
 or `firmware-tests` job turns the whole run red, but the build jobs alone
 decide whether the run gave firmware. This is the rule that keeps
 the `build` job free of the other checks.
