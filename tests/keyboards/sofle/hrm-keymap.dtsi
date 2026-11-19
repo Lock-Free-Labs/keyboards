@@ -4,6 +4,9 @@
  * The home row mods come from config/homerow-mods.dtsi, the file that
  * sofle.keymap includes. Thus each test runs the real timing, not a copy.
  *
+ * Each tests/hrm-* case runs once for each keyboard. This file gives the
+ * positions of the Sofle.
+ *
  * The mock matrix has 1 row of 60 columns. Thus the column of each mock event
  * is a key position of the Sofle, and a position that the home row mods name
  * is the same key here as on the keyboard.
@@ -24,7 +27,11 @@
 #include <behaviors.dtsi>
 #include <dt-bindings/zmk/keys.h>
 #include <dt-bindings/zmk/kscan_mock.h>
-#include "../config/homerow-mods.dtsi"
+// The same positions as config/sofle.keymap.
+#define HRM_LEFT_HAND 0 1 2 3 4 5 12 13 14 15 16 17 24 25 26 27 28 29 36 37 38 39 40 41 42
+#define HRM_RIGHT_HAND 6 7 8 9 10 11 18 19 20 21 22 23 30 31 32 33 34 35 43 44 45 46 47 48 49
+#define HRM_THUMBS 50 51 52 53 54 55 56 57 58 59
+#include "../../../config/homerow-mods.dtsi"
 
 /* The Sofle positions that the tests press. */
 #define POS_E 15
