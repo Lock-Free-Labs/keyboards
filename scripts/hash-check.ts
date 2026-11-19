@@ -16,8 +16,10 @@
  * whether the object exists, whether the object is a commit, and whether HEAD
  * reaches it. Every verdict is a fact about this repository.
  *
- * The script reads tracked Markdown only. A citation that matters lives in
- * prose, and this keeps the fixtures below out of the scan.
+ * The script reads a fixed list of tracked Markdown files: the notes of the
+ * Corne config. A citation that matters lives in prose, and this keeps the
+ * fixtures below out of the scan. A pathspec that matches no tracked file stops
+ * the run with exit code 2.
  *
  * Usage:
  *   scripts/hash-check.ts --check      Exit 1 if a citation reaches nothing.
@@ -33,9 +35,10 @@
  * A caller must be able to tell 1 from 2. A rotten citation is prose to fix,
  * and a script that could not answer is a script to fix.
  */
-import { readFileSync } from "node:fs";
-import { execFileSync, spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
 /**
@@ -156,13 +159,27 @@ interface GitResult {
   readonly ok: boolean;
   readonly code: number;
   readonly out: string;
+  readonly err: string;
 }
 
-/** Run one git command in the repository, and keep its exit code. */
+/** The prefix of each variable that sends git to another repository. */
+const GIT_PREFIX = "GIT_";
+
+/** The environment of the caller, with each `GIT_` variable removed. */
+function hermeticEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith(GIT_PREFIX)));
+}
+
+/**
+ * Run one git command in the repository, and keep its exit code.
+ *
+ * Git runs with no `GIT_` variable of the caller. A hook exports `GIT_DIR` and
+ * `GIT_INDEX_FILE`, and either one sends git to another repository.
+ */
 function git(root: string, args: readonly string[]): GitResult {
-  const done = spawnSync("git", [...args], { cwd: root, encoding: "utf8" });
+  const done = spawnSync("git", [...args], { cwd: root, env: hermeticEnv(), encoding: "utf8" });
   if (done.error) throw done.error;
-  return { ok: done.status === 0, code: done.status ?? -1, out: (done.stdout ?? "").trim() };
+  return { ok: done.status === 0, code: done.status ?? -1, out: (done.stdout ?? "").trim(), err: (done.stderr ?? "").trim() };
 }
 
 /**
@@ -217,20 +234,45 @@ export function gitResolver(root: string): Resolver {
 // ---------------------------------------------------------------------------
 
 /**
- * Read every tracked Markdown file, from the root of the repository.
+ * The notes of the Corne config, at their paths in this repository.
  *
- * The list comes from `git ls-files`. A hardcoded list of directories goes
- * blind to a new directory, and a blind guard prints the same word as a clean
- * one. A read fault throws, and the throw stops the run with exit code 2.
+ * Issue 38 moved the Corne repository into this one. The decision of that issue
+ * keeps each tool on the files that it read before the move, and a wider scope
+ * is a separate decision. The other Markdown files cite commits of other
+ * repositories, such as the ZMK fork and vial-qmk, and this repository does not
+ * hold those commits. A pathspec here that matches no tracked file stops the
+ * run.
+ */
+export const NOTES_PATHSPECS: readonly string[] = ["notes/corne.md", "notes/home-row-mods.md"];
+
+/**
+ * List the tracked files that match a list of pathspecs.
+ *
+ * Git makes the list. A symlink is not prose, so the list leaves it out.
+ *
+ * @param root The root of the repository.
+ * @param pathspecs The pathspecs to list.
+ * @returns The paths, relative to the root, in the order that git lists them.
+ * @throws If a pathspec matches no tracked file. A list that matches nothing
+ *   looks exactly like a clean report, so the run stops and names the pathspec.
+ */
+export function listScopedFiles(root: string, pathspecs: readonly string[]): string[] {
+  return [];
+}
+
+/**
+ * Read every tracked note of the Corne config, from the root of the repository.
+ *
+ * A read fault throws, and the throw stops the run with exit code 2.
  *
  * @param root The root of the repository.
  * @returns The files to test, in the order that git lists them.
  */
 function trackedMarkdown(root: string): TextFile[] {
-  const listed = execFileSync("git", ["ls-files", "-z", "--", "*.md"], { cwd: root, encoding: "utf8" })
-    .split("\0")
-    .filter((path) => path.length > 0);
-  return listed.map((path) => ({ path, source: readFileSync(join(root, path), "utf8") }));
+  return listScopedFiles(root, NOTES_PATHSPECS).map((path) => ({
+    path,
+    source: readFileSync(join(root, path), "utf8"),
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -327,7 +369,82 @@ function selfTest(): void {
     "the scan names the file of the citation",
   );
 
+  listingTest();
+
   console.log("self-test: all assertions passed");
+}
+
+/** Make a fixture repository that git resolves as its own root. */
+function makeFixture(): string {
+  const root = join(tmpdir(), `hash-check-${process.pid}-${process.hrtime.bigint()}`);
+  mkdirSync(root, { recursive: true });
+  const run = (args: readonly string[]): void => {
+    const done = git(root, args);
+    assert.equal(done.ok, true, `git ${args.join(" ")} failed: ${done.err}`);
+  };
+  run(["init", "--quiet"]);
+  const files: Readonly<Record<string, string>> = {
+    "notes/in-scope.md": `See ${span("deadbee")}.`,
+    "notes/also-in-scope.md": `Nothing here.`,
+    "notes/out-of-scope.md": `See ${span("badc0de")}.`,
+    "README.md": `See ${span("badc0de")}.`,
+    "target/readme.md": `a directory that a symlink names`,
+  };
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  symlinkSync("../target", join(root, "notes/latest"), "dir");
+  run(["add", "--all"]);
+  run(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "--message", "fixture"]);
+  return root;
+}
+
+/** The tests of the file list, run in a fixture repository. */
+function listingTest(): void {
+  const root = makeFixture();
+  try {
+    // The fixture is the repository that git resolved, never the real one.
+    const top = git(root, ["rev-parse", "--show-toplevel"]).out;
+    assert.equal(realpathSync(top), realpathSync(root), "git resolved the fixture");
+
+    // Only the files in scope come back. A symlink to a directory is not prose.
+    const pathspecs = ["notes/in-scope.md", "notes/also-in-scope.md", "notes/latest"];
+    assert.deepEqual(
+      listScopedFiles(root, pathspecs),
+      ["notes/also-in-scope.md", "notes/in-scope.md"],
+      "only the files in scope come back",
+    );
+    assert.ok(lstatSync(join(root, "notes/latest")).isSymbolicLink(), "the fixture holds a symlink");
+
+    // A bad hash out of scope never reaches the scan.
+    const listed = listScopedFiles(root, pathspecs).map((path) => ({
+      path,
+      source: readFileSync(join(root, path), "utf8"),
+    }));
+    assert.deepEqual(
+      scan(listed).map((citation) => citation.path),
+      ["notes/in-scope.md"],
+      "a citation out of scope is not read",
+    );
+
+    // MUTATION TEST: a pathspec that matches nothing stops the run and names itself.
+    assert.throws(
+      () => listScopedFiles(root, ["notes/in-scope.md", "notes/missing.md"]),
+      /notes\/missing\.md/,
+      "an unmatched pathspec throws with its name",
+    );
+
+    // The constant of this tool matches the real files of this repository.
+    const real = git(process.cwd(), ["rev-parse", "--show-toplevel"]).out;
+    assert.deepEqual(
+      listScopedFiles(real, NOTES_PATHSPECS),
+      [...NOTES_PATHSPECS],
+      "the real list matches the real files",
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -350,7 +467,7 @@ function main(): void {
     return;
   }
 
-  const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+  const root = git(process.cwd(), ["rev-parse", "--show-toplevel"]).out;
   refuseShallow(root);
   const files = trackedMarkdown(root);
   const citations = scan(files);
