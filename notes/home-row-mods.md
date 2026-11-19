@@ -320,9 +320,10 @@ modifiers. Stop the dictation software first.
 
 Four tags of this repository mark the rules before issue
 timmattison/keyboards#35. A tag keeps the rules in git, not a firmware file.
-This repository keeps the builds of the Sofle in `firmware/sofle/`. It keeps no
-build of the Corne, because `firmware/corne/` is not in git, and GitHub keeps
-each build for 90 days only.
+This repository keeps the builds of the Sofle in `firmware/sofle/` and the
+builds of the Corne in `firmware/corne/`. Git tracks `firmware/corne/` from
+issue timmattison/keyboards#38 only, and GitHub keeps each build for 90 days
+only. Thus this repository keeps no build of the old rules of the Corne.
 
 Each old repository had the two tags `hrm-original` and `hrm-before-split`.
 Issue timmattison/keyboards#38 moved both repositories into this one, and one
@@ -380,20 +381,27 @@ is not in the build.
 
 ### Keep the firmware that runs on the Corne
 
-The Corne has no saved build. Do this before each flash that changes the rules:
+`firmware/corne/` keeps each build that a half of the Corne ran, and
+`firmware/corne/flash-log.md` names the build of each half. On 2026-11-19,
+both halves ran `firmware/corne/2026-11-19-a328685`.
 
-1. Do steps 4 and 5 of
-   [Procedure: flash the firmware](corne.md#procedure-flash-the-firmware) for the
-   left half.
-2. Copy `CURRENT.UF2` from the `NICENANO` drive to a folder outside the
-   repository, for example `~/keyboard-firmware/corne/2026-11-19-left.uf2`.
-   The bootloader makes this file from the flash, so it holds the firmware
-   that runs now.
-3. Disconnect the half. Do steps 1 and 2 again for the right half.
+Do this before each flash that changes the rules:
 
-To restore that firmware, copy the file of a half to the `NICENANO` drive of
-the same half. Nobody tested a restore from `CURRENT.UF2` on this keyboard
-yet. Issue timmattison/keyboards#27 gives how the bootloader makes the file.
+1. Run `./scripts/flash.ts corne --status`. The last row of each half names
+   the build that the half runs.
+2. If `git ls-files firmware/corne/<directory>` shows no file for that build,
+   commit the directory and the log first.
+
+To read the build from the chip, do
+[Procedure: find the firmware on a half](sofle.md#procedure-find-the-firmware-on-a-half)
+with `corne` in place of `sofle` in each command. The procedure never writes
+to the drive.
+
+To go back to that build, run
+`./scripts/flash.ts corne left --firmware firmware/corne/<directory>`. If the
+build has a different ZMK pin from the build on the halves, run
+`./scripts/flash.ts corne both --firmware firmware/corne/<directory>`, because
+the two halves must run the same ZMK.
 
 ### Go back to the old rules for good
 
