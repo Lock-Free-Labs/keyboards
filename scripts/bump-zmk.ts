@@ -99,6 +99,7 @@ import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import assert from "node:assert/strict";
 import type { Document, Scalar, YAMLMap } from "yaml";
+import { KEYBOARDS } from "./get-firmware.ts";
 
 // ---------------------------------------------------------------------------
 // The names
@@ -1590,11 +1591,18 @@ function selfTest(): void {
       assert.equal(done.lines.filter((line) => line.includes(`→ ${shortRef(fork.third)}`)).length, 2, "a line for each change");
       assert.ok(done.lines.some((line) => line.includes(fork.third)), "the summary names the full hash");
       assert.ok(done.lines.some((line) => /flash both halves/i.test(line)), "the next steps name the flash of both halves");
+      for (const keyboard of KEYBOARDS) {
+        assert.ok(
+          done.lines.some((line) => line.includes(`./scripts/flash.ts ${keyboard} both`)),
+          `the next steps name the command that flashes both halves of the ${keyboard}`,
+        );
+      }
+      const flashWords = done.lines.flatMap((line) => [...line.matchAll(/\.\/scripts\/flash\.ts (\S+)/g)].map((match) => match[1] ?? ""));
       assert.ok(
-        done.lines.some((line) => line.includes("./scripts/flash.ts both") && /left half first/.test(line)),
-        "the next steps name the command that flashes both halves of the Sofle, and its order",
+        flashWords.length > 0 && flashWords.every((word) => (KEYBOARDS as readonly string[]).includes(word)),
+        "each flash.ts command names its keyboard, because flash.ts refuses a command with no keyboard",
       );
-      assert.ok(!done.lines.some((line) => /right half[^.]*first/i.test(line)), "the next steps give no right-first order");
+      assert.ok(done.lines.some((line) => /peripheral half first and the central half last/.test(line)), "the next steps give the order of both");
       assert.ok(done.lines.some((line) => /commit and push this repository/.test(line)), "the next steps name this repository");
       assert.ok(!done.lines.some((line) => /zmk-config/.test(line)), "the output names no child repository");
       assert.notDeepEqual(filesOf(ahead.dir), before, "the files changed");
