@@ -13,13 +13,17 @@
  * script makes no judgement about voice, about sentence length, or about the
  * other rules of the standard. A guard that guesses is worse than no guard.
  *
- * The file list comes from `git ls-files`. A hardcoded list of directories goes
- * blind to a new directory, and blind prints the same word as clean.
+ * The file list comes from `git ls-files`, with a fixed list of pathspecs: the
+ * files of the Corne config. A pathspec that matches nothing stops the run with
+ * exit code 2. A list that matches nothing looks exactly like a clean report.
  *
  * Usage:
  *   scripts/ste-check.ts --check      Exit 1 if a tracked file holds a modal.
  *   scripts/ste-check.ts --list       Print every hit, exit 0.
  *   scripts/ste-check.ts --self-test  Run the tests for this script.
+ *
+ * Exit code 1 means a modal in the prose. Exit code 2 means that the script
+ * could not answer, for example a pathspec that matches no tracked file.
  */
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -221,7 +225,14 @@ function git(cwd: string, args: readonly string[]): GitResult {
  *   looks exactly like a clean report, so the run stops and names the pathspec.
  */
 export function listScopedFiles(root: string, pathspecs: readonly string[]): string[] {
-  return [];
+  const listed = git(root, ["ls-files", "-z", "--error-unmatch", "--", ...pathspecs]);
+  if (listed.code !== 0) {
+    throw new Error(`git could not list the files of the pathspecs. ${listed.err.trim()}`);
+  }
+  return listed.out
+    .split("\0")
+    .filter((path) => path.length > 0)
+    .filter((path) => !lstatSync(join(root, path)).isSymbolicLink());
 }
 
 /**
@@ -456,4 +467,9 @@ function main(): void {
   }
 }
 
-main();
+try {
+  main();
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 2;
+}
