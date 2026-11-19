@@ -133,6 +133,9 @@ const FIRMWARE_DIR = FIRMWARE_ROOT;
 /** The three names of the Sofle files. */
 const FIRMWARE_NAMES = firmwareNames(SOFLE);
 
+/** The directory of the Sofle builds that the fixtures of the tests make. The test names it in full. */
+const TEST_FIRMWARE_DIR = "firmware/sofle";
+
 /** One of the three names of the Sofle files. */
 type FirmwareName = FirmwareNamesOf<typeof SOFLE>;
 
@@ -2169,9 +2172,9 @@ interface TestRoot {
 async function withRoot(body: (t: TestRoot) => Promise<void>): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), scratchName("flash-test") + "-"));
   try {
-    const firmwareRoot = join(root, FIRMWARE_DIR);
+    const firmwareRoot = join(root, TEST_FIRMWARE_DIR);
     const volumes = join(root, "volumes");
-    mkdirSync(firmwareRoot);
+    mkdirSync(firmwareRoot, { recursive: true });
     mkdirSync(volumes);
     const events: string[] = [];
     const place: Place = {
@@ -3065,7 +3068,7 @@ async function selfTest(): Promise<void> {
     assert.equal(byName.row.commit, older.commit, "the row holds the commit of that build");
     assert.ok(byName.bytes.equals(older.bytes.sofle_right), "the file comes from that build");
 
-    const byPath = await flashFrom(`${FIRMWARE_DIR}/${older.name}`);
+    const byPath = await flashFrom(`${TEST_FIRMWARE_DIR}/${older.name}`);
     assert.equal(byPath.row.directory, older.name, "a path with a slash starts at the working directory");
     assert.ok(byPath.bytes.equals(older.bytes.sofle_right), "the file comes from the build that the path names");
 
@@ -3073,7 +3076,7 @@ async function selfTest(): Promise<void> {
     assert.equal(byLink.row.directory, older.name, "a link records the directory that it points at");
     assert.ok(byLink.bytes.equals(older.bytes.sofle_right), "the file comes from the target of the link");
 
-    const byLinkPath = await flashFrom(`${FIRMWARE_DIR}/${LATEST_LINK}`);
+    const byLinkPath = await flashFrom(`${TEST_FIRMWARE_DIR}/${LATEST_LINK}`);
     assert.equal(byLinkPath.row.directory, latest.name, "a path to latest records the directory, not latest");
 
     // A stop happens before the wait, thus no half stands in for the drive.
@@ -4701,7 +4704,8 @@ async function selfTest(): Promise<void> {
     const found = pinWarnings(status(differ.place));
     assert.equal(found.length, 1, "two commits with different pins give one warning");
     assert.match(found[0], /1111111.*2222222/s, "the warning names both short pins");
-    assert.ok(found[0].includes('"Never run the two halves on different ZMK commits."'), "the warning quotes NOTES.md");
+    assert.ok(found[0].includes('"Never run the two halves on different ZMK commits."'), "the warning quotes notes/sofle.md");
+    assert.ok(found[0].includes("notes/sofle.md says:"), "the warning names the note of the Sofle");
     assert.deepEqual([...differ.calls].sort(), [commitL, commitR], "status reads config/west.yml at each commit");
 
     const same = withWest(t, { [commitL]: westPinned(pinL), [commitR]: westPinned(pinL) });
@@ -4854,9 +4858,9 @@ async function selfTest(): Promise<void> {
       writeLink(t.firmwareRoot, "last-known-good", build.name);
       const other = (name: string, log: readonly FlashRow[] | string | null): string => {
         const dir = join(t.root, "others", name);
-        mkdirSync(join(dir, FIRMWARE_DIR), { recursive: true });
+        mkdirSync(join(dir, TEST_FIRMWARE_DIR), { recursive: true });
         if (log !== null) {
-          writeFileSync(join(dir, FIRMWARE_DIR, FLASH_LOG_FILE), typeof log === "string" ? log : logHeader + rowsText(log));
+          writeFileSync(join(dir, TEST_FIRMWARE_DIR, FLASH_LOG_FILE), typeof log === "string" ? log : logHeader + rowsText(log));
         }
         return dir;
       };
@@ -5132,18 +5136,18 @@ async function selfTest(): Promise<void> {
       "a worktree sees the main checkout and the other worktree, and not itself",
     );
 
-    mkdirSync(join(repo, FIRMWARE_DIR));
-    mkdirSync(join(feature, FIRMWARE_DIR));
+    mkdirSync(join(repo, TEST_FIRMWARE_DIR), { recursive: true });
+    mkdirSync(join(feature, TEST_FIRMWARE_DIR), { recursive: true });
     const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
     writeFileSync(
-      join(repo, FIRMWARE_DIR, FLASH_LOG_FILE),
+      join(repo, TEST_FIRMWARE_DIR, FLASH_LOG_FILE),
       logHeader + rowsText([statusRow("left", build, leftNow), statusRow("right", build, rightNow)]),
     );
     writeFileSync(
-      join(feature, FIRMWARE_DIR, FLASH_LOG_FILE),
+      join(feature, TEST_FIRMWARE_DIR, FLASH_LOG_FILE),
       logHeader + rowsText([statusRow("left", build, leftNow), statusRow("right", build, rightNewer)]),
     );
-    const report = status({ ...t.place, firmwareRoot: join(repo, FIRMWARE_DIR), otherCheckouts: gitOtherCheckouts(repo) });
+    const report = status({ ...t.place, firmwareRoot: join(repo, TEST_FIRMWARE_DIR), otherCheckouts: gitOtherCheckouts(repo) });
     const found = checkoutWarnings(report);
     assert.equal(found.length, 1, `status with real worktrees gives one warning: ${found.join(" | ")}`);
     assert.ok(found[0].includes("branch feature") && found[0].includes("right half"), "the warning names the branch and the half");
@@ -5184,7 +5188,7 @@ async function selfTest(): Promise<void> {
 
   // --- run and realPlace ------------------------------------------------------
   const real = realPlace();
-  assert.equal(real.firmwareRoot, join(repoRoot(), FIRMWARE_DIR), "the real firmware root is the firmware/ of the checkout");
+  assert.equal(real.firmwareRoot, join(repoRoot(), TEST_FIRMWARE_DIR), "the real firmware root is the firmware/ of the checkout");
   assert.equal(real.cwd, process.cwd(), "the real working directory is the working directory");
   assert.equal(real.volumes, "/Volumes", "the real drives mount in /Volumes");
   assert.equal(real.openTimeoutMs, 60_000, "the drive gets 60 seconds to open");

@@ -119,6 +119,9 @@ const FIRMWARE_DIR = FIRMWARE_ROOT;
 /** The three names of the Sofle files. */
 const FIRMWARE_NAMES = firmwareNames(SOFLE);
 
+/** The directory of the Sofle builds that the fixtures of the tests make. The test names it in full. */
+const TEST_FIRMWARE_DIR = "firmware/sofle";
+
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
@@ -1497,7 +1500,7 @@ function makeFixture(): Fixture {
     fixtureGit(root, ["add", KEYMAP_PATH, LEFT_CONF, RIGHT_CONF]);
     const c3 = fixtureCommit(root, "c3");
 
-    const firmware = join(root, FIRMWARE_DIR);
+    const firmware = join(root, TEST_FIRMWARE_DIR);
     const builds = {
       c1: join(firmware, `2026-01-01-${shortSha(c1)}`),
       c2: join(firmware, `2026-01-02-${shortSha(c2)}`),
@@ -1909,7 +1912,10 @@ function testFindKeymap(f: Fixture): void {
     commits: [f.c3],
     route: { kind: "manifest", manifest: manifestOf(f.builds.c3) },
   });
-  plainError(() => find({ kind: "latest" }, outsideDir(f, "no-latest")), /get-firmware\.ts/);
+  plainError(
+    () => find({ kind: "latest" }, outsideDir(f, "no-latest")),
+    /scripts\/get-firmware\.ts sofle/,
+  );
 
   // 6, 7: a directory with a manifest.
   assert.deepEqual(find(path(f.builds.c1)), {
@@ -1993,7 +1999,7 @@ function testFindKeymap(f: Fixture): void {
 
   // 21: a manifest in the scan that does not parse stops the scan.
   const garbageRoot = outsideDir(f, "garbage-root");
-  const garbageManifest = join(garbageRoot, FIRMWARE_DIR, "x", MANIFEST_FILE);
+  const garbageManifest = join(garbageRoot, TEST_FIRMWARE_DIR, "x", MANIFEST_FILE);
   mkdirSync(dirname(garbageManifest), { recursive: true });
   writeFileSync(garbageManifest, "garbage");
   noKeymap(() => find(path(outsideFile("garbage-target", "anything")), garbageRoot), new RegExp(garbageManifest));
@@ -2518,7 +2524,7 @@ function testWholeRuns(f: Fixture): void {
   assert.deepEqual(w4.log, []);
 
   // W4b: a file of the peripheral half gives exit 1 and no image work.
-  const w4b = wholeRun(f, [join(FIRMWARE_DIR, LATEST_LINK, "sofle_left.uf2")], { cwd: f.root });
+  const w4b = wholeRun(f, [join(TEST_FIRMWARE_DIR, LATEST_LINK, "sofle_left.uf2")], { cwd: f.root });
   assert.equal(w4b.status, 1, w4b.stderr);
   assert.match(w4b.stderr, /holds no keymap/);
   assert.match(w4b.stderr, /sofle_right\.uf2/);
