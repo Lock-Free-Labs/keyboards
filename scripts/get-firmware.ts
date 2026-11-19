@@ -2484,7 +2484,7 @@ function getFirmware(keyboard: Keyboard, branchOption: string | null): void {
     );
   }
 
-  const { choice, skipped } = searchSofle(runs, (candidate) => runFacts(root, repo, candidate.databaseId), keyboard);
+  const { choice, skipped } = search(runs, (candidate) => runFacts(root, repo, candidate.databaseId), keyboard);
 
   if (choice === null) {
     for (const skip of skipped) console.error(rejectionLine("run", skip));
