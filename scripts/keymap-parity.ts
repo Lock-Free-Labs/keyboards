@@ -88,11 +88,11 @@
  *   flavor is `balanced` for `hsl` and `hsr` and `tap-preferred` for `hml`
  *   and `hmr`, because the firmware then gives Permissive Hold to its Shift
  *   mod-taps only (`WIRED_PERMISSIVE_HOLD_MOD_TAPS`). With no flag, the flavor
- *   is `balanced` for each node. The script reads the flag with the C
- *   preprocessor (`cc -dM -E`), so a define in a comment or under `#if 0`
- *   does not count. Else the flavor is `tap-preferred`.
- *   The flavor of the node must equal it, and a node with no flavor has the
- *   ZMK default `hold-preferred`.
+ *   is `balanced` for each node. With both switches off, the flavor is
+ *   `tap-preferred`. The flavor of the node must equal it, and a node with no
+ *   flavor has the ZMK default `hold-preferred`. The script reads the flag with
+ *   the C preprocessor (`cc -dM -E`), so a define in a comment or under
+ *   `#if 0` does not count.
  * - Retro Tapping, Vial setting 24, means `retro-tap` on each node.
  * - Chordal Hold, Vial setting 26, means `hold-trigger-key-positions` and
  *   `hold-trigger-on-release` on each node. Each trigger list must hold each
@@ -146,9 +146,10 @@
  * of the home row mods comes last, under its own heading. It gives the five
  * settings, the place of each node, the `keyboard.json` of the wired Sofle, and
  * the `config.h` of the wired keymap with the state of
- * `PERMISSIVE_HOLD_SHIFT_ONLY`, on or off, on stdout. Each of its lines of differences on stderr names the keyboard and
- * the node, and the setting that the node differs from. A wired hand that
- * differs names the wired Sofle and the key.
+ * `PERMISSIVE_HOLD_SHIFT_ONLY`, on or off, on stdout. Each of its lines of
+ * differences on stderr names the keyboard and the node, and the setting that
+ * the node differs from. A wired hand that differs names the wired Sofle and
+ * the key.
  *
  * Three options change where the script looks. Each one takes the value that
  * follows it:
@@ -8444,9 +8445,9 @@ function onOff(on: boolean): string {
  *
  * The five settings, the file of the wired hands, the `config.h` of the wired
  * keymap with the state of `PERMISSIVE_HOLD_SHIFT_ONLY`, and the place of each
- * node stand on stdout. Each difference stands on stderr, with the keyboard and the
- * label of its node or key, so a reader can tell it from a difference of the
- * keymaps.
+ * node stand on stdout. Each difference stands on stderr, with the keyboard and
+ * the label of its node or key, so a reader can tell it from a difference of
+ * the keymaps.
  *
  * @param exportPath The Vial export.
  * @param firmware The `keyboard.json` of the wired Sofle firmware, and the flag of
