@@ -1,19 +1,27 @@
 #!/usr/bin/env -S npx tsx
 /**
- * Get the newest green wireless Sofle firmware of a branch, into a directory
- * that names it.
+ * Get the newest green firmware of one wireless keyboard, for a branch, into a
+ * directory that names it.
  *
- * GitHub Actions builds this firmware. Before this script, `NOTES.md` gave the
+ * One script serves both keyboards. The first argument names the keyboard:
+ * `corne` or `sofle`. One run of `build.yml` builds both keyboards, and its
+ * `firmware` artifact holds five files: the left and the right half of the
+ * Corne, the left and the right half of the Sofle, and one `settings_reset`.
+ * The script takes the three files of the keyboard that the argument names, and
+ * it leaves the other files in the archive.
+ *
+ * GitHub Actions builds this firmware. Before this script, the notes gave the
  * download as `gh` commands to find a run, compare a hash, and download into a
  * directory typed by hand. Nothing on the disk recorded the commit that a file
  * came from, and a `.uf2` file of unknown age is a guess at the moment of the
  * flash.
  *
  * This script finds the newest push or manual run of one branch whose firmware
- * is real, and it writes the three files into `firmware/<date>-<short hash>/`
- * with a `MANIFEST.md` beside them. The directory name is the answer at a
- * glance, and the manifest is the proof. `firmware/latest` points at the newest
- * download.
+ * is real, and it writes the three files into
+ * `firmware/<keyboard>/<date>-<short hash>/` with a `MANIFEST.md` beside them.
+ * The directory name is the answer at a glance, and the manifest is the proof.
+ * `firmware/<keyboard>/latest` points at the newest download. `notes/sofle.md`
+ * and `notes/corne.md` say how to flash each keyboard.
  *
  * The branch is the branch of the checkout, or the branch that `--branch`
  * names. A change goes on the board before it merges, so the default branch
@@ -22,34 +30,36 @@
  * The run conclusion is not the test. `build.yml` runs the tests of this
  * script next to the build, and a red test must never stop a firmware
  * download. So the script reads the `build /` jobs of each run, and it reads
- * them alone.
+ * them alone. A build job whose name holds a half of the other keyboard, such as
+ * `corne_left` for the Sofle, does not count. Thus a red build of the Corne
+ * alone does not stop a download of the Sofle. The merge job needs every build
+ * though, so a red build of one keyboard leaves no `firmware` artifact, and the
+ * run then takes `no firmware artifact`.
  *
  * The script takes the runs of a push or of a manual dispatch alone. The run
  * of a pull request builds a merge commit of the branch and its base. Its
  * manifest then names a commit that the firmware did not come from.
  *
- * The script fails closed. An archive of other than the three known files stops
- * the run, because a silent rename is how the wrong half gets flashed.
+ * The script fails closed. A file in the archive that no keyboard owns stops
+ * the run, and so does a missing file of the keyboard. A silent rename is how
+ * the wrong half gets flashed. The files of the other keyboard can stand in the
+ * archive or not stand there.
  *
- * This script is a copy of `scripts/get-firmware.ts` in `zmk-config-corne`, at
- * `f0b6568`. The Sofle copy adds three parts:
- *   - The branch (`--branch`).
- *   - The skip of pull request runs (`judgeEvent`).
- *   - `parseManifest`.
- * `scripts/keymap-image.ts` reads each manifest with `parseManifest`. A sync
- * from the Corne copy must keep it. A fix to a part that both copies share
- * belongs in both.
+ * `scripts/flash.ts` and `scripts/keymap-image.ts` act on the Sofle alone. They
+ * import the parts of this script, and each of them names its keyboard.
  *
  * Usage:
- *   scripts/get-firmware.ts                Get the firmware of the checkout's branch.
- *   scripts/get-firmware.ts --branch NAME  Get the firmware of the branch NAME.
- *   scripts/get-firmware.ts --self-test    Run the tests for this script.
+ *   scripts/get-firmware.ts <keyboard>                Get the firmware of the checkout's branch.
+ *   scripts/get-firmware.ts <keyboard> --branch NAME  Get the firmware of the branch NAME.
+ *   scripts/get-firmware.ts --self-test               Run the tests for this script.
+ * The keyboard is `corne` or `sofle`.
  *
  * The exit code is the answer, and each code means one thing:
- *   0  The firmware stands in `firmware/<date>-<short hash>/`.
- *   2  The script could not answer. No `gh`, no run, no green run, an expired
- *      artifact, an archive it does not understand, a detached HEAD with no
- *      `--branch`, or an argument that it cannot read.
+ *   0  The firmware stands in `firmware/<keyboard>/<date>-<short hash>/`.
+ *   2  The script could not answer. No keyboard, an unknown keyboard, no `gh`,
+ *      no run, no green run, an expired artifact, an archive it does not
+ *      understand, a detached HEAD with no `--branch`, or an argument that it
+ *      cannot read. A usage line follows an argument that it cannot read.
  *
  * This script compares nothing, so it never exits 1.
  */
@@ -110,12 +120,7 @@ export type FirmwareName = FirmwareNamesOf<Keyboard>;
 export function firmwareNames<K extends Keyboard>(
   keyboard: K,
 ): readonly [`${K}_left`, `${K}_right`, typeof SETTINGS_RESET] {
-  void keyboard;
-  return ["sofle_left", "sofle_right", SETTINGS_RESET] as unknown as readonly [
-    `${K}_left`,
-    `${K}_right`,
-    typeof SETTINGS_RESET,
-  ];
+  return [`${keyboard}_left`, `${keyboard}_right`, SETTINGS_RESET] as const;
 }
 
 /** Every name of every keyboard, each name once. */
@@ -141,18 +146,17 @@ export const FLASH_TARGET: Record<FirmwareName, string> = {
 /** The directory that holds the firmware of every keyboard, under the root of the repository. */
 export const FIRMWARE_ROOT = "firmware";
 
-/** The directory that holds every build, under the root of the repository. */
-export const FIRMWARE_DIR = "firmware";
-
 /**
  * Name the directory that holds every build of one keyboard.
  *
+ * Each caller must name its keyboard. No constant gives the directory of a
+ * keyboard by default, because a default is how the wrong half gets flashed.
+ *
  * @param keyboard The keyboard.
- * @returns The path under the root of the repository.
+ * @returns The path under the root of the repository, `firmware/<keyboard>`.
  */
 export function firmwareDir(keyboard: Keyboard): string {
-  void keyboard;
-  return FIRMWARE_ROOT;
+  return `${FIRMWARE_ROOT}/${keyboard}`;
 }
 
 /** The link beside the build directories that points at the newest one. */
@@ -249,6 +253,28 @@ export const BUILD_JOB_PREFIX = "build / ";
 export const FIRMWARE_ARTIFACT = "firmware";
 
 /**
+ * Tell whether the name of a job names a half of another keyboard.
+ *
+ * The workflow writes the shield of each half into the name of its job, such
+ * as `build / Build (nice_nano@2.0.0//zmk, corne_left nice_view_adapter nice_view)`.
+ * The shield counts as a whole word, so no name of one keyboard matches the
+ * name of another. The settings reset job names no keyboard, thus it counts
+ * for each keyboard.
+ *
+ * @param jobName The name of one job.
+ * @param keyboard The keyboard whose firmware the run must hold.
+ * @returns True when the name holds `<other>_left` or `<other>_right`, for a
+ *   keyboard other than `keyboard`.
+ */
+function namesOtherKeyboard(jobName: string, keyboard: Keyboard): boolean {
+  return KEYBOARDS.filter((other) => other !== keyboard).some((other) =>
+    firmwareNames(other)
+      .filter((shield) => shield !== SETTINGS_RESET)
+      .some((shield) => new RegExp(`\\b${shield}\\b`).test(jobName)),
+  );
+}
+
+/**
  * Judge one run by its build jobs and its artifacts.
  *
  * The conclusion of the run as a whole answers a different question. It goes
@@ -264,12 +290,20 @@ export const FIRMWARE_ARTIFACT = "firmware";
  * `build not green`. A failure outranks a job in flight, because a failure is
  * known and a job in flight can still go either way.
  *
+ * A build job of another keyboard does not count (see `namesOtherKeyboard`),
+ * thus a red build of the Corne alone does not stop the download of the Sofle.
+ * Note that the merge job needs every build. A red build of one keyboard thus
+ * leaves no `firmware` artifact, and the run then takes `no firmware artifact`.
+ * The rule holds for the jobs that stay green, and for the jobs that still run.
+ *
  * @param facts The jobs and the artifacts of one run.
+ * @param keyboard The keyboard whose firmware the run must hold.
  * @returns `usable` when the run holds firmware to download, or the reason.
  */
 export function judge(facts: RunFacts, keyboard: Keyboard): Verdict {
-  void keyboard;
-  const build = facts.jobs.filter((job) => job.name.startsWith(BUILD_JOB_PREFIX));
+  const build = facts.jobs.filter(
+    (job) => job.name.startsWith(BUILD_JOB_PREFIX) && !namesOtherKeyboard(job.name, keyboard),
+  );
   if (build.length === 0) return "no build job";
   if (build.some((job) => job.conclusion !== null && job.conclusion !== "success")) {
     return "build not green";
@@ -397,7 +431,6 @@ export function mapFirmware<K extends Keyboard>(
   fileNames: readonly string[],
   keyboard: K,
 ): Record<FirmwareNamesOf<K>, string> {
-  void keyboard;
   const found = new Map<FirmwareName, string>();
 
   for (const fileName of fileNames) {
@@ -418,7 +451,7 @@ export function mapFirmware<K extends Keyboard>(
   }
 
   const mapped = {} as Record<FirmwareName, string>;
-  for (const name of firmwareNames(SOFLE)) {
+  for (const name of firmwareNames(keyboard)) {
     const original = found.get(name);
     if (original === undefined) throw new Error(`the artifact holds no ${name} file`);
     mapped[name] = original;
@@ -1761,7 +1794,7 @@ function selfTest(): void {
   // The shield ends at the first hyphen, so the board after it must never
   // matter. ZMK `main` writes `nice_nano@2.0.0__zmk` there.
   assert.deepEqual(
-    mapFirmware(MAIN_FILES),
+    mapFirmware(MAIN_FILES, SOFLE),
     { sofle_left: MAIN_LEFT_FILE, sofle_right: MAIN_RIGHT_FILE, settings_reset: MAIN_RESET_FILE },
     "the three names of a ZMK main build map onto the three short names",
   );
@@ -2397,12 +2430,13 @@ function rejectionLine(what: string, skip: Rejection): string {
 /**
  * Get the firmware, and print what arrived.
  *
+ * @param keyboard The keyboard whose three files to take from the archive.
  * @param branchOption The branch of `--branch`, or null for the branch of the
  *   checkout.
  */
-function getFirmware(branchOption: string | null): void {
+function getFirmware(keyboard: Keyboard, branchOption: string | null): void {
   const root = git(process.cwd(), ["rev-parse", "--show-toplevel"]);
-  const firmwareRoot = join(root, FIRMWARE_DIR);
+  const firmwareRoot = join(root, firmwareDir(keyboard));
   refuseForeignLatest(firmwareRoot);
 
   const branch = branchOption ?? currentBranch(root);
@@ -2416,7 +2450,7 @@ function getFirmware(branchOption: string | null): void {
     );
   }
 
-  const { choice, skipped } = searchSofle(runs, (candidate) => runFacts(root, repo, candidate.databaseId));
+  const { choice, skipped } = searchSofle(runs, (candidate) => runFacts(root, repo, candidate.databaseId), keyboard);
 
   if (choice === null) {
     for (const skip of skipped) console.error(rejectionLine("run", skip));
@@ -2435,13 +2469,20 @@ function getFirmware(branchOption: string | null): void {
 
   try {
     downloadArtifact(root, repo, choice.run.databaseId, scratch);
-    const mapped = mapFirmware(readdirSync(scratch));
+    const mapped = mapFirmware(readdirSync(scratch), keyboard);
 
-    const files: readonly FileFact[] = firmwareNames(SOFLE).map((name) => {
+    const files: readonly FileFact[] = firmwareNames(keyboard).map((name): FileFact => {
       const short = join(scratch, `${name}.uf2`);
       renameSync(join(scratch, mapped[name]), short);
       return { name, original: mapped[name], bytes: statSync(short).size, sha256: sha256(short) };
     });
+
+    // The archive holds the files of the other keyboard too. This script does
+    // not copy them, so the directory of the build holds one keyboard alone.
+    const kept = new Set(files.map((file) => `${file.name}.uf2`));
+    for (const entry of readdirSync(scratch)) {
+      if (!kept.has(entry)) rmSync(join(scratch, entry), { recursive: true, force: true });
+    }
 
     const runUrl = `https://github.com/${repo}/actions/runs/${choice.run.databaseId}`;
     const subject = commitSubject(root, repo, choice.run.headSha);
@@ -2470,7 +2511,7 @@ function getFirmware(branchOption: string | null): void {
     console.log(`  commit  ${shortSha(choice.run.headSha)}  ${subject}`);
     console.log(`  built   ${choice.artifact.createdAt}`);
     console.log(`  run     ${runUrl}`);
-    console.log(`  where   ${FIRMWARE_DIR}/${dirName}, and ${FIRMWARE_DIR}/${LATEST_LINK} points at it`);
+    console.log(`  where   ${firmwareDir(keyboard)}/${dirName}, and ${firmwareDir(keyboard)}/${LATEST_LINK} points at it`);
     for (const file of files) {
       console.log(`  flash   ${file.name}.uf2  ${kib(file.bytes)}  ${FLASH_TARGET[file.name]}`);
     }
@@ -2484,7 +2525,7 @@ function getFirmware(branchOption: string | null): void {
 /** What the command line asks for. */
 export type Command =
   | { readonly kind: "self-test" }
-  | { readonly kind: "get"; readonly branch: string | null };
+  | { readonly kind: "get"; readonly keyboard: Keyboard; readonly branch: string | null };
 
 /** The option that names the branch whose firmware to get. */
 export const BRANCH_OPTION = "--branch";
@@ -2492,49 +2533,73 @@ export const BRANCH_OPTION = "--branch";
 /** The option that runs the tests of this script. */
 export const SELF_TEST_OPTION = "--self-test";
 
+/** The line that tells a person how to run this script. */
+export const USAGE =
+  `Usage: scripts/get-firmware.ts <${KEYBOARDS.join("|")}> [${BRANCH_OPTION} NAME]` +
+  ` or scripts/get-firmware.ts ${SELF_TEST_OPTION}`;
+
+/** Tell whether a word is the name of a keyboard. */
+function isKeyboard(value: string): value is Keyboard {
+  return (KEYBOARDS as readonly string[]).includes(value);
+}
+
 /**
  * Read the command line.
  *
  * Each argument that this script cannot read stops the run. An empty branch
  * name is the worst of them: `gh run list` reads it as no filter, and it then
- * gives the newest run of any branch.
+ * gives the newest run of any branch. A missing keyboard stops the run too,
+ * because a script that picks a keyboard for the person flashes the wrong board.
  *
  * @param args The command line after the name of the script.
  * @returns The work that the command line asks for.
- * @throws If an argument is not an option that this script reads, if
- *   `--branch` carries no value or stands twice, or if `--self-test` does not
- *   stand alone.
+ * @throws If the keyboard is missing, unknown, or given twice, if an argument
+ *   is not an option that this script reads, if `--branch` carries no value or
+ *   stands twice, or if `--self-test` does not stand alone.
  */
 export function parseArgs(args: readonly string[]): Command {
   if (args.length === 1 && args[0] === SELF_TEST_OPTION) return { kind: "self-test" };
 
+  let keyboard: Keyboard | null = null;
   let branch: string | null = null;
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === SELF_TEST_OPTION) throw new Error(`${SELF_TEST_OPTION} must stand alone`);
-    if (arg !== BRANCH_OPTION) {
-      throw new Error(
-        `unknown argument ${arg}. Run the script with no option, with ${BRANCH_OPTION} NAME, or with ${SELF_TEST_OPTION}.`,
-      );
+    if (arg === BRANCH_OPTION) {
+      if (branch !== null) throw new Error(`${BRANCH_OPTION} stands twice`);
+      index += 1;
+      const value = args[index];
+      if (value === undefined || value === "" || value.startsWith("-")) {
+        throw new Error(`${BRANCH_OPTION} carries no value. Give it the name of a branch.`);
+      }
+      branch = value;
+    } else if (arg.startsWith("-")) {
+      throw new Error(`unknown argument ${arg}.`);
+    } else if (!isKeyboard(arg)) {
+      throw new Error(`unknown keyboard ${arg}. The keyboards are ${KEYBOARDS.join(", ")}.`);
+    } else {
+      if (keyboard !== null) throw new Error(`the command names a keyboard twice, and it takes one keyboard`);
+      keyboard = arg;
     }
-    if (branch !== null) throw new Error(`${BRANCH_OPTION} stands twice`);
-    index += 1;
-    const value = args[index];
-    if (value === undefined || value === "" || value.startsWith("-")) {
-      throw new Error(`${BRANCH_OPTION} carries no value. Give it the name of a branch.`);
-    }
-    branch = value;
   }
-  return { kind: "get", branch };
+  if (keyboard === null) {
+    throw new Error(`the command names no keyboard. Give one of ${KEYBOARDS.join(", ")}.`);
+  }
+  return { kind: "get", keyboard, branch };
 }
 
 function main(): void {
-  const command = parseArgs(process.argv.slice(2));
+  let command: Command;
+  try {
+    command = parseArgs(process.argv.slice(2));
+  } catch (error) {
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${USAGE}`);
+  }
   if (command.kind === "self-test") {
     selfTest();
     return;
   }
-  getFirmware(command.branch);
+  getFirmware(command.keyboard, command.branch);
 }
 
 /**

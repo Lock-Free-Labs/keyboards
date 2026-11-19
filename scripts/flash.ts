@@ -112,19 +112,29 @@ import { fileURLToPath } from "node:url";
 import { runsAsEntryPoint } from "./firmware-test.ts";
 import { repoRoot, runChild } from "./keymap-image.ts";
 import {
-  FIRMWARE_DIR,
-  FIRMWARE_NAMES,
+  FIRMWARE_ROOT,
   LATEST_LINK,
   MANIFEST_FILE,
+  firmwareNames,
   parseManifest,
   pointLatest,
   renderManifest,
   scratchName,
   shieldOf,
   shortSha,
+  SOFLE,
   type FileFact,
-  type FirmwareName,
+  type FirmwareNamesOf,
 } from "./get-firmware.ts";
+
+/** This tool acts on the Sofle alone. */
+const FIRMWARE_DIR = FIRMWARE_ROOT;
+
+/** The three names of the Sofle files. */
+const FIRMWARE_NAMES = firmwareNames(SOFLE);
+
+/** One of the three names of the Sofle files. */
+type FirmwareName = FirmwareNamesOf<typeof SOFLE>;
 
 // ---------------------------------------------------------------------------
 // Constants

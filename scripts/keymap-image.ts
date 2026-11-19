@@ -100,17 +100,24 @@ import { fileURLToPath } from "node:url";
 
 import { parseKconfig, runsAsEntryPoint, YAML_TO_JSON } from "./firmware-test.ts";
 import {
-  FIRMWARE_DIR,
-  FIRMWARE_NAMES,
+  FIRMWARE_ROOT,
   LATEST_LINK,
   MANIFEST_FILE,
+  firmwareNames,
   parseManifest,
   renderManifest,
   scratchName,
   shortSha,
+  SOFLE,
   type FileFact,
   type Manifest,
 } from "./get-firmware.ts";
+
+/** This tool acts on the Sofle alone. */
+const FIRMWARE_DIR = FIRMWARE_ROOT;
+
+/** The three names of the Sofle files. */
+const FIRMWARE_NAMES = firmwareNames(SOFLE);
 
 // ---------------------------------------------------------------------------
 // Constants
