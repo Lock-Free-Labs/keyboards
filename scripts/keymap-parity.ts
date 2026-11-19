@@ -82,9 +82,15 @@
  *   the two on each node.
  * - The flavor follows two switches. Hold On Other Key Press, Vial setting 23,
  *   on means `hold-preferred`. Else Permissive Hold, Vial setting 22, on means
- *   `balanced` for the Shift nodes, because the firmware of the wired Sofle
- *   gives Permissive Hold to its Shift mod-taps only
- *   (`WIRED_PERMISSIVE_HOLD_MOD_TAPS`). Else the flavor is `tap-preferred`.
+ *   one of two flavors. The `config.h` of the `bertotrackpad` keymap of the
+ *   wired Sofle (`vial-qmk/keyboards/sofle/keymaps/bertotrackpad/config.h`)
+ *   decides which. With `PERMISSIVE_HOLD_SHIFT_ONLY` defined there, the
+ *   flavor is `balanced` for `hsl` and `hsr` and `tap-preferred` for `hml`
+ *   and `hmr`, because the firmware then gives Permissive Hold to its Shift
+ *   mod-taps only (`WIRED_PERMISSIVE_HOLD_MOD_TAPS`). With no flag, the flavor
+ *   is `balanced` for each node. The script reads the flag with the C
+ *   preprocessor (`cc -dM -E`), so a define in a comment or under `#if 0`
+ *   does not count. Else the flavor is `tap-preferred`.
  *   The flavor of the node must equal it, and a node with no flavor has the
  *   ZMK default `hold-preferred`.
  * - Retro Tapping, Vial setting 24, means `retro-tap` on each node.
@@ -138,8 +144,9 @@
  * the Sofle `ADJ` follows on stdout, as the key or the conditional layer that
  * turns `ADJ` on. When no route exists, one line on stderr says so. The check
  * of the home row mods comes last, under its own heading. It gives the five
- * settings, the place of each node, and the `keyboard.json` of the wired Sofle
- * on stdout. Each of its lines of differences on stderr names the keyboard and
+ * settings, the place of each node, the `keyboard.json` of the wired Sofle, and
+ * the `config.h` of the wired keymap with the state of
+ * `PERMISSIVE_HOLD_SHIFT_ONLY`, on or off, on stdout. Each of its lines of differences on stderr names the keyboard and
  * the node, and the setting that the node differs from. A wired hand that
  * differs names the wired Sofle and the key.
  *
@@ -177,7 +184,9 @@
  *       search that does not finish, an export with no valid tap-hold
  *       settings (Vial settings 22 to 24, 26, and 27), a home row mod node that
  *       the script cannot find or read, a `keyboard.json` of the wired Sofle
- *       firmware that is missing or that the script cannot read.
+ *       firmware that is missing or that the script cannot read, or a
+ *       `config.h` of the wired keymap that is missing or that `cc -dM -E`
+ *       cannot read.
  *       The reason stands on stderr as one line.
  *       The script reads and compares all three keymaps before it prints a
  *       line, so this code never comes after half a report.
@@ -4172,7 +4181,9 @@ export interface HomeRowCheck {
  * @param read Reads a file. The tests pass their own.
  * @param wiredFirmware The parsed `keyboard.json` of the wired Sofle firmware,
  *   and its path for the messages. With Chordal Hold on, each hand in it must
- *   agree with the sides of the wireless Sofle.
+ *   agree with the sides of the wireless Sofle. It also holds the `config.h`
+ *   path of the wired keymap and the state of `PERMISSIVE_HOLD_SHIFT_ONLY`.
+ *   That state decides which nodes need `balanced` when Permissive Hold is on.
  * @returns The settings, the nodes of each keyboard, and each difference. The
  *   differences of the wired hands come last.
  * @throws If the export holds no valid tap-hold settings, if the nodes of a
@@ -8431,8 +8442,9 @@ function onOff(on: boolean): string {
 /**
  * Print what the check of the home row mods found, under its own heading.
  *
- * The five settings, the file of the wired hands, and the place of each node
- * stand on stdout. Each difference stands on stderr, with the keyboard and the
+ * The five settings, the file of the wired hands, the `config.h` of the wired
+ * keymap with the state of `PERMISSIVE_HOLD_SHIFT_ONLY`, and the place of each
+ * node stand on stdout. Each difference stands on stderr, with the keyboard and the
  * label of its node or key, so a reader can tell it from a difference of the
  * keymaps.
  *
