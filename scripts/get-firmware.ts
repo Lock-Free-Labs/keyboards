@@ -1246,11 +1246,24 @@ const MAIN_GREEN_JOBS: readonly Job[] = [
 interface StagedBuild {
   readonly jobs: readonly Job[];
   readonly files: readonly string[];
+  /** Set to false for a run with no `firmware` artifact. Absent means one artifact. */
+  readonly artifacts?: boolean;
 }
 
 const V03_BUILD: StagedBuild = { jobs: GREEN_JOBS, files: V03_ARCHIVE };
 
 const MAIN_BUILD: StagedBuild = { jobs: MAIN_GREEN_JOBS, files: MAIN_ARCHIVE };
+
+// The run in flight: the Sofle builds are done, one Corne build still runs,
+// the merge job has not started, and the run has no `firmware` artifact yet.
+const CORNE_RIGHT_JOB = "build / Build (nice_nano@2.0.0//zmk, corne_right nice_view_adapter nice_view)";
+const MAIN_CORNE_RUNNING_BUILD: StagedBuild = {
+  jobs: MAIN_GREEN_JOBS.filter((job) => job.name !== "build / Merge Output Artifacts").map((job) =>
+    job.name === CORNE_RIGHT_JOB ? { name: job.name, conclusion: null } : job,
+  ),
+  files: [],
+  artifacts: false,
+};
 
 function tempRoot(): string {
   return mkdtempSync(join(tmpdir(), scratchName("get-firmware-test") + "-"));
@@ -1361,16 +1374,19 @@ function runTool(
   writeFileSync(
     join(fixtures, "artifacts.json"),
     JSON.stringify({
-      total_count: 1,
-      artifacts: [
-        {
-          id: 11072116787,
-          name: FIRMWARE_ARTIFACT,
-          expired: false,
-          size_in_bytes: 366289,
-          created_at: "2026-09-30T01:38:38Z",
-        },
-      ],
+      total_count: build.artifacts === false ? 0 : 1,
+      artifacts:
+        build.artifacts === false
+          ? []
+          : [
+              {
+                id: 11072116787,
+                name: FIRMWARE_ARTIFACT,
+                expired: false,
+                size_in_bytes: 366289,
+                created_at: "2026-09-30T01:38:38Z",
+              },
+            ],
     }),
   );
   writeFileSync(join(fixtures, "message.txt"), "feat: port the wired Sofle keymap\n\nThe body.\n");
@@ -2266,6 +2282,24 @@ function selfTest(): void {
     }
   } finally {
     dropToolRun(zmkMain);
+  }
+
+  // A run with a Corne build that still runs is not ready. The reason is the build, not the artifact.
+  const corneRunning = runTool(CORNE, [], { branch: "zmk-main", build: MAIN_CORNE_RUNNING_BUILD });
+  try {
+    assert.equal(corneRunning.status, 2, `a Corne build that still runs gives exit status 2: ${corneRunning.stderr.trim()}`);
+    assert.match(
+      corneRunning.stderr,
+      /build still runs/,
+      `the reason names the Corne build that still runs: ${corneRunning.stderr.trim()}`,
+    );
+    assert.doesNotMatch(
+      corneRunning.stderr,
+      /no firmware artifact/,
+      "the search judges the run as a run of the Corne, not of the Sofle",
+    );
+  } finally {
+    dropToolRun(corneRunning);
   }
 
   // The same archive gives the files of the Corne when the command names the Corne.
