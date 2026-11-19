@@ -68,7 +68,7 @@ FAST "SMILE" THEN TYPES ALT+M.
 
 ## Flash the split home row mods, and do the board tests
 
-Opened 2026-10-08. Changed 2026-11-17. Open. Issues timmattison/keyboards#10,
+Opened 2026-10-08. Changed 2026-11-19. Open. Issues timmattison/keyboards#10,
 #11, and #35.
 
 On 2026-11-17, a fast "smile" typed Alt+M on the wireless Sofle, which had the
@@ -76,24 +76,35 @@ On 2026-11-17, a fast "smile" typed Alt+M on the wireless Sofle, which had the
 the old `tap-preferred` rules, and it never typed Alt+M. This was the open
 decision of issue timmattison/keyboards#11. The decision: Shift keeps
 `balanced`, and Control, Alt, and GUI go back to `tap-preferred`, with no idle
-rule. Issue timmattison/keyboards#35 gives the decisions. Four branches named
-`issue-35` make that change: in
-`zmk-config-sofle`, `zmk-config-corne`, `vial-qmk`, and this repository. A keyboard
-keeps its old rules until its flash.
+rule. Issue timmattison/keyboards#35 gives the decisions.
 
-1. Merge the four `issue-35` branches together. The parity check of
-   this repository needs both wireless keymaps to have the four nodes.
-2. Flash the right half of the wireless Sofle. It is the central half, and the
-   ZMK pin does not move.
-3. Flash the left half of the wireless Corne. The Corne gets the `balanced`
-   Shift for the first time, and its ZMK pin moves to the fork, so flash the
-   right half of the Corne too.
-4. Do the steps of "Turn on Permissive Hold and Chordal Hold on the wired
+Done:
+
+- Four PRs made that change, and each one merged:
+  timmattison/keyboards PR #36 (branch `issue-35`),
+  timmattison/zmk-config-corne PR #9 (branch `issue-35`),
+  timmattison/zmk-config-sofle PR #18 (branch `issue-35`), and
+  timmattison/vial-qmk PR #10 (branch `issue-35`). Issue
+  timmattison/keyboards#38 then moved the two ZMK repositories into this one.
+- On 2026-11-19, both halves of the wireless Sofle got the build
+  `firmware/sofle/2026-11-19-829a4e4`. `firmware/sofle/flash-log.md` records
+  both flashes.
+- On 2026-11-19, both halves of the wireless Corne got the build
+  `2026-11-19-a328685` of the old repository `zmk-config-corne`. No log records
+  the flashes of the Corne.
+- The first push build of branch `issue-38` (run 44563036295) gives the same
+  SHA-256 for each file as these two builds. Thus the move of issue #38
+  changed no byte of the firmware, and neither keyboard needs a new flash for
+  it.
+
+Open:
+
+1. Do the steps of "Turn on Permissive Hold and Chordal Hold on the wired
    Sofle" above.
-5. Do the board checks of each keyboard: "The tests after the flash" in
+2. Do the board checks of each keyboard: "The tests after the flash" in
    `notes/sofle.md`, and "The board test after a flash" in
    `notes/home-row-mods.md`. Record the counts there.
-6. Use the keyboards for one week. Note each wrong modifier, each "whyf/", and
+3. Use the keyboards for one week. Note each wrong modifier, each "whyf/", and
    each "l;". A Shift roll such as "je" to "E" is a known cost of the
    `balanced` Shift. If it occurs too often, a small `require-prior-idle-ms`
    on `hsl` and `hsr` alone is the next decision.
