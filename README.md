@@ -376,15 +376,15 @@ after each change of a keymap.
 ### The rules of the home row mods
 
 I keep the keyboards the same in their settings too, as far as each firmware
-lets me. [`CLAUDE.md`](CLAUDE.md#keep-the-keyboards-in-sync) gives that rule.
-So the script also checks the rules of the home row mods
-(timmattison/keyboards#10 and #11). The wired Sofle keeps its rules in the
-`settings` block of the export. Both wireless keyboards keep them in four nodes
-of one file, `config/homerow-mods.dtsi`, which each keymap includes: `hml` and
-`hmr` for Control, Alt, and GUI, and `hsl` and `hsr` for Shift. Each keyboard
-gives its own key positions in `config/sofle-homerow-mods.dtsi` or
-`config/corne-homerow-mods.dtsi`, and that file includes the shared file. [`notes/home-row-mods.md`](notes/home-row-mods.md) gives
-the rules.
+lets me. [`CLAUDE.md`](CLAUDE.md#keep-the-keyboards-in-sync) gives that rule. So
+the script also checks the rules of the home row mods (timmattison/keyboards#10
+and #11). The wired Sofle keeps its rules in the `settings` block of the export.
+Both wireless keyboards keep them in four nodes of one file,
+`config/homerow-mods.dtsi`, which each keymap includes: `hml` and `hmr` for
+Control, Alt, and GUI, and `hsl` and `hsr` for Shift. Each keyboard gives its
+own key positions in `config/sofle-homerow-mods.dtsi` or
+`config/corne-homerow-mods.dtsi`, and that file includes the shared file.
+[`notes/home-row-mods.md`](notes/home-row-mods.md) gives the rules.
 
 Vial holds one Permissive Hold switch for the whole keyboard. The
 `bertotrackpad` keymap of the wired Sofle defines `PERMISSIVE_HOLD_SHIFT_ONLY`
@@ -519,10 +519,11 @@ gives the route to each layer.
 The keyboard table and the firmware names are claims about `vial-qmk`. The
 two-file count is a claim about `vial-qmk` and `build.yaml`. The paths of the
 lists of the wireless Corne section and of the wireless Sofle section are claims
-about this repository. A path is a backticked word with a slash. A backticked word inside a relative link is the exception. It claims the
-file that the link opens, in this repository, whatever the word holds. This
-script parses the README as CommonMark, as GitHub renders it, and it compares
-every path against the tree.
+about this repository. A path is a backticked word with a slash. A backticked
+word inside a relative link is the exception. It claims the file that the link
+opens, in this repository, whatever the word holds. This script parses the
+README as CommonMark, as GitHub renders it, and it compares every path against
+the tree.
 
 It reads the `vial` branch of `vial-qmk` through a detached worktree of its own,
 so it changes nothing in `vial-qmk`. It compiles no firmware. It puts a fake
@@ -557,37 +558,36 @@ names its keyboard in bold. A Corne bullet or a Sofle bullet must say "wired"
 or "wireless", because I own two of each. A bare "Corne" or "Sofle" stops the
 run.
 
-The script keeps no list of the paths. It reads every list of the wireless
-Corne section and of the wireless Sofle section, whatever its mark, and wherever
-it stands, even in a block quote. It takes each backticked word of a list that
+The script keeps no list of the paths. It reads every list of the wireless Corne
+section and of the wireless Sofle section, whatever its mark, and wherever it
+stands, even in a block quote. It takes each backticked word of a list that
 holds a slash, and holds no `<`, no `@`, and no empty segment. Each of those
-words must name a file that stands in this repository. The slash
-keeps `nice_view` and `CorneWireless` out, because a shield and a Bluetooth
-name hold no slash. A backticked word that holds whitespace is a command. Its
-first word is the claim, and only when that word passes the same rules. So
-`./scripts/flash.ts --status` claims `./scripts/flash.ts`, and
-`git -C vial-qmk status` claims nothing, because `git` holds no slash.
-A backticked word inside a relative link is a claim about this repository,
-because GitHub resolves that link against this repository. The claim is the path
-of the URL, the file that GitHub opens, with no `#fragment` and no `?query`. The
-word is a second claim when it names another file. So the link to
-`scripts/bump-zmk.ts` in the Sofle list must open a file beside this README. The
-script reads an inline link and each form of reference. A link with a scheme, a
-link that starts with `//` or `#`, and an empty link leave the word a claim
-about this repository, as every other word of the list is. The `<` keeps
-`firmware/<date>-<short hash>/` out, because the first word of that span is a
-template and no file carries it. The board name `nice_nano@2.0.0//zmk` holds a
-slash, and the two other marks keep it out. The `@` comes before the revision of
-a board, and a path holds no empty segment. A section with no list, and lists
-with no path of this repository, both stop the run. A code span of
-a list that wraps to the next line stops the run as well. A fenced code block
-holds no claim, because a `#` line or a `- ` line inside one is code. So a new
-backticked word with a slash in a list of those sections never goes unchecked.
-Outside a relative link, a file at the root of this repository, such as
-`build.yaml`, holds no slash, and the script does not check it. The link to
-`notes/corne.md` below the Corne list goes unchecked as well, because it
-stands outside the list. A section that is absent also stops the run, so a missing Sofle section
-never reads as clean.
+words must name a file that stands in this repository. The slash keeps
+`nice_view` and `CorneWireless` out, because a shield and a Bluetooth name hold
+no slash. A backticked word that holds whitespace is a command. Its first word
+is the claim, and only when that word passes the same rules. So
+`./scripts/flash.ts --status` claims `./scripts/flash.ts`, and `git -C vial-qmk
+status` claims nothing, because `git` holds no slash. A backticked word inside a
+relative link is a claim about this repository, because GitHub resolves that
+link against this repository. The claim is the path of the URL, the file that
+GitHub opens, with no `#fragment` and no `?query`. The word is a second claim
+when it names another file. So the link to `scripts/bump-zmk.ts` in the Sofle
+list must open a file beside this README. The script reads an inline link and
+each form of reference. A link with a scheme, a link that starts with `//` or
+`#`, and an empty link leave the word a claim about this repository, as every
+other word of the list is. The `<` keeps `firmware/<date>-<short hash>/` out,
+because the first word of that span is a template and no file carries it. The
+board name `nice_nano@2.0.0//zmk` holds a slash, and the two other marks keep it
+out. The `@` comes before the revision of a board, and a path holds no empty
+segment. A section with no list, and lists with no path of this repository, both
+stop the run. A code span of a list that wraps to the next line stops the run as
+well. A fenced code block holds no claim, because a `#` line or a `- ` line
+inside one is code. So a new backticked word with a slash in a list of those
+sections never goes unchecked. Outside a relative link, a file at the root of
+this repository, such as `build.yaml`, holds no slash, and the script does not
+check it. The link to `notes/corne.md` below the Corne list goes unchecked as
+well, because it stands outside the list. A section that is absent also stops
+the run, so a missing Sofle section never reads as clean.
 
 An argument that the script does not read stops the run with exit code 2, as
 in `keymap-parity.ts`. A misspelled `--branchh main` thus stops the run and

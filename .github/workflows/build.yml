@@ -93,8 +93,9 @@ jobs:
           enable-cache: false
 
       # This job runs the self-tests of get-firmware.ts, keymap-image.ts,
-      # flash.ts, and scoped-files.ts. It runs no download and no flash. A download needs the API, a
-      # token, and a disk. A broken script is what this job catches.
+      # flash.ts, and scoped-files.ts. It runs no download and no flash. A
+      # download needs the API, a token, and a disk. A broken script is what
+      # this job catches.
       - name: Test get-firmware.ts
         run: npx --yes tsx scripts/get-firmware.ts --self-test
 

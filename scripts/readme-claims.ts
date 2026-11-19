@@ -43,8 +43,9 @@
  * the shields of both builds. A ZMK keyboard gives two files when that
  * `build.yaml` holds the shield of each half of the keyboard. A ZMK keyboard
  * with no shield in the `build.yaml` stops the run, because the README then
- * names a keyboard that the build does not build. The wired Sofle, `sofle` in the build script, gives one file. So each Sofle bullet
- * says "wired" or "wireless", and a bare "Sofle" stops the run.
+ * names a keyboard that the build does not build. The wired Sofle, `sofle` in
+ * the build script, gives one file. So each Sofle bullet says "wired" or
+ * "wireless", and a bare "Sofle" stops the run.
  *
  * One difference matters more than the rest. "Two builds" and "two files" are
  * different properties. A ChibiOS board compiles the side into the firmware, so

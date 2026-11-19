@@ -47,14 +47,14 @@
  * Each hrm case exists once, and it runs once for each keyboard. The keyboards
  * are the directories under `tests/keyboards/` that hold `hrm-keymap.dtsi`.
  * That file includes the key positions of the firmware, and it holds the mock
- * key scan and the keymap of one keyboard. One container for each keyboard runs all the selected hrm cases in
- * parallel, because one container for each case is too slow. Each result
- * prints as `PASS: tests/<case> on <keyboard>`, and each pair of case and
- * keyboard counts as one case in the summary. The snapshots hold keycodes and
- * no key positions, so one snapshot is right for each keyboard. With
- * `--accept`, only the first keyboard in sorted order writes the snapshots.
- * Each other keyboard runs the same cases with no accept, so a case whose log
- * differs between the keyboards fails.
+ * key scan and the keymap of one keyboard. One container for each keyboard runs
+ * all the selected hrm cases in parallel, because one container for each case
+ * is too slow. Each result prints as `PASS: tests/<case> on <keyboard>`, and
+ * each pair of case and keyboard counts as one case in the summary. The
+ * snapshots hold keycodes and no key positions, so one snapshot is right for
+ * each keyboard. With `--accept`, only the first keyboard in sorted order
+ * writes the snapshots. Each other keyboard runs the same cases with no accept,
+ * so a case whose log differs between the keyboards fails.
  *
  * A snapshot case that holds a file named `pending` stops the run. The
  * `run-test.sh` of ZMK reports a failed pending case as a pass.
@@ -835,8 +835,8 @@ export function acceptingKeyboard(keyboards: readonly string[], accept: boolean)
  *
  * Each case includes `../hrm-keymap.dtsi`. The script copies each case to
  * `/hrm/tests/<case>`, and it writes a shim at `/hrm/tests/hrm-keymap.dtsi`.
- * The shim includes the file of the keyboard by its absolute path in the
- * mount. That file includes `../../../config/<keyboard>-homerow-mods.dtsi`, which
+ * The shim includes the file of the keyboard by its absolute path in the mount.
+ * That file includes `../../../config/<keyboard>-homerow-mods.dtsi`, which
  * resolves to the real file in `/ws/config`. Thus each include path in the
  * repository stays true. A bind mount over a file inside the read-only `tests`
  * mount cannot work. A symbolic link makes `..` resolve to the wrong place.

@@ -2,8 +2,8 @@
  * The keymap that every home row mod test (tests/hrm-*) uses.
  *
  * The key positions and the home row mods come from
- * config/corne-homerow-mods.dtsi, the file that corne.keymap includes. Thus each
- * test runs the real positions and the real timing, not a copy.
+ * config/corne-homerow-mods.dtsi, the file that corne.keymap includes. Thus
+ * each test runs the real positions and the real timing, not a copy.
  *
  * The mock matrix has 1 row of 42 columns. Thus the column of each mock event
  * is a key position of the Corne, and a position that the home row mods name

@@ -2,8 +2,8 @@
  * The keymap that every home row mod test (tests/hrm-*) uses.
  *
  * The key positions and the home row mods come from
- * config/sofle-homerow-mods.dtsi, the file that sofle.keymap includes. Thus each
- * test runs the real positions and the real timing, not a copy.
+ * config/sofle-homerow-mods.dtsi, the file that sofle.keymap includes. Thus
+ * each test runs the real positions and the real timing, not a copy.
  *
  * Each tests/hrm-* case runs once for each keyboard. This file gives the
  * positions of the Sofle.

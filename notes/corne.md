@@ -157,9 +157,10 @@ A conditional layer also turns on `ADJ` when `NAV` and `SYM` are both on.
 Four hold-tap behaviors give a modifier on hold and a letter on tap. They live
 in `config/homerow-mods.dtsi`, the one file that the wireless Sofle uses too.
 The Corne positions are: the left hand is 0–5, 12–17, and 24–29, the right hand
-is 6–11, 18–23, and 30–35, and the thumbs are 36–41. `config/corne-homerow-mods.dtsi`
-defines them as `HRM_LEFT_HAND`, `HRM_RIGHT_HAND`, and `HRM_THUMBS`, and then it
-includes the shared file. `config/corne.keymap` includes `corne-homerow-mods.dtsi`.
+is 6–11, 18–23, and 30–35, and the thumbs are 36–41.
+`config/corne-homerow-mods.dtsi` defines them as `HRM_LEFT_HAND`,
+`HRM_RIGHT_HAND`, and `HRM_THUMBS`, and then it includes the shared file.
+`config/corne.keymap` includes `corne-homerow-mods.dtsi`.
 
 [Home row mods](home-row-mods.md) gives the rules, the reason for each value,
 the costs, the tests, the board test of this keyboard, and the way back to the
@@ -285,9 +286,9 @@ To keep a change, edit `config/corne.keymap` and commit it. Then do
 9. Copy `firmware/corne/latest/corne_right.uf2` to that drive.
 
 If the change touches `config/corne.keymap`, `config/corne-homerow-mods.dtsi`,
-or `config/homerow-mods.dtsi` alone, steps 1 thru 7 are sufficient. The left half is the central half, and
-ZMK processes the keymap on the central half. A change to `corne.conf` needs
-both halves.
+or `config/homerow-mods.dtsi` alone, steps 1 thru 7 are sufficient. The left
+half is the central half, and ZMK processes the keymap on the central half. A
+change to `corne.conf` needs both halves.
 
 "Restore Stock Settings" erases only the keymap changes of ZMK Studio. The
 Bluetooth profiles stay.
@@ -524,13 +525,13 @@ spaces into each one, and the three differ by one word in the middle:
 CAUTION: A FILE THAT THE TOOL CANNOT PLACE STOPS THE RUN.
 A RENAME THAT GUESSES IS HOW THE WRONG HALF GETS FLASHED.
 
-**The conclusion of the run is not the test.** The tool reads the `build /`
-jobs of each run, and it reads them alone. The merge job needs every build, so
-a red build of either keyboard skips it. The run then reads `build not green`,
-and neither keyboard downloads from it. A red `keymap-art`, `ste`, `hashes`, `tool-test`,
-or `firmware-tests` job turns the whole run red, but the build jobs alone
-decide whether the run gave firmware. This is the rule that keeps
-the `build` job free of the other checks.
+**The conclusion of the run is not the test.** The tool reads the `build /` jobs
+of each run, and it reads them alone. The merge job needs every build, so a red
+build of either keyboard skips it. The run then reads `build not green`, and
+neither keyboard downloads from it. A red `keymap-art`, `ste`, `hashes`,
+`tool-test`, or `firmware-tests` job turns the whole run red, but the build jobs
+alone decide whether the run gave firmware. This is the rule that keeps the
+`build` job free of the other checks.
 
 **The tool names every newer run that gave it nothing.** A push whose build
 still runs is the common case, and the tool takes the firmware below it. Two
@@ -571,11 +572,11 @@ positions come from `config/corne-homerow-mods.dtsi`, the file that
 `config/corne.keymap` includes. `tests/keyboards/corne/hrm-keymap.dtsi` includes
 it too, so the tests run the positions and the timing that the firmware uses,
 not a copy. That test keymap holds the DEF and NAV layers of
-`config/corne.keymap`. It sets the mock matrix to 1 row of 42 columns, so the column of
-each mock event is a Corne key position.
-[The tests of the rules](home-row-mods.md#the-tests-of-the-rules) gives each
-case and how to add one. The cases that test the trackpad and the roles of the
-halves run on the Sofle only.
+`config/corne.keymap`. It sets the mock matrix to 1 row of 42 columns, so the
+column of each mock event is a Corne key position. [The tests of the
+rules](home-row-mods.md#the-tests-of-the-rules) gives each case and how to add
+one. The cases that test the trackpad and the roles of the halves run on the
+Sofle only.
 
 | Command | Result |
 | --- | --- |

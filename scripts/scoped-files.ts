@@ -9,7 +9,8 @@
  * copy, and both tools import it.
  *
  * The module exports four things:
- *   - `hermeticEnv` gives the environment of the caller with no `GIT_` variable.
+ *   - `hermeticEnv` gives the environment of the caller with no `GIT_`
+ *     variable.
  *   - `git` runs one git command in a directory, in that environment.
  *   - `listScopedFiles` lists the tracked files that match a list of pathspecs.
  *   - `makeFixtureRepo` makes a fixture repository for a test.

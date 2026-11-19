@@ -3751,8 +3751,9 @@ function readWithIncludes(path: string, read: (path: string) => string): ReadFil
  *
  * A cell is a number, or the name of an object-like `#define` whose value is
  * numbers or such names. The `#define` stands in the file of the node, or in a
- * file on its include chain before the `#include` line that leads to it. Both wireless keyboards name their
- * lists, for example `#define HRM_THUMBS 50 51 52`.
+ * file on its include chain before the `#include` line that leads to it. Both
+ * wireless keyboards name their lists, for example
+ * `#define HRM_THUMBS 50 51 52`.
  *
  * @param cell One cell of the property.
  * @param defines Each `#define` that the file of the node sees.

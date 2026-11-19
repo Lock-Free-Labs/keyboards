@@ -191,11 +191,11 @@ Each case exists one time, and it runs on both keyboards:
 
 - Each case includes `../hrm-keymap.dtsi`. The script gives each keyboard its
   own `tests/keyboards/<keyboard>/hrm-keymap.dtsi` in that place. That file
-  includes the key positions, holds the DEF and NAV layers of the keymap of the keyboard,
-  and the mock matrix. The mock matrix has 1 row of 42 columns on the Corne and
-  1 row of 60 columns on the Sofle. Thus the column of each mock event is a key
-  position of the keyboard, and a trigger position means the same key as on the
-  keyboard.
+  includes the key positions, holds the DEF and NAV layers of the keymap of the
+  keyboard, and the mock matrix. The mock matrix has 1 row of 42 columns on the
+  Corne and 1 row of 60 columns on the Sofle. Thus the column of each mock event
+  is a key position of the keyboard, and a trigger position means the same key
+  as on the keyboard.
 - The script runs one container for each keyboard. Each result prints as
   `PASS: tests/<case> on <keyboard>`, and each pair of case and keyboard counts
   as one case in the summary.
@@ -401,9 +401,8 @@ One file, `config/homerow-mods.dtsi`, holds the rules of both wireless
 keyboards. Thus one change moves both keyboards.
 
 1. Make a worktree from `main`.
-2. Change `config/homerow-mods.dtsi`. Keep the four nodes, the keymaps, the files
-   of the key positions, and the
-   ZMK pin.
+2. Change `config/homerow-mods.dtsi`. Keep the four nodes, the keymaps, the
+   files of the key positions, and the ZMK pin.
    - For the rules of `hrm-before-split`: set the flavor of `hml` and `hmr` to
      `"balanced"`.
    - For the rules of `hrm-original`: set the flavor of each node to
