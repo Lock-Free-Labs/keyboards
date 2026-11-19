@@ -105,7 +105,7 @@ remote points to the vendor. Thus a vendor fix can merge in.
   of a branch into `firmware/<date>-<short hash>/`, with a manifest that names
   the commit. With no option, the branch is the branch of the checkout.
 - `scripts/flash.ts` in that repository flashes one half or both halves, and
-  adds a row for each half to `firmware/flash-log.md`
+  adds a row for each half to `firmware/sofle/flash-log.md`
   (timmattison/keyboards#24).
   `./scripts/flash.ts both` flashes the left half, then the right half, with
   the files of one build. No key press is necessary between the two halves
