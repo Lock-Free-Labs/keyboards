@@ -1,8 +1,8 @@
 # Sofle Choc or MX with 2 encoders.  Testing repo for trackpad wireless build
 
 Flash firmware:
-Flash each half with `./scripts/flash.ts`. The tool copies the file to the half and adds a row to `firmware/flash-log.md`.
-Obey [Procedure: flash the right half](NOTES.md#procedure-flash-the-right-half) and [Procedure: flash the left half](NOTES.md#procedure-flash-the-left-half).
+Flash each half with `./scripts/flash.ts`, or flash both halves, the left half first, with `./scripts/flash.ts both`. The tool copies the file to the half and adds a row to `firmware/flash-log.md`.
+Obey [Procedure: flash the right half](NOTES.md#procedure-flash-the-right-half), [Procedure: flash the left half](NOTES.md#procedure-flash-the-left-half), and [Procedure: flash both halves](NOTES.md#procedure-flash-both-halves).
 
 *My shops https://keyboard-hoarders.com & https://keyboardhoarders.etsy.com
 ![IMG_0823](https://github.com/user-attachments/assets/2ea9dfec-71c9-428f-aef8-a898e3273b3d)

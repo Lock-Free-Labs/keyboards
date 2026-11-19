@@ -205,7 +205,7 @@ of the move are in timmattison/keyboards#9. The table below records them.
 | Modules | Keep both pins | They build on Zephyr 4.1 (run 37015940433). |
 | Input stack | Keep `CONFIG_INPUT_THREAD_STACK_SIZE` at 2048 | zmkfirmware/zmk#3212. |
 | Encoder | Keep speed 94, `tap-ms` 24, `steps` 60, and 30 triggers each rotation | See [The encoders](#the-encoders). |
-| Flash | Flash both halves, the central half first. At the move, that was the left half. Since timmattison/keyboards#15, it is the right half. | The two halves must run the same ZMK. |
+| Flash | Flash both halves with `./scripts/flash.ts both`, with the files of one build. See [Procedure: flash both halves](#procedure-flash-both-halves). | The two halves must run the same ZMK. |
 
 `config/west.yml` pins `zmk` to the full hash. It has no default revision.
 Zephyr comes from the import of `app/west.yml` at that pin. That file names the
@@ -277,7 +277,7 @@ To move the ZMK pin, do these steps:
 7. Run `scripts/firmware-test.ts`. The 5 rollover cases fail when the fix is
    missing.
 8. Read the Zephyr tip in the build log. Add a row to the table above.
-9. Flash both halves, the right half first. See [Procedure: flash the right half](#procedure-flash-the-right-half).
+9. Flash both halves. See [Procedure: flash both halves](#procedure-flash-both-halves).
 10. Move the pin of `zmk-config-corne` to the same hash. "The fork of ZMK" in
     its `NOTES.md` gives the steps.
 
@@ -394,10 +394,10 @@ The build cases `tests/sofle-left-radio` and `tests/sofle-right-radio` read
 half. The power value is in each case, so a later change cannot lower it with no
 failure. See [Procedure: run the firmware tests](#procedure-run-the-firmware-tests).
 
-The option compiles into both halves. Flash the right half first, then the left
-half, with files of the same build. The pairings stay, because the two halves
-agree on the PHY again at each connection. Do not flash `settings_reset`. See
-[Procedure: flash the right half](#procedure-flash-the-right-half).
+The option compiles into both halves. Flash both halves, with files of the same
+build. See [Procedure: flash both halves](#procedure-flash-both-halves). The
+pairings stay, because the two halves agree on the PHY again at each
+connection. Do not flash `settings_reset`.
 
 ### The trackpad gestures send macOS shortcuts
 
@@ -577,7 +577,8 @@ The same firmware gives each thumb the hand `*` for Chordal Hold, so each thumb
 key is a trigger of both hands on all three keyboards.
 
 A change of `config/homerow-mods.dtsi` is a keymap change, so flash the
-right half only. A move of the ZMK pin needs a flash of both halves.
+right half only. A move of the ZMK pin needs a flash of both halves. See
+[Procedure: flash both halves](#procedure-flash-both-halves).
 
 #### Why Shift and the other modifiers have different flavors
 
@@ -1407,16 +1408,18 @@ central half." These changes act on the right half:
 - The size of the behavior queue, in `sofle_right.conf`.
 - ZMK Studio.
 
-A move of the ZMK pin changes the ZMK code of both halves. Flash the right half
-first, then the left half, with files of the same build. Never run the two
-halves on different ZMK commits. See [ZMK and Zephyr versions](#zmk-and-zephyr-versions).
+A move of the ZMK pin changes the ZMK code of both halves. Thus it needs a flash
+of both halves, with files of the same build. Never run the two halves on
+different ZMK commits. See [ZMK and Zephyr versions](#zmk-and-zephyr-versions)
+and [Procedure: flash both halves](#procedure-flash-both-halves).
 
 The `steps` of each encoder compiles into the half that holds that encoder. A
-change of `steps` thus needs a flash of both halves.
+change of `steps` thus needs a flash of both halves. See
+[Procedure: flash both halves](#procedure-flash-both-halves).
 
 The radio options of `sofle.conf`, such as `CONFIG_BT_CTLR_PHY_2M`, compile into
-both halves. A change of one thus needs a flash of both halves, the right half
-first.
+both halves. A change of one thus needs a flash of both halves. See
+[Procedure: flash both halves](#procedure-flash-both-halves).
 
 Each module pin names the commit that the vendor builds already fetched. A
 later move of a module pin needs a flash of the half that its module acts on.
@@ -1440,6 +1443,10 @@ halves. It needs no `settings_reset`.
 CAUTION: BOTH HALVES OPEN A DRIVE WITH THE SAME NAME, `NICENANO`.
 CONNECT ONE HALF AT A TIME, AND FLASH `sofle_right` TO THE RIGHT HALF ONLY.
 
+For a change that needs a flash of both halves, do
+[Procedure: flash both halves](#procedure-flash-both-halves), not this
+procedure.
+
 1. [Get the firmware](#procedure-get-the-firmware).
 2. Turn on both halves.
 3. Connect the right half to the computer with a USB cable.
@@ -1454,12 +1461,11 @@ CONNECT ONE HALF AT A TIME, AND FLASH `sofle_right` TO THE RIGHT HALF ONLY.
 
    The tool waits for the `NICENANO` drive, copies
    `firmware/latest/sofle_right.uf2` to it, and waits for the drive to close.
-   Then it adds a row to [the flash log](#the-flash-log). macOS can show a
-   message that the disk did not eject correctly. Ignore it.
+   Then it adds a row to [the flash log](#the-flash-log). Each wait shows
+   what the tool waits for. See [What the tool shows](#what-the-tool-shows).
+   macOS can show a message that the disk did not eject correctly. Ignore it.
 6. Wait for the right half to restart and to connect to the left half.
-7. For a move of the ZMK pin or a change of the radio options in `sofle.conf`,
-   flash the left half now. Otherwise, do
-   [the tests after the flash](#the-tests-after-the-flash).
+7. Do [the tests after the flash](#the-tests-after-the-flash).
 
 The computer keeps its pairing.
 
@@ -1470,14 +1476,14 @@ its directory, for example `./scripts/flash.ts right --firmware last-known-good`
 
 The left half is the peripheral half. Flash it in these cases:
 
-- A move of the ZMK pin. Flash it after the right half, with the file of the
-  same build.
-- A change of `sofle_left.conf`, or of the `steps` of the left encoder.
-- A change of the radio options in `sofle.conf`, such as
-  `CONFIG_BT_CTLR_PHY_2M`. Flash it after the right half, with the file of the
-  same build.
+- A change of `sofle_left.conf`.
 - The switch of the central half. See
   [Procedure: switch the central half to the right half](#procedure-switch-the-central-half-to-the-right-half).
+
+A move of the ZMK pin, a change of the `steps` of an encoder, and a change of
+the radio options in `sofle.conf` need a flash of both halves. For them, do
+[Procedure: flash both halves](#procedure-flash-both-halves), not this
+procedure.
 
 CAUTION: BOTH HALVES OPEN A DRIVE WITH THE SAME NAME, `NICENANO`.
 CONNECT ONE HALF AT A TIME, AND FLASH `sofle_left` TO THE LEFT HALF ONLY.
@@ -1494,10 +1500,110 @@ CONNECT ONE HALF AT A TIME, AND FLASH `sofle_left` TO THE LEFT HALF ONLY.
 
    The tool waits for the `NICENANO` drive, copies
    `firmware/latest/sofle_left.uf2` to it, and waits for the drive to close.
-   Then it adds a row to [the flash log](#the-flash-log). Ignore a message
-   that the disk did not eject correctly.
+   Then it adds a row to [the flash log](#the-flash-log). Each wait shows
+   what the tool waits for. See [What the tool shows](#what-the-tool-shows).
+   Ignore a message that the disk did not eject correctly.
 6. Wait for the left half to restart and to connect to the right half.
 7. Do [the tests after the flash](#the-tests-after-the-flash).
+
+## Procedure: flash both halves
+
+Flash both halves in these cases:
+
+- A move of the ZMK pin. Never run the two halves on different ZMK commits.
+  See [ZMK and Zephyr versions](#zmk-and-zephyr-versions).
+- A change of the radio options in `sofle.conf`, such as
+  `CONFIG_BT_CTLR_PHY_2M`.
+- A change of the `steps` of an encoder.
+
+`./scripts/flash.ts both` flashes the left half, then the right half, with the
+files of one build. It finds the build directory one time, at the start. Thus a
+new `firmware/latest` during the run does not change the file of the right
+half. The tool never waits for a key press. The `NICENANO` drive of each half
+starts the flash of that half, so no key is necessary while a half is in its
+bootloader.
+
+The left half is first. The right half is the central half, so it still types
+during the flash of the left half. During the flash of the right half, the
+keyboard types nothing, and the tool needs no key.
+
+Before the copy to the left half, the tool does every check for both halves.
+Both files must agree with `MANIFEST.md`. The log must be writable. Neither
+half can have a row later than the clock. Thus a fault in the right file stops
+the tool before the left half changes, and the halves never run two builds
+because of it.
+
+`both` refuses `--settings-reset` and `--already-flashed`. `settings_reset`
+erases every pairing, and
+[Procedure: switch the central half to the right half](#procedure-switch-the-central-half-to-the-right-half)
+gives its steps. `--already-flashed` records one flash of one half.
+
+CAUTION: BOTH HALVES OPEN A DRIVE WITH THE SAME NAME, `NICENANO`. THE TOOL
+CANNOT TELL WHICH HALF OPENED THE DRIVE. CONNECT ONLY THE HALF THAT THE TOOL
+NAMES.
+
+1. [Get the firmware](#procedure-get-the-firmware).
+2. Turn on both halves.
+3. Flash both halves, and record each flash:
+
+   ```sh
+   ./scripts/flash.ts both
+   ```
+
+   To flash a build other than `firmware/latest`, add `--firmware` and the name
+   of its directory, for example `./scripts/flash.ts both --firmware last-known-good`.
+4. When the tool tells you, connect the left half to the computer with a USB
+   cable. Double-tap the reset button of the left half.
+
+   The tool waits up to 60 seconds for the `NICENANO` drive. It copies
+   `sofle_left.uf2` to the drive, waits up to 30 seconds for the drive to
+   close, and adds the row of the left half to [the flash log](#the-flash-log).
+   Ignore a message that the disk did not eject correctly.
+5. When the tool tells you, disconnect the left half. Connect the right half
+   to the computer with a USB cable. Double-tap the reset button of the right
+   half.
+
+   The right half gets its own 60 seconds, from the time that the drive of the
+   left half closed. The tool copies `sofle_right.uf2` and adds the row of the
+   right half.
+6. Wait for the right half to restart and to connect to the left half.
+7. Do [the tests after the flash](#the-tests-after-the-flash).
+
+At the end, the tool shows the row of each half. The computer keeps its
+pairing.
+
+### When `both` stops
+
+- If the message does not tell which half runs the build, no half changed and
+  the log did not change. The tool stopped before the copy to the left half,
+  or the drive of the left half did not close. Correct the cause, and run
+  `./scripts/flash.ts both` again.
+- If the message tells which half runs the build, it gives the command that
+  finishes the work, for example
+  `./scripts/flash.ts right --firmware 2026-10-12-0e6bfa6`. Do the work that
+  the message gives first, then run that command. It flashes the right half
+  from the same build. When the left half took its file and the tool wrote its
+  row, the log keeps that row.
+
+The tool exits 2 for each stop. [When the tool stops](#when-the-tool-stops-1)
+gives each message.
+
+### What the tool shows
+
+The tool shows each line at the time of the event, not after the end of the
+command. For a flash of the right half, the lines are these:
+
+```text
+waiting up to 60 s for the NICENANO drive of the right half. Double-tap the reset button of the right half.
+still waiting for the NICENANO drive of the right half. 50 s remain.
+copied sofle_right.uf2 to /Volumes/NICENANO. Waiting up to 30 s for the drive to close.
+the drive closed. The right half took sofle_right.uf2.
+```
+
+The tool shows a `still waiting` line each 10 seconds until the drive opens.
+`both` shows the same lines for each half. Before the left half, it also shows
+the build and the line that tells you to connect the left half. After the left
+half, it shows the line that tells you to change the halves.
 
 ## Procedure: switch the central half to the right half
 
@@ -1614,13 +1720,13 @@ It also gives a warning for each of these conditions:
 | --- | --- |
 | The log has no row for a half. | Add a row for that half with `--already-flashed`. See [Add a row for a flash that has no row](#add-a-row-for-a-flash-that-has-no-row). |
 | A half runs `settings_reset`. That half runs no keymap. | Flash the firmware of that half. |
-| The halves run builds with different ZMK pins. The tool reads the pin from `config/west.yml` at the commit of each build. | Flash both halves from one build. "Never run the two halves on different ZMK commits." See [ZMK and Zephyr versions](#zmk-and-zephyr-versions). |
+| The halves run builds with different ZMK pins. The tool reads the pin from `config/west.yml` at the commit of each build. | Flash both halves from one build. See [Procedure: flash both halves](#procedure-flash-both-halves). "Never run the two halves on different ZMK commits." See [ZMK and Zephyr versions](#zmk-and-zephyr-versions). |
 | The ZMK pin of a half is not known. A build with no manifest names no commit, and a commit that this checkout does not hold gives no `config/west.yml`. | Run `git fetch`, or make sure by hand that both halves run the same ZMK commit. |
 | `firmware/latest` is newer than the build on a half. | Flash that half if it needs the newer build. The left half often runs an older build, and that is correct when the change acts on the right half only. |
 | A half does not run `firmware/last-known-good`. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, move the link to that build. |
 | The flash log of a different worktree holds a newer row of a half. The warning names the worktree, its branch, and the row. | Merge that branch, or run `./scripts/flash.ts --status` in that worktree. |
 | The flash log of a different worktree holds a different row of a half, and the times do not tell which flash came last. A date only and a full time on the same day cause this. The warning names the worktree, its branch, and the row. | Find which flash came last. Then merge that branch, or run `./scripts/flash.ts --status` in that worktree. |
-| The flash log of a different worktree does not parse. | Fix that log in its own checkout. See "A flash log line does not parse" in [When the tool stops](#when-the-tool-stops). |
+| The flash log of a different worktree does not parse. | Fix that log in its own checkout. See "A flash log line does not parse" in [When the tool stops](#when-the-tool-stops-1). |
 | `--status` cannot list the worktrees of the repository. | Git failed. The message tells why. |
 
 The tool never moves `firmware/last-known-good`. A flash does not prove that a
@@ -1669,8 +1775,9 @@ the date only.
 
 ### When the tool stops
 
-The tool writes a row only after the drive closes. When it stops, the log does
-not change, and it exits with code 2.
+The tool writes a row only after the drive closes. When a flash of one half
+stops, the log does not change. When `both` stops after the tool wrote the row
+of the left half, the log keeps that row. Each stop exits with code 2.
 
 | Message | Cause | What to do |
 | --- | --- | --- |
@@ -1684,6 +1791,12 @@ not change, and it exits with code 2.
 | A flash log line does not parse | A person changed `firmware/flash-log.md` by hand. A merge of two branches can also put the rows of a half out of time order. | Fix the line. Put the rows of each half in time order, or restore the file with git. The tool refuses to flash a half that it cannot record. |
 | The script cannot write the log | `firmware/` does not let the user write, or the log `firmware/flash-log.md` exists and does not let the user write. The tool writes a new log in `firmware/` and renames it over the old one, thus the rename needs a writable `firmware/`. The rename does not need a writable log, but the tool refuses a read-only log, because a read-only log tells that the log must not change. | Make them writable, for example `chmod u+w firmware firmware/flash-log.md`, and run the tool again. |
 | The clock time is earlier than a row of the half | The clock of the computer is wrong. Or a row came from a computer with a clock that was ahead. | If the clock of the computer is wrong, correct the clock. If the clock is correct, wait until the clock passes the time that the message names, and run the tool again. Do not change the row. A row of a half cannot stand before an earlier row. The last row of a half must show its newest flash. |
+| The left half runs `<directory>` now, and the right half does not | `both` stopped after the left half took its file. The right half did not open its drive in 60 seconds, its drive did not close, or the tool cannot write the row of the left half. The halves now run different builds. | If the message also gives an `--already-flashed` command for the left half, correct the cause and run that command first. Then run the command at the end of the message, for example `./scripts/flash.ts right --firmware 2026-10-12-0e6bfa6`. It flashes the right half from the same build. |
+| The left half runs `<directory>` now. If the tests of the right half fail, flash the right half again | `both` stopped because the copy to the drive of the right half failed. The right half can have taken part of its file. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, add the row of the right half with `--already-flashed`. Else run the command at the end of the message. |
+| Both halves run `<directory>` now | `both` stopped because the tool cannot write the row of the right half. Both halves took their files. The log holds the row of the left half. | Correct the cause, then run the `--already-flashed` command that the message gives for the right half. |
+| The right half does not run `<directory>`. When the left half runs `<directory>`, flash the right half | `both` stopped because the copy to the drive of the left half failed. The left half can have taken part of its file. The tool did not flash the right half. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, add the row of the left half with `--already-flashed`. Else flash the left half again with `./scripts/flash.ts left --firmware <directory>`. Then run the command at the end of the message. |
+| `--settings-reset` cannot stand with `both` | `settings_reset` erases every pairing. Its procedure flashes each half with its own command. | See [Procedure: switch the central half to the right half](#procedure-switch-the-central-half-to-the-right-half). |
+| `--already-flashed` cannot stand with `both` | A row by hand records one flash of one half. | Run `--already-flashed` one time for each half, with `left` or `right`. |
 
 The tool waits for `INFO_UF2.TXT` on the drive. The UF2 standard puts this file
 on each bootloader drive, and the file also shows that macOS completed the
@@ -1908,6 +2021,7 @@ The commit messages and the issues of timmattison/keyboards are the record.
 | The home row mods, timmattison/keyboards#10 and #11 | Remove the idle rule from each home row key, so that "why?" and the `L`+`;` chord work directly after a letter. Use the `balanced` flavor, with the keys of the other hand and the thumbs as trigger positions, and `hold-trigger-on-release`. Move the ZMK pin to the fork timmattison/zmk, whose fix counts only the release of a key that went down after the home row key. Replace `hm` with `hml` and `hmr`, and move them into `config/homerow-mods.dtsi`. Test the timing with `tests/hrm-*`, which run the real ZMK hold-tap code. Make the same change on the wireless Corne. Flash both halves, the right half first, because the ZMK pin moves. |
 | The flash log, timmattison/keyboards#24 | Flash each half with `scripts/flash.ts`. The copy and the record are one step, thus no flash leaves no record. Record each flash as one row at the end of `firmware/flash-log.md`. The row gives the SHA-256 of the file, because that value names the file exactly. Compare the file with `MANIFEST.md` before the copy, and write the row only after the drive closes. A person names the half, because both halves open a drive with the same name. Each checkout keeps its own log, and a flash records its row on the branch of its checkout. `--status` gives a warning when a different worktree holds a newer row of a half. It also gives a warning when that row is a different row and the times cannot order it, for example a date only and a full time on the same day. The parser refuses rows of a half that stand out of time order. `--status` gives a warning when the halves run different ZMK pins. The tool never moves `firmware/last-known-good`, and it never commits the log. |
 | The split home row mods, timmattison/keyboards#35 | A fast "smile" typed Alt+M, because `balanced` gave Alt when `M` went down and came up under `S`. Give Control, Alt, and GUI (`hml` and `hmr`) the `tap-preferred` flavor, so that they give their modifier only after the 200 ms tapping term. Move Shift to `hsl` and `hsr`, and keep them `balanced`, so that "why?" and a fast "!" still work. Add no idle rule. Make the same change on the wireless Corne, and give Permissive Hold to the Shift keys only on the wired Sofle. Flash the right half only. |
+| The flash of both halves, timmattison/keyboards#28 | Add `./scripts/flash.ts both`. It flashes the left half, then the right half, with the files of one build, and it never waits for a key press, because a person cannot type while a half is in its bootloader. The left half is first, because the right half is the central half and still types during the flash of the left half. Do every check for both halves before the first copy, so a fault in the right file cannot leave the halves on two builds. After a stop that follows the copy to the left half, keep the row of the left half when the tool wrote it. If the left half took its file, or part of it, tell which half runs the build, and give the command that finishes the work. If the drive of the left half does not close, no half changed, thus give only the message of the stop. Refuse `--settings-reset` and `--already-flashed` with `both`. Show each wait at the time of the wait: the drive, the half, the reset button, and the bound, then the seconds that remain each 10 seconds, then the wait for the drive to close. |
 
 Each change merges into `main` as one commit, so this table names the issue of
 each change and no commit of its branch. `git log --oneline 2d3502e..main`

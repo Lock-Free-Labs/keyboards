@@ -1,6 +1,7 @@
 #!/usr/bin/env -S npx tsx
 /**
- * Flash one half of the wireless Sofle, and write down what the half now runs.
+ * Flash one half or both halves of the wireless Sofle, and write down what each
+ * half now runs.
  *
  * `scripts/get-firmware.ts` puts a build in `firmware/<date>-<short hash>/`.
  * Before this script, a person copied a `.uf2` file to the `NICENANO` drive with
@@ -11,6 +12,20 @@
  * then adds one row to `firmware/flash-log.md`. The row holds the time, the
  * half, the image, the build directory, the commit, and the SHA-256 of the
  * file. The last row of a half is the firmware that the half runs now.
+ *
+ * `both` flashes the left half, then the right half, with the files of one
+ * build. It never waits for a key press, because a person cannot type while a
+ * half is in its bootloader: the drive of each half starts the flash of that
+ * half. It does every check for both halves before the copy to the left half.
+ * When it stops after the left half took its file, or part of it, the message
+ * tells which half runs the build, and it gives the command that finishes the
+ * work. When the drive of the left half does not close, no half changed, and
+ * the message tells only why the script stopped.
+ *
+ * The script tells the person what it waits for, at the time it waits. Before
+ * the wait for a drive, it names the half, the reset button, the drive, and the
+ * bound. During the wait, it shows the seconds that remain each 10 seconds.
+ * After the copy, it tells that it waits for the drive to close.
  *
  * Each checkout of the repository keeps its own log. A flash records its row
  * on the branch of its checkout. `--status` reads the logs of the other
@@ -29,7 +44,11 @@
  *   scripts/flash.ts left                     Flash firmware/latest/sofle_left.uf2.
  *   scripts/flash.ts right --settings-reset   Flash settings_reset.uf2 to the right half.
  *   scripts/flash.ts left --settings-reset    Flash settings_reset.uf2 to the left half.
+ *   scripts/flash.ts both                     Flash sofle_left.uf2 to the left half, then
+ *                                             sofle_right.uf2 to the right half, from
+ *                                             firmware/latest. No key press between them.
  *   scripts/flash.ts right --firmware DIR     Use a build other than firmware/latest.
+ *   scripts/flash.ts both --firmware DIR      Flash both halves from that build.
  *   scripts/flash.ts right --already-flashed [--flashed-at TIME]
  *                                             Write a "by hand" row. Copy nothing.
  *   scripts/flash.ts --status                 Show the last row of each half.
@@ -41,7 +60,9 @@
  *   2  The script stopped. It did not do the work, or it cannot answer.
  *      The message tells why. One stop comes after the copy: the half took the
  *      file, and the log did not take the row. The message then gives the
- *      command that adds the row.
+ *      command that adds the row. A stop of `both` after the left half took
+ *      its file, or part of it, also tells which half runs the build, and
+ *      gives the command that finishes the work.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -129,6 +150,9 @@ export const CLOSE_TIMEOUT_MS = 30_000;
 /** The time between two looks at the drive, in milliseconds. */
 export const POLL_MS = 250;
 
+/** The time between two lines during the wait for the drive to open, in milliseconds. */
+export const TICK_MS = 10_000;
+
 /** Each bootloader drive of the nice!nano starts with this name. */
 export const DRIVE_PREFIX = "NICENANO";
 
@@ -164,11 +188,19 @@ export interface AlreadyFlashedCommand {
   readonly flashedAt: string | null;
 }
 
+/** A flash of the left half and then the right half, with the files of one build. */
+export interface BothCommand {
+  readonly kind: "both";
+  /** The `--firmware` value as typed, or null. */
+  readonly firmware: string | null;
+}
+
 /** What the command line asks for. */
 export type Command =
   | { readonly kind: "self-test" }
   | { readonly kind: "status" }
   | FlashCommand
+  | BothCommand
   | AlreadyFlashedCommand;
 
 /** One row of the flash log. */
@@ -208,6 +240,10 @@ export interface Place {
   readonly closeTimeoutMs: number;
   /** The time between two looks at the drive. */
   readonly pollMs: number;
+  /** Prints one line at once, at the time of the event. */
+  readonly say: (line: string) => void;
+  /** The time between two lines during the wait for the drive to open. */
+  readonly tickMs: number;
   /** The UTC time now, as YYYY-MM-DDTHH:MM:SSZ. */
   readonly now: () => string;
   /** The text of config/west.yml at a commit, or null when git cannot give it. */
@@ -229,8 +265,11 @@ const LEFT_WORD = "left";
 /** The word that names the right half. */
 const RIGHT_WORD = "right";
 
+/** The word that names both halves. */
+const BOTH_WORD = "both";
+
 /** The short help in the message of an error. */
-const USAGE = `Usage: run the script with ${LEFT_WORD} or ${RIGHT_WORD}, or with ${STATUS_OPTION} or ${SELF_TEST_OPTION}. Read the header of the script for the options.`;
+const USAGE = `Usage: run the script with ${LEFT_WORD}, ${RIGHT_WORD}, or ${BOTH_WORD}, or with ${STATUS_OPTION} or ${SELF_TEST_OPTION}. Read the header of the script for the options.`;
 
 /** A time: a day, or a day and a UTC time of day. */
 const TIME_FORM = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})Z)?$/;
@@ -255,8 +294,10 @@ export function isRealTime(value: string): boolean {
  * Read the command line.
  *
  * @param args The command line after the name of the script.
- * @returns The work that the command line asks for.
- * @throws Error When an argument is not one that this script reads.
+ * @returns The work that the command line asks for. The words `left`,
+ *   `right`, and `both` share one slot: the command line names one of them.
+ * @throws Error When an argument is not one that this script reads, or when
+ *   `both` stands with `--settings-reset` or `--already-flashed`.
  */
 export function parseArgs(args: readonly string[]): Command {
   if (args.length === 0) throw new Error(USAGE);
@@ -268,7 +309,7 @@ export function parseArgs(args: readonly string[]): Command {
   if (args[0] === STATUS_OPTION) return { kind: "status" };
   if (args[0] === SELF_TEST_OPTION) return { kind: "self-test" };
 
-  let half: Half | null = null;
+  let half: Half | typeof BOTH_WORD | null = null;
   let settingsReset = false;
   let firmware: string | null = null;
   let alreadyFlashed = false;
@@ -276,8 +317,10 @@ export function parseArgs(args: readonly string[]): Command {
 
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
-    if (arg === LEFT_WORD || arg === RIGHT_WORD) {
-      if (half !== null) throw new Error(`name one half, ${LEFT_WORD} or ${RIGHT_WORD}, and name it once`);
+    if (arg === LEFT_WORD || arg === RIGHT_WORD || arg === BOTH_WORD) {
+      if (half !== null) {
+        throw new Error(`name one half, ${LEFT_WORD} or ${RIGHT_WORD}, or name ${BOTH_WORD}, and name it once`);
+      }
       half = arg;
     } else if (arg === SETTINGS_RESET_OPTION) {
       if (settingsReset) throw new Error(`${arg} stands twice`);
@@ -306,10 +349,23 @@ export function parseArgs(args: readonly string[]): Command {
     }
   }
 
-  if (half === null) throw new Error(`name the half to flash, ${LEFT_WORD} or ${RIGHT_WORD}. ${USAGE}`);
+  if (half === null) {
+    throw new Error(`name the half to flash, ${LEFT_WORD} or ${RIGHT_WORD}, or name ${BOTH_WORD}. ${USAGE}`);
+  }
+  if (half === BOTH_WORD && settingsReset) {
+    throw new Error(
+      `${SETTINGS_RESET_OPTION} cannot stand with ${BOTH_WORD}. settings_reset erases every pairing, and its procedure flashes each half with its own command.`,
+    );
+  }
+  if (half === BOTH_WORD && alreadyFlashed) {
+    throw new Error(
+      `${ALREADY_FLASHED_OPTION} cannot stand with ${BOTH_WORD}. It records one flash of one half. Name ${LEFT_WORD} or ${RIGHT_WORD}.`,
+    );
+  }
   if (flashedAt !== null && !alreadyFlashed) {
     throw new Error(`${FLASHED_AT_OPTION} needs ${ALREADY_FLASHED_OPTION}`);
   }
+  if (half === BOTH_WORD) return { kind: "both", firmware };
   const image: FirmwareName = settingsReset ? "settings_reset" : half === LEFT_WORD ? "sofle_left" : "sofle_right";
   return alreadyFlashed
     ? { kind: "already-flashed", half, image, firmware, flashedAt }
@@ -468,13 +524,40 @@ export function parseFlashLog(text: string): FlashRow[] {
  * @param look Gives the value, or null when the thing is not there yet.
  * @param timeoutMs The most time to wait.
  * @param pollMs The time between two looks.
+ * @param tick Optional. Tick k (k = 1, 2, and so on) is due at k times
+ *   `everyMs` after the start, and it gives `timeoutMs` minus k times
+ *   `everyMs` as the time that remains. Only a tick with a time that remains
+ *   above zero exists. After a look that gives no value, `say` runs for each
+ *   tick that is due and not yet said, in order. It runs for every due tick,
+ *   thus the count of lines stays the same when a timer wakes late. No tick
+ *   runs after the look gives a value.
  * @returns The value, or null when the bound ended first.
+ * @throws Error When `tick.everyMs` is not a positive finite number.
  */
-async function waitUntil<T>(look: () => T | null, timeoutMs: number, pollMs: number): Promise<T | null> {
-  const deadline = Date.now() + timeoutMs;
+async function waitUntil<T>(
+  look: () => T | null,
+  timeoutMs: number,
+  pollMs: number,
+  tick?: { readonly everyMs: number; readonly say: (remainingMs: number) => void },
+): Promise<T | null> {
+  if (tick !== undefined && !(Number.isFinite(tick.everyMs) && tick.everyMs > 0)) {
+    throw new Error(`the time between two ticks must be a positive finite number, and it is ${tick.everyMs}`);
+  }
+  const start = Date.now();
+  const deadline = start + timeoutMs;
+  let ticksSaid = 0;
   for (;;) {
     const value = look();
     if (value !== null) return value;
+    if (tick !== undefined) {
+      for (;;) {
+        const next = ticksSaid + 1;
+        const remainingMs = timeoutMs - next * tick.everyMs;
+        if (remainingMs <= 0 || Date.now() < start + next * tick.everyMs) break;
+        ticksSaid = next;
+        tick.say(remainingMs);
+      }
+    }
     if (Date.now() >= deadline) return null;
     await new Promise((done) => setTimeout(done, pollMs));
   }
@@ -485,6 +568,12 @@ const DATE_LENGTH = 10;
 
 /** A character that cannot stand in the name of a recorded directory: it breaks the table. */
 const UNSAFE_NAME = /[|`\r\n]/;
+
+/** A build directory: its real path and its name relative to `firmware/`. */
+interface BuildDir {
+  readonly path: string;
+  readonly name: string;
+}
 
 /**
  * Tell where the firmware of a command stands.
@@ -499,7 +588,7 @@ const UNSAFE_NAME = /[|`\r\n]/;
  * @throws Error When the directory does not exist, when it stands outside
  *   `firmware/`, or when its name cannot stand in the log.
  */
-function resolveFirmwareDir(value: string | null, place: Place): { readonly path: string; readonly name: string } {
+function resolveFirmwareDir(value: string | null, place: Place): BuildDir {
   const wanted =
     value === null
       ? join(place.firmwareRoot, LATEST_LINK)
@@ -589,13 +678,29 @@ function chooseFile(dir: string, image: FirmwareName): ChosenFile {
 }
 
 /**
- * Wait for the drive of one half to open.
+ * Write a time in seconds, for a line that the tool says.
+ *
+ * @param ms The time in milliseconds.
+ * @returns The time with the unit, for example `60 s` or `0.5 s`.
+ */
+function seconds(ms: number): string {
+  return `${ms / 1000} s`;
+}
+
+/**
+ * Wait for the drive of one half to open. Before the first look, the tool says
+ * what it waits for and which button the person must press. During the wait,
+ * it says the time that remains once for each `place.tickMs`.
  *
  * @param place The world to act on.
+ * @param half The half that the person puts in the bootloader.
  * @returns The path of the open drive.
  * @throws Error When the bound ends and no single open drive stands.
  */
-async function waitForDrive(place: Place): Promise<string> {
+async function waitForDrive(place: Place, half: Half): Promise<string> {
+  place.say(
+    `waiting up to ${seconds(place.openTimeoutMs)} for the ${DRIVE_PREFIX} drive of the ${half} half. Double-tap the reset button of the ${half} half.`,
+  );
   const names = (): string[] => {
     try {
       return readdirSync(place.volumes).filter((name) => name.startsWith(DRIVE_PREFIX));
@@ -613,6 +718,12 @@ async function waitForDrive(place: Place): Promise<string> {
     },
     place.openTimeoutMs,
     place.pollMs,
+    {
+      everyMs: place.tickMs,
+      say: (remainingMs) => {
+        place.say(`still waiting for the ${DRIVE_PREFIX} drive of the ${half} half. ${seconds(remainingMs)} remain.`);
+      },
+    },
   );
   if (drive !== null) return drive;
   const found = names();
@@ -749,46 +860,131 @@ function assertNotBeforeAny(rows: readonly FlashRow[], half: Half, time: string,
   );
 }
 
+/** A flash that passed every check, and what the copy needs. */
+interface CheckedFlash {
+  readonly command: FlashCommand;
+  readonly dir: BuildDir;
+  /** The file to copy, as `chooseFile` read it. */
+  readonly file: ChosenFile;
+}
+
 /**
- * Copy a firmware file to the drive of a half, and add a row to the log.
+ * Do every check that must pass before the first copy. The function chooses
+ * the file of each flash, tests the clock against the log, and tests that the
+ * script can write the log. It copies nothing, waits for no drive, and says no
+ * line. A run of more than one flash calls it one time for all flashes, thus a
+ * fault in a later file stops the run before the first half takes its file.
+ *
+ * The function reads the log one time. It tests each flash against the rows
+ * of its own half.
+ *
+ * @param commands The flashes to check, in the order of the run.
+ * @param dir The build directory of every flash.
+ * @param place The world to act on.
+ * @returns The checked flashes, in the order of `commands`.
+ * @throws Error When a file does not agree with its manifest or the manifest
+ *   has no row for it, when the log does not parse, when the clock time is
+ *   earlier than any row of the half of a flash, or when the script cannot
+ *   write `firmware/` or the log.
+ */
+function checkFlashes(commands: readonly FlashCommand[], dir: BuildDir, place: Place): CheckedFlash[] {
+  const checked = commands.map((command) => ({ command, dir, file: chooseFile(dir.path, command.image) }));
+  const rows = readLog(place);
+  for (const { command } of checked) assertNotBeforeAny(rows, command.half, place.now(), CLOCK_TIME_NAME);
+  assertLogWritable(place);
+  return checked;
+}
+
+/**
+ * What a stop of a flash tells about the half: did the half take the file?
+ * `took the file` means the drive closed. `did not take the file` means the
+ * copy did not start, or the drive did not close. `can have taken part of the
+ * file` means the copy failed in the middle, thus the half can run a broken
+ * file.
+ */
+type HalfOutcome = "took the file" | "did not take the file" | "can have taken part of the file";
+
+/**
+ * A stop of `copyAndRecord` after the wait for the drive. It carries the
+ * outcome of the half, thus `flashBoth` can tell the person which half runs
+ * which build.
+ */
+class FlashStop extends Error {
+  /** What the stop tells about the half. */
+  readonly outcome: HalfOutcome;
+
+  /**
+   * @param message The message of the stop.
+   * @param outcome What the stop tells about the half.
+   */
+  constructor(message: string, outcome: HalfOutcome) {
+    super(message);
+    this.name = "FlashStop";
+    this.outcome = outcome;
+  }
+}
+
+/**
+ * Tell the outcome of the half for any stop of `copyAndRecord`. A stop that
+ * is not a `FlashStop` comes from the wait for the drive, before any copy,
+ * thus the half did not take the file.
+ *
+ * @param error The error that `copyAndRecord` threw.
+ * @returns The outcome of the half.
+ */
+function outcomeOf(error: unknown): HalfOutcome {
+  return error instanceof FlashStop ? error.outcome : "did not take the file";
+}
+
+/**
+ * Copy a checked file to the drive of a half, wait for the drive to close, and
+ * add a row to the log.
  *
  * The copy writes the bytes that the SHA-256 check read. It never reads the
  * file again, thus a change of the file during the wait for the drive cannot
  * make the row record a SHA-256 that the copied bytes do not have.
  *
- * The script stops before the drive wait and the copy when the log does not
- * parse, when the script cannot write `firmware/` or the log, or when the
- * clock time is earlier than any row of the same half. A flash never writes a
- * row that stands before any row of its half.
+ * The script says through `place.say`, at the time of each event, what it
+ * waits for, and the time that remains during the wait for the drive to open.
+ * It also says when the copy ends and the wait for the drive to close starts,
+ * and when the drive closed. It does not say that the half took the file when
+ * the drive does not close. These lines do not go into the result of `run`.
  *
- * @param command The flash to do.
+ * @param checked The flash, after `checkFlashes`.
  * @param place The world to act on.
  * @returns The row that the script added.
- * @throws Error When the script stops. It adds no row then. When the write of
- *   the row fails after the half took the file, the message says so, gives the
- *   row, and gives the command that adds the row.
+ * @throws FlashStop When the script stops after the wait for the drive. The
+ *   `outcome` tells what the half did. The copy failed: `can have taken part of
+ *   the file`. The drive did not close: `did not take the file`. The write of
+ *   the row failed after the drive closed: `took the file`, and the message
+ *   gives the row and the command that adds the row. No row is added in the
+ *   first two cases.
+ * @throws Error When the wait for the drive stops. The half did not take the
+ *   file, and the script adds no row.
  */
-export async function flash(command: FlashCommand, place: Place): Promise<FlashRow> {
-  const dir = resolveFirmwareDir(command.firmware, place);
-  const file = chooseFile(dir.path, command.image);
-  assertNotBeforeAny(readLog(place), command.half, place.now(), CLOCK_TIME_NAME);
-  assertLogWritable(place);
-  const drive = await waitForDrive(place);
+async function copyAndRecord({ command, dir, file }: CheckedFlash, place: Place): Promise<FlashRow> {
+  const drive = await waitForDrive(place, command.half);
   try {
     writeFileSync(join(drive, `${command.image}.uf2`), file.bytes);
   } catch (error) {
-    throw new Error(
+    throw new FlashStop(
       `the copy to ${drive} failed: ${error instanceof Error ? error.message : String(error)}. The half can have taken part of the file. Run the tests of the half, and use ${ALREADY_FLASHED_OPTION} to record a flash after they pass.`,
+      "can have taken part of the file",
     );
   }
+  place.say(`copied ${command.image}.uf2 to ${drive}. Waiting up to ${seconds(place.closeTimeoutMs)} for the drive to close.`);
   const closed = await waitUntil(
     () => (existsSync(join(drive, UF2_INFO_FILE)) ? null : true),
     place.closeTimeoutMs,
     place.pollMs,
   );
   if (closed === null) {
-    throw new Error(`${drive} did not close after the copy, thus the half did not take the file. The script added no row.`);
+    throw new FlashStop(
+      `${drive} did not close after the copy, thus the half did not take the file. The script added no row.`,
+      "did not take the file",
+    );
   }
+  place.say(`the drive closed. The ${command.half} half took ${command.image}.uf2.`);
   const row: FlashRow = {
     time: place.now(),
     half: command.half,
@@ -803,11 +999,188 @@ export async function flash(command: FlashCommand, place: Place): Promise<FlashR
   } catch (error) {
     const logPath = join(place.firmwareRoot, FLASH_LOG_FILE);
     const reset = row.image === RESET_IMAGE ? ` ${SETTINGS_RESET_OPTION}` : "";
-    throw new Error(
+    throw new FlashStop(
       `the half took ${row.image}.uf2, but the script cannot write its row to ${logPath}: ${error instanceof Error ? error.message : String(error)}. The script did not write the row at the time of the flash. Thus the command adds this row with the source by hand:\n${renderRow({ ...row, source: "by hand" })}\nCorrect the cause, then run this command to add the row:\n${SCRIPT_COMMAND} ${row.half}${reset} ${ALREADY_FLASHED_OPTION} ${FIRMWARE_OPTION} ${row.directory} ${FLASHED_AT_OPTION} ${row.time}`,
+      "took the file",
     );
   }
   return row;
+}
+
+/**
+ * Copy a firmware file to the drive of a half, and add a row to the log.
+ *
+ * The script stops before the drive wait and the copy when the file does not
+ * agree with its manifest, when the log does not parse, when the script cannot
+ * write `firmware/` or the log, or when the clock time is earlier than any row
+ * of the same half. A flash never writes a row that stands before any row of
+ * its half. The checks are those of `checkFlashes`, and the rest is
+ * `copyAndRecord`: the lines that the script says, the copy, and the row.
+ *
+ * @param command The flash to do.
+ * @param place The world to act on.
+ * @returns The row that the script added.
+ * @throws Error When the script stops. It adds no row then. When the write of
+ *   the row fails after the half took the file, the message says so, gives the
+ *   row, and gives the command that adds the row.
+ */
+export async function flash(command: FlashCommand, place: Place): Promise<FlashRow> {
+  const [checked] = checkFlashes([command], resolveFirmwareDir(command.firmware, place), place);
+  return copyAndRecord(checked, place);
+}
+
+/**
+ * The line that tells the person what a `both` run does.
+ *
+ * @param dirName The name of the build directory.
+ * @returns The line.
+ */
+function bothPlanLine(dirName: string): string {
+  return `this run flashes the ${LEFT_WORD} half, then the ${RIGHT_WORD} half, with the files of ${dirName}.`;
+}
+
+/** The line that tells the person to connect the left half. */
+const CONNECT_LEFT_LINE = `connect the ${LEFT_WORD} half with a USB cable, and double-tap its reset button.`;
+
+/** The line that tells the person to swap the halves. */
+const SWAP_HALVES_LINE = `disconnect the ${LEFT_WORD} half, connect the ${RIGHT_WORD} half, and double-tap its reset button.`;
+
+/**
+ * The command that flashes the right half with the files of a build.
+ *
+ * @param dirName The name of the build directory.
+ * @returns The command line.
+ */
+function finishRightCommand(dirName: string): string {
+  return `${SCRIPT_COMMAND} ${RIGHT_WORD} ${FIRMWARE_OPTION} ${dirName}`;
+}
+
+/**
+ * The note for the case that the left half runs the build and the right half
+ * does not.
+ *
+ * @param dirName The name of the build directory.
+ * @returns The note.
+ */
+function leftRunsNote(dirName: string): string {
+  return `The ${LEFT_WORD} half runs ${dirName} now, and the ${RIGHT_WORD} half does not. To finish the work, flash the ${RIGHT_WORD} half:\n${finishRightCommand(dirName)}`;
+}
+
+/**
+ * The note that a stop of the left half adds to its message. It tells which
+ * half runs the build, and how to finish the work.
+ *
+ * @param outcome What the left half did.
+ * @param dirName The name of the build directory.
+ * @returns The note, or null when no half changed. The log did not change
+ *   then, and the original message says all.
+ */
+function leftStopNote(outcome: HalfOutcome, dirName: string): string | null {
+  switch (outcome) {
+    case "did not take the file":
+      return null;
+    case "took the file":
+      return leftRunsNote(dirName);
+    case "can have taken part of the file":
+      return `The ${RIGHT_WORD} half does not run ${dirName}. When the ${LEFT_WORD} half runs ${dirName}, flash the ${RIGHT_WORD} half:\n${finishRightCommand(dirName)}`;
+  }
+}
+
+/**
+ * The note that a stop of the right half adds to its message. It tells which
+ * half runs the build, and how to finish the work.
+ *
+ * @param outcome What the right half did.
+ * @param dirName The name of the build directory.
+ * @returns The note.
+ */
+function rightStopNote(outcome: HalfOutcome, dirName: string): string {
+  switch (outcome) {
+    case "did not take the file":
+      return leftRunsNote(dirName);
+    case "can have taken part of the file":
+      return `The ${LEFT_WORD} half runs ${dirName} now. If the tests of the ${RIGHT_WORD} half fail, flash the ${RIGHT_WORD} half again:\n${finishRightCommand(dirName)}`;
+    case "took the file":
+      return `Both halves run ${dirName} now.`;
+  }
+}
+
+/**
+ * Add a note to the message of a stop.
+ *
+ * @param error The error that stopped the run.
+ * @param note The note to add.
+ * @returns An `Error` with the original message, a newline, and the note.
+ */
+function withNote(error: unknown, note: string): Error {
+  const message = error instanceof Error ? error.message : String(error);
+  return new Error(`${message}\n${note}`);
+}
+
+/**
+ * Flash the left half, then the right half, with the files of one build. The
+ * function resolves the build directory one time, thus a new `latest` between
+ * the two flashes cannot give the halves two builds. It does every check for
+ * both halves before it says a line or copies a file (see `checkFlashes`),
+ * thus a fault in the right file stops the run before the left half takes its
+ * file. It never waits for a key press: the drive of each half opens when the
+ * person double-taps the reset button, and the tool sees that.
+ *
+ * The function says three lines through `place.say`. The first two come
+ * after the checks and before the wait for the left half: what the run does,
+ * and how to connect the left half. The third comes after the left half took
+ * its file and its row stands in the log: how to swap the halves. Each copy
+ * says its own lines (see `copyAndRecord`).
+ *
+ * @param command The flash of both halves.
+ * @param place The world to act on.
+ * @returns The row of the left half and the row of the right half, in that order.
+ * @throws Error When the script stops (see `flash`). A stop before the script
+ *   wrote the row of the left half adds no row. A stop after that write leaves
+ *   the row of the left half in the log. A stop of the right half has its
+ *   original message, a newline, and a note. The note says which half runs
+ *   the build, and gives the command that flashes the right half
+ *   (`./scripts/flash.ts right --firmware <dir>`).
+ *   When the right half did not take the file, the note says that the right
+ *   half does not run the build. When the copy failed, the note says to flash
+ *   the right half again if its tests fail. When the right half took the file
+ *   and only its row failed, the note says that both halves run the build.
+ *   A stop of the left half has a note too, except when the left half did not
+ *   take the file (no half changed, and the original error stands). When only
+ *   the row of the left half failed, the note says that the left half runs the
+ *   build, and gives the command for the right half. When the copy to the left
+ *   half failed, the note says that the right half does not run the build, and
+ *   gives the command for the right half after the left half runs the build.
+ *   The script never says the swap line and never waits for the right half
+ *   after a stop of the left half.
+ */
+export async function flashBoth(command: BothCommand, place: Place): Promise<readonly [FlashRow, FlashRow]> {
+  const dir = resolveFirmwareDir(command.firmware, place);
+  const [left, right] = checkFlashes(
+    [
+      { kind: "flash", half: "left", image: "sofle_left", firmware: command.firmware },
+      { kind: "flash", half: "right", image: "sofle_right", firmware: command.firmware },
+    ],
+    dir,
+    place,
+  );
+  place.say(bothPlanLine(dir.name));
+  place.say(CONNECT_LEFT_LINE);
+  let leftRow: FlashRow;
+  try {
+    leftRow = await copyAndRecord(left, place);
+  } catch (error) {
+    const note = leftStopNote(outcomeOf(error), dir.name);
+    throw note === null ? error : withNote(error, note);
+  }
+  place.say(SWAP_HALVES_LINE);
+  let rightRow: FlashRow;
+  try {
+    rightRow = await copyAndRecord(right, place);
+  } catch (error) {
+    throw withNote(error, rightStopNote(outcomeOf(error), dir.name));
+  }
+  return [leftRow, rightRow];
 }
 
 /**
@@ -1287,6 +1660,9 @@ const TEST_BUILT_AT = "2026-10-09T14:08:57Z";
 /** The time between two looks of the test `Place`. */
 const TEST_POLL_MS = 5;
 
+/** The time between two lines during the wait for the drive in the test `Place`. */
+const TEST_TICK_MS = 100;
+
 /** The bound of each wait in the test `Place`. */
 const TEST_TIMEOUT_MS = 500;
 
@@ -1302,6 +1678,8 @@ interface TestRoot {
   readonly firmwareRoot: string;
   readonly volumes: string;
   readonly place: Place;
+  /** Each line that the tool said through `place.say`, in the order of the calls. A test also adds markers for events of the simulated half, thus the order shows the time order. */
+  readonly events: string[];
 }
 
 /**
@@ -1316,6 +1694,7 @@ async function withRoot(body: (t: TestRoot) => Promise<void>): Promise<void> {
     const volumes = join(root, "volumes");
     mkdirSync(firmwareRoot);
     mkdirSync(volumes);
+    const events: string[] = [];
     const place: Place = {
       firmwareRoot,
       cwd: root,
@@ -1323,11 +1702,15 @@ async function withRoot(body: (t: TestRoot) => Promise<void>): Promise<void> {
       openTimeoutMs: TEST_TIMEOUT_MS,
       closeTimeoutMs: TEST_TIMEOUT_MS,
       pollMs: TEST_POLL_MS,
+      tickMs: TEST_TICK_MS,
+      say: (line) => {
+        events.push(line);
+      },
       now: () => TEST_NOW,
       westAt: () => null,
       otherCheckouts: () => [],
     };
-    await body({ root, firmwareRoot, volumes, place });
+    await body({ root, firmwareRoot, volumes, place, events });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1444,20 +1827,26 @@ interface SimulatedHalf {
 
 /**
  * Stand in for a half. After `openAfterMs` it makes the drive directory with
- * `INFO_UF2.TXT`. When a `.uf2` file arrives, it keeps the bytes. When `closes`
+ * `INFO_UF2.TXT`. It then calls `onOpen`, if there is one, so that a test can
+ * mark the moment the drive opens. When a `.uf2` file arrives, it keeps the bytes. When `closes`
  * is true, it then removes the drive directory, as a bootloader does after a
  * flash. It then calls `onClose`, if there is one, so that a test can change the
  * world at the moment the drive closes. It stops on its own after a bound, and
  * no timer keeps the process alive.
  *
  * @param drive The path of the drive directory.
- * @param options When the drive opens, if it closes after a file arrives, and
- *   what to do right after it closes.
+ * @param options When the drive opens, if it closes after a file arrives, what
+ *   to do right after it opens, and what to do right after it closes.
  * @returns The handle of the simulated half.
  */
 function simulateHalf(
   drive: string,
-  options: { readonly openAfterMs: number; readonly closes: boolean; readonly onClose?: () => void },
+  options: {
+    readonly openAfterMs: number;
+    readonly closes: boolean;
+    readonly onOpen?: () => void;
+    readonly onClose?: () => void;
+  },
 ): SimulatedHalf {
   let received: Received | null = null;
   let poller: NodeJS.Timeout | null = null;
@@ -1483,6 +1872,7 @@ function simulateHalf(
   const opener = setTimeout(() => {
     mkdirSync(drive, { recursive: true });
     writeFileSync(join(drive, UF2_INFO_FILE), "UF2 Bootloader\n");
+    options.onOpen?.();
     poller = setInterval(look, SIM_POLL_MS);
     poller.unref();
   }, options.openAfterMs);
@@ -1500,10 +1890,79 @@ function simulateHalf(
   return { received: () => received, stop };
 }
 
+/** The time that the right half waits after the left drive closed, before its drive opens. The tool must see the left drive gone first. */
+const SIM_RIGHT_DELAY_MS = 100;
+
+/** The two simulated halves of one `both` run. */
+interface SimulatedBoth {
+  /** The left half. */
+  readonly left: SimulatedHalf;
+  /** The right half, or null while the left drive has not closed yet. */
+  readonly right: () => SimulatedHalf | null;
+  /** Clear every timer of both halves. Call it in a `finally`. */
+  readonly stop: () => void;
+}
+
+/**
+ * Stand in for the two halves in turn on the one drive path. Both halves open
+ * a drive with the same name, thus the right half opens only after the left
+ * drive closed. The markers `<the left drive opened>`, `<the left drive
+ * closed>`, `<the right drive opened>`, and `<the right drive closed>` go into
+ * `t.events` at the moment of each event.
+ *
+ * @param t The root of the test.
+ * @param options What to do right after the left drive closed, before the
+ *   right half starts (`onLeftClose`). `startRight` is false when no right
+ *   half must stand on the drive after the left drive closed. It is true by
+ *   default. `rightCloses` is false when the right drive must stay open after
+ *   the file arrives. It is true by default. `onRightClose` runs right after
+ *   the right drive closed.
+ * @returns The handle of both halves.
+ */
+function simulateBoth(
+  t: TestRoot,
+  options: {
+    readonly onLeftClose?: () => void;
+    readonly startRight?: boolean;
+    readonly rightCloses?: boolean;
+    readonly onRightClose?: () => void;
+  } = {},
+): SimulatedBoth {
+  const drive = join(t.volumes, DRIVE_PREFIX);
+  let right: SimulatedHalf | null = null;
+  const left = simulateHalf(drive, {
+    openAfterMs: 10,
+    closes: true,
+    onOpen: () => t.events.push("<the left drive opened>"),
+    onClose: () => {
+      t.events.push("<the left drive closed>");
+      options.onLeftClose?.();
+      if (options.startRight === false) return;
+      right = simulateHalf(drive, {
+        openAfterMs: SIM_RIGHT_DELAY_MS,
+        closes: options.rightCloses ?? true,
+        onOpen: () => t.events.push("<the right drive opened>"),
+        onClose: () => {
+          t.events.push("<the right drive closed>");
+          options.onRightClose?.();
+        },
+      });
+    },
+  });
+  return {
+    left,
+    right: () => right,
+    stop: () => {
+      left.stop();
+      right?.stop();
+    },
+  };
+}
+
 /** One stop of the tool, and what the test proves about it. */
 interface StopCase {
-  /** The flash that must stop. */
-  readonly command: FlashCommand | AlreadyFlashedCommand;
+  /** The flash, the flash of both halves, or the record that must stop. */
+  readonly command: FlashCommand | BothCommand | AlreadyFlashedCommand;
   /** What the message of the stop must show. */
   readonly message: RegExp;
   /** The half to simulate, or null when no half stands in for the drive. */
@@ -1516,9 +1975,16 @@ interface StopCase {
   readonly label: string;
 }
 
-/** Do a flash or a record, and give a rejected promise when it stops. */
-async function runStop(command: FlashCommand | AlreadyFlashedCommand, place: Place): Promise<FlashRow> {
-  return command.kind === "flash" ? flash(command, place) : recordFlash(command, place);
+/** Do a flash, a flash of both halves, or a record, and give a rejected promise when it stops. */
+async function runStop(command: FlashCommand | BothCommand | AlreadyFlashedCommand, place: Place): Promise<unknown> {
+  switch (command.kind) {
+    case "flash":
+      return flash(command, place);
+    case "both":
+      return flashBoth(command, place);
+    case "already-flashed":
+      return recordFlash(command, place);
+  }
 }
 
 /**
@@ -1606,6 +2072,26 @@ async function selfTest(): Promise<void> {
   assert.deepEqual(parseArgs(["--status"]), { kind: "status" }, "--status is a command");
   assert.deepEqual(parseArgs(["--self-test"]), { kind: "self-test" }, "--self-test is a command");
 
+  /** What `parseArgs` gives for a command line, or the text of its refusal, so that a refusal fails at the assertion. */
+  const parsed = (args: readonly string[]): unknown => {
+    try {
+      return parseArgs(args);
+    } catch (error) {
+      return `refused: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  };
+  assert.deepEqual(parsed(["both"]), { kind: "both", firmware: null }, "both is a command");
+  assert.deepEqual(
+    parsed(["both", "--firmware", "last-known-good"]),
+    { kind: "both", firmware: "last-known-good" },
+    "both keeps the --firmware value as typed",
+  );
+  assert.deepEqual(
+    parsed(["--firmware", "6ff5669", "both"]),
+    { kind: "both", firmware: "6ff5669" },
+    "--firmware can stand before both",
+  );
+
   const handOf = (
     half: Half,
     image: FirmwareName,
@@ -1663,6 +2149,12 @@ async function selfTest(): Promise<void> {
     [["right", "--already-flashed", "--flashed-at", "2026-10-09T10:00:00+02:00"], /\+02:00/, "a local time"],
     [["bogus"], /bogus/, "an unknown word"],
     [["right", "--bogus"], /--bogus/, "an unknown option"],
+    [["both", "left"], /one half/, "both and left"],
+    [["right", "both"], /one half/, "right and both"],
+    [["both", "both"], /one half/, "both twice"],
+    [["both", "--settings-reset"], /--settings-reset cannot stand with both/, "both with --settings-reset"],
+    [["--settings-reset", "both"], /--settings-reset cannot stand with both/, "--settings-reset before both"],
+    [["both", "--already-flashed"], /--already-flashed cannot stand with both/, "both with --already-flashed"],
   ];
   for (const [args, message, label] of refused) {
     assert.throws(() => parseArgs(args), message, `parseArgs refuses ${label}`);
@@ -1830,6 +2322,252 @@ async function selfTest(): Promise<void> {
     }
     assert.equal(readFileSync(logPath, "utf8"), logBefore, "a stop adds no row");
   });
+
+  // --- flash: the wait line names the half, the reset button, the drive, and the bound ---
+  for (const half of ["left", "right"] as const) {
+    await withRoot(async (t) => {
+      const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+      pointLatest(t.firmwareRoot, build.name);
+      const place: Place = { ...t.place, openTimeoutMs: 700 };
+      const simulated = simulateHalf(join(t.volumes, DRIVE_PREFIX), {
+        openAfterMs: 50,
+        closes: true,
+        onOpen: () => t.events.push("<the drive opened>"),
+      });
+      try {
+        const image = half === "left" ? "sofle_left" : "sofle_right";
+        await flash({ kind: "flash", half, image, firmware: null }, place);
+        const waitLine = `waiting up to 0.7 s for the NICENANO drive of the ${half} half. Double-tap the reset button of the ${half} half.`;
+        assert.equal(t.events[0], waitLine, `${half} half: the first line is the wait line`);
+        assert.ok(
+          t.events.indexOf(waitLine) < t.events.indexOf("<the drive opened>"),
+          `${half} half: the wait line stands before the drive opens`,
+        );
+      } finally {
+        simulated.stop();
+      }
+    });
+  }
+
+  // --- flash: the tool shows the time that remains while it waits for the drive ---
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    const place: Place = { ...t.place, openTimeoutMs: 500, tickMs: 100 };
+    await assert.rejects(
+      flash({ kind: "flash", half: "right", image: "sofle_right", firmware: null }, place),
+      /no drive that starts with NICENANO appeared/,
+      "no drive: the flash stops",
+    );
+    assert.deepEqual(
+      t.events,
+      [
+        "waiting up to 0.5 s for the NICENANO drive of the right half. Double-tap the reset button of the right half.",
+        "still waiting for the NICENANO drive of the right half. 0.4 s remain.",
+        "still waiting for the NICENANO drive of the right half. 0.3 s remain.",
+        "still waiting for the NICENANO drive of the right half. 0.2 s remain.",
+        "still waiting for the NICENANO drive of the right half. 0.1 s remain.",
+      ],
+      "no drive: one line for each tick, and none for the end of the bound",
+    );
+  });
+
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    const place: Place = { ...t.place, openTimeoutMs: 2_000, tickMs: 200 };
+    const simulated = simulateHalf(join(t.volumes, DRIVE_PREFIX), {
+      openAfterMs: 500,
+      closes: true,
+      onOpen: () => t.events.push("<the drive opened>"),
+    });
+    try {
+      await flash({ kind: "flash", half: "right", image: "sofle_right", firmware: null }, place);
+      const marker = t.events.indexOf("<the drive opened>");
+      assert.ok(marker > 0, "the drive opened during the flash");
+      const tickLines = (lines: readonly string[]): string[] => lines.filter((line) => line.startsWith("still waiting"));
+      const before = tickLines(t.events.slice(0, marker));
+      const after = tickLines(t.events.slice(marker));
+      assert.ok(before.length >= 1, "at least one tick line stands before the drive opens");
+      const expected = ["1.8 s", "1.6 s", "1.4 s", "1.2 s", "1 s"].map(
+        (left) => `still waiting for the NICENANO drive of the right half. ${left} remain.`,
+      );
+      assert.deepEqual(before, expected.slice(0, before.length), "the tick lines before the drive opens count down in order");
+      assert.deepEqual(after, [], "no tick line stands after the drive opens");
+    } finally {
+      simulated.stop();
+    }
+  });
+
+  // --- flash: the tool says when it waits for the drive to close, and when the half took the file ---
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    const simulated = simulateHalf(join(t.volumes, DRIVE_PREFIX), {
+      openAfterMs: 20,
+      closes: true,
+      onOpen: () => t.events.push("<the drive opened>"),
+      onClose: () => t.events.push("<the drive closed>"),
+    });
+    try {
+      await flash({ kind: "flash", half: "right", image: "sofle_right", firmware: null }, t.place);
+      assert.deepEqual(
+        t.events,
+        [
+          "waiting up to 0.5 s for the NICENANO drive of the right half. Double-tap the reset button of the right half.",
+          "<the drive opened>",
+          `copied sofle_right.uf2 to ${join(t.volumes, "NICENANO")}. Waiting up to 0.5 s for the drive to close.`,
+          "<the drive closed>",
+          "the drive closed. The right half took sofle_right.uf2.",
+        ],
+        "the lines and the events of the drive stand in the order of the time",
+      );
+    } finally {
+      simulated.stop();
+    }
+  });
+
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    const simulated = simulateHalf(join(t.volumes, DRIVE_PREFIX), { openAfterMs: 20, closes: false });
+    try {
+      await assert.rejects(
+        flash({ kind: "flash", half: "right", image: "sofle_right", firmware: null }, t.place),
+        /did not close/,
+        "a drive that does not close stops the flash",
+      );
+      assert.ok(
+        t.events.includes(`copied sofle_right.uf2 to ${join(t.volumes, "NICENANO")}. Waiting up to 0.5 s for the drive to close.`),
+        "the close line prints",
+      );
+      assert.deepEqual(
+        t.events.filter((line) => line.startsWith("the drive closed.")),
+        [],
+        "no took line prints when the drive does not close",
+      );
+    } finally {
+      simulated.stop();
+    }
+  });
+
+  // --- both: the left half, then the right half, from one build ---------------
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
+    const drive = join(t.volumes, DRIVE_PREFIX);
+    const quiet = { ...t.place, tickMs: 60_000 };
+    const halves = simulateBoth(t);
+    try {
+      assert.equal(existsSync(logPath), false, "the log does not exist before both");
+      const done = await run(["both"], quiet);
+      assert.equal(done.exitCode, 0, "both exits 0");
+      assert.deepEqual(done.err, [], "both prints nothing to standard error");
+      const leftGot = halves.left.received();
+      assert.ok(leftGot !== null && leftGot.name === "sofle_left.uf2", "the left half got the left file");
+      assert.ok(leftGot.bytes.equals(build.bytes.sofle_left), "the left bytes equal the left file of the build");
+      const rightGot = halves.right()?.received() ?? null;
+      assert.ok(rightGot !== null && rightGot.name === "sofle_right.uf2", "the right half got the right file");
+      assert.ok(rightGot.bytes.equals(build.bytes.sofle_right), "the right bytes equal the right file of the same build");
+      assert.equal(
+        readFileSync(logPath, "utf8"),
+        `${logHeader}| ${TEST_NOW} | left | \`sofle_left\` | \`2026-10-09-8b50040\` | \`${COMMIT_A}\` | \`${shaOf(build.bytes.sofle_left)}\` | tool |\n` +
+          `| ${TEST_NOW} | right | \`sofle_right\` | \`2026-10-09-8b50040\` | \`${COMMIT_A}\` | \`${shaOf(build.bytes.sofle_right)}\` | tool |\n`,
+        "the new log holds the exact header and two rows, the left row first",
+      );
+      assert.equal(done.out.length, 10, "both describes two rows of five lines");
+      assert.equal(done.out[0], "flashed sofle_left.uf2 to the left half", "the first description is the left half");
+      assert.equal(done.out[5], "flashed sofle_right.uf2 to the right half", "the second description is the right half");
+      assert.deepEqual(
+        t.events,
+        [
+          "this run flashes the left half, then the right half, with the files of 2026-10-09-8b50040.",
+          "connect the left half with a USB cable, and double-tap its reset button.",
+          "waiting up to 0.5 s for the NICENANO drive of the left half. Double-tap the reset button of the left half.",
+          "<the left drive opened>",
+          `copied sofle_left.uf2 to ${drive}. Waiting up to 0.5 s for the drive to close.`,
+          "<the left drive closed>",
+          "the drive closed. The left half took sofle_left.uf2.",
+          "disconnect the left half, connect the right half, and double-tap its reset button.",
+          "waiting up to 0.5 s for the NICENANO drive of the right half. Double-tap the reset button of the right half.",
+          "<the right drive opened>",
+          `copied sofle_right.uf2 to ${drive}. Waiting up to 0.5 s for the drive to close.`,
+          "<the right drive closed>",
+          "the drive closed. The right half took sofle_right.uf2.",
+        ],
+        "the lines and the events of both drives stand in the order of the time",
+      );
+    } finally {
+      halves.stop();
+    }
+  });
+
+  await withRoot(async (t) => {
+    const latest = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    const older = writeFakeBuild(t.firmwareRoot, "2026-10-02-aaaaaaa", "a".repeat(40));
+    pointLatest(t.firmwareRoot, latest.name);
+    const halves = simulateBoth(t);
+    try {
+      const done = await run(["both", "--firmware", older.name], t.place);
+      assert.equal(done.exitCode, 0, "both with --firmware exits 0");
+      const rows = parseFlashLog(readFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), "utf8"));
+      assert.deepEqual(
+        rows.map((row) => row.directory),
+        [older.name, older.name],
+        "both rows name the build that --firmware names",
+      );
+      assert.ok(halves.left.received()?.bytes.equals(older.bytes.sofle_left), "the left half got the left file of that build");
+      assert.ok(halves.right()?.received()?.bytes.equals(older.bytes.sofle_right), "the right half got the right file of that build");
+    } finally {
+      halves.stop();
+    }
+  });
+
+  // The build that latest names at the start is the build of both halves.
+  // A new build can arrive while the person swaps the halves.
+  await withRoot(async (t) => {
+    const first = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    const second = writeFakeBuild(t.firmwareRoot, "2026-10-10-bbbbbbb", "b".repeat(40));
+    pointLatest(t.firmwareRoot, first.name);
+    const halves = simulateBoth(t, { onLeftClose: () => pointLatest(t.firmwareRoot, second.name) });
+    try {
+      const done = await run(["both"], t.place);
+      assert.equal(done.exitCode, 0, "both exits 0 when latest moves between the halves");
+      assert.ok(halves.right()?.received()?.bytes.equals(first.bytes.sofle_right), "the right half gets the file of the first build");
+      const rows = parseFlashLog(readFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), "utf8"));
+      assert.deepEqual(
+        rows.map((row) => row.directory),
+        [first.name, first.name],
+        "both rows name the first build, not the build that latest names at the end",
+      );
+    } finally {
+      halves.stop();
+    }
+  });
+
+  // --- both: --settings-reset and --already-flashed stop the run before any line ---
+  for (const option of ["--settings-reset", "--already-flashed"]) {
+    await withRoot(async (t) => {
+      const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+      pointLatest(t.firmwareRoot, build.name);
+      const drive = join(t.volumes, DRIVE_PREFIX);
+      const half = simulateHalf(drive, { openAfterMs: 5, closes: true });
+      try {
+        const done = await run(["both", option], t.place);
+        assert.equal(done.exitCode, 2, `both with ${option} exits 2`);
+        assert.deepEqual(done.out, [], `both with ${option} prints nothing to standard output`);
+        assert.match(done.err.join("\n"), new RegExp(`${option} cannot stand with both`), `both with ${option} says why`);
+        assert.equal(half.received(), null, `both with ${option}: no file reached the drive`);
+        const left = existsSync(drive) ? readdirSync(drive).filter((name) => name.endsWith(".uf2")) : [];
+        assert.deepEqual(left, [], `both with ${option}: the drive holds no .uf2 file`);
+        assert.equal(existsSync(join(t.firmwareRoot, FLASH_LOG_FILE)), false, `both with ${option}: the log stays absent`);
+        assert.deepEqual(t.events, [], `both with ${option}: the tool says no line`);
+      } finally {
+        half.stop();
+      }
+    });
+  }
 
   // --- renderRow and parseFlashLog -------------------------------------------
   const sha1 = "95ca3e1d44d85026b0597d7b789f382400ec27331c41cff93e6899f42aab393a";
@@ -2073,6 +2811,301 @@ async function selfTest(): Promise<void> {
     });
   });
 
+  // --- both: every check for both halves comes before the first copy ----------
+  // A stop after the left half took its file leaves the halves on different
+  // builds. Thus a fault in the right file must stop the run before the copy
+  // to the left half, and no line may tell the person to connect a half.
+  const bothCommand: BothCommand = { kind: "both", firmware: null };
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    // The right file changes after the manifest was written.
+    writeFileSync(join(build.dir, "sofle_right.uf2"), Buffer.from("not the bytes of the manifest"));
+    await assertStopKeepsLog(t, {
+      command: bothCommand,
+      message: /sofle_right\.uf2 does not agree with its manifest/,
+      half: { openAfterMs: 5, closes: true },
+      beforeCopy: true,
+      oneRowLog,
+      label: "both with a right file that does not agree with its manifest",
+    });
+    assert.deepEqual(t.events, [], "both with a bad right file: no line prints");
+  });
+
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    // Rewrite the manifest with a flash table that holds no row for sofle_right.
+    const kept: FileFact[] = FIRMWARE_NAMES.filter((name) => name !== "sofle_right").map((name) => ({
+      name,
+      original: `${name}-nice_nano@2.0.0__zmk-zmk.uf2`,
+      bytes: build.bytes[name].length,
+      sha256: shaOf(build.bytes[name]),
+    }));
+    const manifestPath = join(build.dir, MANIFEST_FILE);
+    const manifest = parseManifest(readFileSync(manifestPath, "utf8"));
+    writeFileSync(manifestPath, renderManifest({ ...manifest, files: kept }));
+    await assertStopKeepsLog(t, {
+      command: bothCommand,
+      message: /no row for sofle_right/,
+      half: { openAfterMs: 5, closes: true },
+      beforeCopy: true,
+      oneRowLog,
+      label: "both with a manifest that has no row for the right image",
+    });
+    assert.deepEqual(t.events, [], "both with no right row in the manifest: no line prints");
+  });
+
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    // The left file changes after the manifest was written.
+    writeFileSync(join(build.dir, "sofle_left.uf2"), Buffer.from("not the bytes of the manifest"));
+    await assertStopKeepsLog(t, {
+      command: bothCommand,
+      message: /sofle_left\.uf2 does not agree/,
+      half: { openAfterMs: 5, closes: true },
+      beforeCopy: true,
+      oneRowLog,
+      label: "both with a left file that does not agree with its manifest",
+    });
+    assert.deepEqual(t.events, [], "both with a bad left file: no line prints");
+  });
+
+  // A log with a right row later than the clock stops the run only when the
+  // log exists, thus this case seeds the log and does not use `assertStopKeepsLog`.
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
+    const seeded = logHeader + rowsText([{ ...rowTool, time: "2026-10-09T23:00:00Z" }]);
+    writeFileSync(logPath, seeded);
+    const drive = join(t.volumes, DRIVE_PREFIX);
+    const half = simulateHalf(drive, { openAfterMs: 5, closes: true });
+    try {
+      const done = await run(["both"], t.place);
+      assert.equal(done.exitCode, 2, "both with a clock before the last right row exits 2");
+      assert.match(
+        done.err.join("\n"),
+        /earlier than the last row of the right half/,
+        "the stop names the right half, thus it is the check of the right row",
+      );
+      assert.equal(half.received(), null, "no file reached the drive");
+      assert.equal(readFileSync(logPath, "utf8"), seeded, "the stop leaves the log as it was");
+      assert.deepEqual(t.events, [], "both with a clock before the last right row: no line prints");
+    } finally {
+      half.stop();
+      rmSync(drive, { recursive: true, force: true });
+    }
+  });
+
+  // --- both: a stop after the left half took its file names the command that finishes the work ---
+  // The notes below are literals on purpose: the test must not read the
+  // constants of the code that it tests.
+  const stopLeftRow = (build: FakeBuild): string =>
+    `| ${TEST_NOW} | left | \`sofle_left\` | \`2026-10-09-8b50040\` | \`${COMMIT_A}\` | \`${shaOf(build.bytes.sofle_left)}\` | tool |\n`;
+  const stopRightRow = (build: FakeBuild): string =>
+    `| ${TEST_NOW} | right | \`sofle_right\` | \`2026-10-09-8b50040\` | \`${COMMIT_A}\` | \`${shaOf(build.bytes.sofle_right)}\` | tool |\n`;
+  const noteRightNotFlashed =
+    "The left half runs 2026-10-09-8b50040 now, and the right half does not. To finish the work, flash the right half:\n./scripts/flash.ts right --firmware 2026-10-09-8b50040";
+
+  // (a) The right drive never opens. The command of the note finishes the work.
+  for (const before of [null, oneRowLog] as const) {
+    await withRoot(async (t) => {
+      const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+      pointLatest(t.firmwareRoot, build.name);
+      const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
+      const label = before === null ? "the right drive never opens, no log before" : "the right drive never opens, a log before";
+      if (before !== null) writeFileSync(logPath, before);
+      const halves = simulateBoth(t, { startRight: false });
+      try {
+        const stopped = await run(["both"], t.place);
+        const text = stopped.err.join("\n");
+        assert.equal(stopped.exitCode, 2, `${label}: exit code 2`);
+        assert.deepEqual(stopped.out, [], `${label}: nothing on stdout`);
+        assert.ok(text.includes("no drive that starts with NICENANO appeared"), `${label}: the message keeps the stop: ${text}`);
+        assert.ok(text.includes(noteRightNotFlashed), `${label}: the message holds the note of the right half: ${text}`);
+        assert.equal(
+          readFileSync(logPath, "utf8"),
+          (before ?? logHeader) + stopLeftRow(build),
+          `${label}: the log holds the old text and the row of the left half`,
+        );
+        const command = text.split("\n").at(-1) ?? "";
+        assert.equal(command, "./scripts/flash.ts right --firmware 2026-10-09-8b50040", `${label}: the last line of the message is the command`);
+
+        // The command finishes the work while the right half stands on the drive.
+        const right = simulateHalf(join(t.volumes, DRIVE_PREFIX), { openAfterMs: 5, closes: true });
+        try {
+          const finished = await run(command.replace("./scripts/flash.ts ", "").split(" "), t.place);
+          assert.equal(finished.exitCode, 0, `${label}: the command exits 0: ${finished.err.join("\n")}`);
+          assert.ok(right.received()?.bytes.equals(build.bytes.sofle_right), `${label}: the right half got the right file of the same build`);
+          assert.equal(
+            readFileSync(logPath, "utf8"),
+            (before ?? logHeader) + stopLeftRow(build) + stopRightRow(build),
+            `${label}: the log holds the left row and the right row of the same build, in that order`,
+          );
+        } finally {
+          right.stop();
+        }
+      } finally {
+        halves.stop();
+      }
+    });
+  }
+
+  // (b) The right drive does not close.
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
+    const halves = simulateBoth(t, { rightCloses: false });
+    try {
+      const stopped = await run(["both"], t.place);
+      const text = stopped.err.join("\n");
+      assert.equal(stopped.exitCode, 2, "the right drive does not close: exit code 2");
+      assert.ok(text.includes("did not close"), `the right drive does not close: the message keeps the stop: ${text}`);
+      assert.ok(text.includes(noteRightNotFlashed), `the right drive does not close: the message holds the note: ${text}`);
+      assert.equal(readFileSync(logPath, "utf8"), logHeader + stopLeftRow(build), "the right drive does not close: the log holds the left row only");
+    } finally {
+      halves.stop();
+    }
+  });
+
+  // (c) The copy to the right drive fails. A directory stands where the right file must go.
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
+    const drive = join(t.volumes, DRIVE_PREFIX);
+    // No simulated right half: its poller would read the directory as a file and crash.
+    const timers: NodeJS.Timeout[] = [];
+    const halves = simulateBoth(t, {
+      startRight: false,
+      onLeftClose: () => {
+        const timer = setTimeout(() => {
+          mkdirSync(join(drive, "sofle_right.uf2"), { recursive: true });
+          writeFileSync(join(drive, UF2_INFO_FILE), "UF2 Bootloader\n");
+        }, 100);
+        timer.unref();
+        timers.push(timer);
+      },
+    });
+    try {
+      const stopped = await run(["both"], t.place);
+      const text = stopped.err.join("\n");
+      assert.equal(stopped.exitCode, 2, "the copy to the right drive fails: exit code 2");
+      assert.ok(/the copy to .* failed/.test(text), `the copy to the right drive fails: the message keeps the stop: ${text}`);
+      assert.ok(
+        text.includes(
+          "The left half runs 2026-10-09-8b50040 now. If the tests of the right half fail, flash the right half again:\n./scripts/flash.ts right --firmware 2026-10-09-8b50040",
+        ),
+        `the copy to the right drive fails: the message holds the note: ${text}`,
+      );
+      assert.equal(readFileSync(logPath, "utf8"), logHeader + stopLeftRow(build), "the copy to the right drive fails: the log holds the left row only");
+    } finally {
+      for (const timer of timers) clearTimeout(timer);
+      halves.stop();
+    }
+  });
+
+  // (d) The row of the right half cannot be written. Both halves run the build.
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
+    const halves = simulateBoth(t, {
+      onRightClose: () => {
+        rmSync(logPath, { force: true });
+        mkdirSync(logPath);
+      },
+    });
+    try {
+      const stopped = await run(["both"], t.place);
+      const text = stopped.err.join("\n");
+      assert.equal(stopped.exitCode, 2, "the row of the right half fails: exit code 2");
+      assert.ok(text.includes("the half took sofle_right.uf2"), `the row of the right half fails: the message keeps the stop: ${text}`);
+      assert.ok(
+        text.includes("./scripts/flash.ts right --already-flashed --firmware 2026-10-09-8b50040 --flashed-at 2026-10-09T20:15:03Z"),
+        `the row of the right half fails: the message keeps the command of the row: ${text}`,
+      );
+      assert.ok(text.endsWith("\nBoth halves run 2026-10-09-8b50040 now."), `the row of the right half fails: the message ends with the note: ${text}`);
+      assert.ok(!text.includes("To finish the work"), `the row of the right half fails: no flash is left to do: ${text}`);
+    } finally {
+      halves.stop();
+    }
+  });
+
+  // (e) The left drive never opens. No half changed, thus the message has no note.
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
+    const stopped = await run(["both"], t.place);
+    assert.equal(stopped.exitCode, 2, "the left drive never opens: exit code 2");
+    assert.deepEqual(
+      stopped.err,
+      [`no drive that starts with NICENANO appeared in ${t.volumes}. Put the half in the bootloader and try again.`],
+      "the left drive never opens: the message has no note",
+    );
+    assert.equal(existsSync(logPath), false, "the left drive never opens: the log stays absent");
+    assert.ok(!t.events.includes("disconnect the left half, connect the right half, and double-tap its reset button."), "the left drive never opens: no swap line");
+  });
+
+  // (f) The row of the left half cannot be written. The left half runs the build.
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
+    const halves = simulateHalf(join(t.volumes, DRIVE_PREFIX), {
+      openAfterMs: 5,
+      closes: true,
+      onClose: () => {
+        rmSync(logPath, { force: true });
+        mkdirSync(logPath);
+      },
+    });
+    try {
+      const stopped = await run(["both"], t.place);
+      const text = stopped.err.join("\n");
+      assert.equal(stopped.exitCode, 2, "the row of the left half fails: exit code 2");
+      assert.ok(
+        text.includes("./scripts/flash.ts left --already-flashed --firmware 2026-10-09-8b50040 --flashed-at 2026-10-09T20:15:03Z"),
+        `the row of the left half fails: the message keeps the command of the row: ${text}`,
+      );
+      assert.ok(text.includes(noteRightNotFlashed), `the row of the left half fails: the message holds the note: ${text}`);
+      assert.ok(!t.events.includes("disconnect the left half, connect the right half, and double-tap its reset button."), "the row of the left half fails: no swap line");
+      assert.ok(
+        !t.events.some((line) => line.includes("NICENANO drive of the right half")),
+        "the row of the left half fails: the tool does not wait for the right half",
+      );
+    } finally {
+      halves.stop();
+    }
+  });
+
+  // (g) The copy to the left drive fails. The left half can run a broken file.
+  await withRoot(async (t) => {
+    const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, build.name);
+    const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
+    const drive = join(t.volumes, DRIVE_PREFIX);
+    // A directory stands where the left file must go. No simulated half: its poller would crash on it.
+    mkdirSync(join(drive, "sofle_left.uf2"), { recursive: true });
+    writeFileSync(join(drive, UF2_INFO_FILE), "UF2 Bootloader\n");
+    const stopped = await run(["both"], t.place);
+    const text = stopped.err.join("\n");
+    assert.equal(stopped.exitCode, 2, "the copy to the left drive fails: exit code 2");
+    assert.ok(/the copy to .* failed/.test(text), `the copy to the left drive fails: the message keeps the stop: ${text}`);
+    assert.ok(
+      text.includes(
+        "The right half does not run 2026-10-09-8b50040. When the left half runs 2026-10-09-8b50040, flash the right half:\n./scripts/flash.ts right --firmware 2026-10-09-8b50040",
+      ),
+      `the copy to the left drive fails: the message holds the note: ${text}`,
+    );
+    assert.equal(existsSync(logPath), false, "the copy to the left drive fails: the log stays absent");
+    assert.ok(!t.events.includes("disconnect the left half, connect the right half, and double-tap its reset button."), "the copy to the left drive fails: no swap line");
+  });
+
   // --- flash: two NICENANO entries stop the tool at once ------------------------
   await withRoot(async (t) => {
     const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
@@ -2307,6 +3340,8 @@ async function selfTest(): Promise<void> {
         `  openTimeoutMs: ${TEST_TIMEOUT_MS},`,
         `  closeTimeoutMs: ${TEST_TIMEOUT_MS},`,
         `  pollMs: ${TEST_POLL_MS},`,
+        `  tickMs: ${TEST_TICK_MS},`,
+        `  say: () => {},`,
         `  now: () => ${JSON.stringify(TEST_NOW)},`,
         `  westAt: () => null,`,
         `  otherCheckouts: () => [],`,
@@ -3375,6 +4410,21 @@ async function selfTest(): Promise<void> {
   assert.equal(real.openTimeoutMs, 60_000, "the drive gets 60 seconds to open");
   assert.equal(real.closeTimeoutMs, 30_000, "the drive gets 30 seconds to close");
   assert.equal(real.pollMs, 250, "the script looks at the drive four times a second");
+  assert.equal(real.tickMs, 10_000, "the script says the time that remains every 10 seconds");
+  assert.equal(typeof real.say, "function", "the real place can say a line at once");
+  if (typeof real.say === "function") {
+    const printed: string[] = [];
+    const originalLog = console.log;
+    console.log = (...parts: unknown[]): void => {
+      printed.push(parts.join(" "));
+    };
+    try {
+      real.say("a line at the time of the event");
+    } finally {
+      console.log = originalLog;
+    }
+    assert.deepEqual(printed, ["a line at the time of the event"], "the real place prints the line to standard output");
+  }
   assert.match(real.now(), /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/, "the real clock gives a UTC time with no milliseconds");
   assert.ok(Math.abs(Date.parse(real.now()) - Date.now()) < 5_000, "the real clock tells the time now");
   assert.match(real.westAt("HEAD") ?? "", /manifest:/, "git gives config/west.yml at a commit");
@@ -3502,7 +4552,8 @@ export interface RunResult {
 
 /**
  * Build the real world: the `/Volumes` of macOS, the `firmware/` of this
- * checkout, the real clock, and git.
+ * checkout, the real clock, and git. The real `say` prints a line to standard
+ * output at once.
  *
  * @returns The `Place` that `main` gives to the commands.
  */
@@ -3514,6 +4565,8 @@ export function realPlace(): Place {
     openTimeoutMs: OPEN_TIMEOUT_MS,
     closeTimeoutMs: CLOSE_TIMEOUT_MS,
     pollMs: POLL_MS,
+    tickMs: TICK_MS,
+    say: (line) => console.log(line),
     now: () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
     westAt: gitWestAt(repoRoot()),
     otherCheckouts: gitOtherCheckouts(repoRoot()),
@@ -3533,6 +4586,14 @@ export async function run(args: readonly string[], place: Place): Promise<RunRes
     switch (command.kind) {
       case "flash":
         return { exitCode: 0, out: describeRow(await flash(command, place), place, "flashed"), err: [] };
+      case "both": {
+        const [left, right] = await flashBoth(command, place);
+        return {
+          exitCode: 0,
+          out: [...describeRow(left, place, "flashed"), ...describeRow(right, place, "flashed")],
+          err: [],
+        };
+      }
       case "already-flashed":
         return { exitCode: 0, out: describeRow(recordFlash(command, place), place, "recorded"), err: [] };
       case "status": {
