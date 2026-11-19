@@ -1818,8 +1818,10 @@ export interface Tree {
  * leaves a file for each half. The run stops when a name stands outside both
  * lists of the scope.
  *
- * The run reads the build matrix of each ZMK keyboard before it makes the
- * worktree and before any build. So a wrong `--root` stops the run at once.
+ * A wrong `--root` stops the run at once, because the first step of the run
+ * is a check for `vial-qmk/.git` in that directory. The run reads the build
+ * matrix of each ZMK keyboard from the repository of this script, before it
+ * makes the worktree and before any build.
  *
  * @param repository The directory that holds `build.yaml`: the repository of
  *   this script.
