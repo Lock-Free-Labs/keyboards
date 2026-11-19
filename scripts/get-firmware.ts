@@ -80,11 +80,48 @@ import { fileURLToPath } from "node:url";
 // What a firmware directory holds
 // ---------------------------------------------------------------------------
 
-/** The three files of one green build, under the names that this script writes. */
-export const FIRMWARE_NAMES = ["sofle_left", "sofle_right", "settings_reset"] as const;
+/** The keyboard with the wireless Corne firmware. */
+export const CORNE = "corne" as const;
 
-/** One of the three names above. */
-export type FirmwareName = (typeof FIRMWARE_NAMES)[number];
+/** The keyboard with the wireless Sofle firmware. */
+export const SOFLE = "sofle" as const;
+
+/** Every keyboard that this script knows. The first argument names one of them. */
+export const KEYBOARDS = [CORNE, SOFLE] as const;
+
+/** One of the keyboards above. */
+export type Keyboard = (typeof KEYBOARDS)[number];
+
+/** The name of the file that erases the settings. Both keyboards share it. */
+export const SETTINGS_RESET = "settings_reset" as const;
+
+/** The three names that this script writes for the keyboard `K`. */
+export type FirmwareNamesOf<K extends Keyboard> = `${K}_left` | `${K}_right` | typeof SETTINGS_RESET;
+
+/** One of the names of any keyboard. */
+export type FirmwareName = FirmwareNamesOf<Keyboard>;
+
+/**
+ * Give the three names of the files that this script writes for one keyboard.
+ *
+ * @param keyboard The keyboard.
+ * @returns The left half, the right half, and the settings reset.
+ */
+export function firmwareNames<K extends Keyboard>(
+  keyboard: K,
+): readonly [`${K}_left`, `${K}_right`, typeof SETTINGS_RESET] {
+  void keyboard;
+  return ["sofle_left", "sofle_right", SETTINGS_RESET] as unknown as readonly [
+    `${K}_left`,
+    `${K}_right`,
+    typeof SETTINGS_RESET,
+  ];
+}
+
+/** Every name of every keyboard, each name once. */
+export const ALL_FIRMWARE_NAMES: readonly FirmwareName[] = [
+  ...new Set(KEYBOARDS.flatMap((keyboard) => firmwareNames(keyboard))),
+];
 
 /**
  * Where each file goes. The manifest prints this table beside the files.
@@ -94,13 +131,29 @@ export type FirmwareName = (typeof FIRMWARE_NAMES)[number];
  * `NOTES.md` names the changes that act on the left half.
  */
 export const FLASH_TARGET: Record<FirmwareName, string> = {
+  corne_left: "The left half",
+  corne_right: "The right half",
   sofle_left: "The left half, only for a change that acts on the left half",
   sofle_right: "The right half",
   settings_reset: "Nothing, for a firmware change. It erases every pairing.",
 };
 
+/** The directory that holds the firmware of every keyboard, under the root of the repository. */
+export const FIRMWARE_ROOT = "firmware";
+
 /** The directory that holds every build, under the root of the repository. */
 export const FIRMWARE_DIR = "firmware";
+
+/**
+ * Name the directory that holds every build of one keyboard.
+ *
+ * @param keyboard The keyboard.
+ * @returns The path under the root of the repository.
+ */
+export function firmwareDir(keyboard: Keyboard): string {
+  void keyboard;
+  return FIRMWARE_ROOT;
+}
 
 /** The link beside the build directories that points at the newest one. */
 export const LATEST_LINK = "latest";
@@ -214,7 +267,8 @@ export const FIRMWARE_ARTIFACT = "firmware";
  * @param facts The jobs and the artifacts of one run.
  * @returns `usable` when the run holds firmware to download, or the reason.
  */
-export function judge(facts: RunFacts): Verdict {
+export function judge(facts: RunFacts, keyboard: Keyboard): Verdict {
+  void keyboard;
   const build = facts.jobs.filter((job) => job.name.startsWith(BUILD_JOB_PREFIX));
   if (build.length === 0) return "no build job";
   if (build.some((job) => job.conclusion !== null && job.conclusion !== "success")) {
@@ -269,9 +323,10 @@ export function judgeEvent(event: string): Verdict | null {
  *
  * @param runs The runs to consider, in any order.
  * @param look A function that gives the jobs and the artifacts of one run.
+ * @param keyboard The keyboard whose firmware the search wants.
  * @returns The winner, or a null winner, and the reason for every run above it.
  */
-export function search(runs: readonly Run[], look: (run: Run) => RunFacts): Search {
+export function search(runs: readonly Run[], look: (run: Run) => RunFacts, keyboard: Keyboard): Search {
   const order = [...runs].sort((left, right) => {
     if (left.createdAt !== right.createdAt) return left.createdAt < right.createdAt ? 1 : -1;
     return right.databaseId - left.databaseId;
@@ -285,7 +340,7 @@ export function search(runs: readonly Run[], look: (run: Run) => RunFacts): Sear
       continue;
     }
     const facts = look(candidate);
-    const verdict = judge(facts);
+    const verdict = judge(facts, keyboard);
     if (verdict !== "usable") {
       skipped.push({ run: candidate, verdict });
       continue;
@@ -323,7 +378,7 @@ export function shieldOf(fileName: string): string {
 
 /** Tell whether a shield is one of the three names that this script writes. */
 function isFirmwareName(value: string): value is FirmwareName {
-  return (FIRMWARE_NAMES as readonly string[]).includes(value);
+  return (ALL_FIRMWARE_NAMES as readonly string[]).includes(value);
 }
 
 /**
@@ -338,7 +393,11 @@ function isFirmwareName(value: string): value is FirmwareName {
  * @returns The original file name of each of the three firmware names.
  * @throws If a file is unknown, if a name arrives twice, or if one is missing.
  */
-export function mapFirmware(fileNames: readonly string[]): Record<FirmwareName, string> {
+export function mapFirmware<K extends Keyboard>(
+  fileNames: readonly string[],
+  keyboard: K,
+): Record<FirmwareNamesOf<K>, string> {
+  void keyboard;
   const found = new Map<FirmwareName, string>();
 
   for (const fileName of fileNames) {
@@ -348,7 +407,7 @@ export function mapFirmware(fileNames: readonly string[]): Record<FirmwareName, 
     const shield = shieldOf(fileName);
     if (!isFirmwareName(shield)) {
       throw new Error(
-        `the artifact holds ${fileName}, and ${shield} is none of ${FIRMWARE_NAMES.join(", ")}`,
+        `the artifact holds ${fileName}, and ${shield} is none of ${ALL_FIRMWARE_NAMES.join(", ")}`,
       );
     }
     const already = found.get(shield);
@@ -359,12 +418,12 @@ export function mapFirmware(fileNames: readonly string[]): Record<FirmwareName, 
   }
 
   const mapped = {} as Record<FirmwareName, string>;
-  for (const name of FIRMWARE_NAMES) {
+  for (const name of firmwareNames(SOFLE)) {
     const original = found.get(name);
     if (original === undefined) throw new Error(`the artifact holds no ${name} file`);
     mapped[name] = original;
   }
-  return mapped;
+  return mapped as Record<FirmwareNamesOf<K>, string>;
 }
 
 // ---------------------------------------------------------------------------
@@ -655,11 +714,11 @@ function uncell(value: string): string {
  * @param name The name, without the `.uf2` suffix.
  * @param table The name of the table, for the error message.
  * @returns The same name, as a firmware name.
- * @throws Error When the name is none of `FIRMWARE_NAMES`.
+ * @throws Error When the name is none of `ALL_FIRMWARE_NAMES`.
  */
 function firmwareName(name: string, table: string): FirmwareName {
   if (!isFirmwareName(name)) {
-    throw new Error(`the ${table} table holds ${name}.uf2, and that is none of ${FIRMWARE_NAMES.join(", ")}`);
+    throw new Error(`the ${table} table holds ${name}.uf2, and that is none of ${ALL_FIRMWARE_NAMES.join(", ")}`);
   }
   return name;
 }
@@ -1082,6 +1141,10 @@ const LEFT_FILE = "sofle_left-nice_nano_v2-zmk.uf2";
 const RIGHT_FILE = "sofle_right-nice_nano_v2-zmk.uf2";
 const RESET_FILE = "settings_reset-nice_nano_v2-zmk.uf2";
 const REAL_FILES = [LEFT_FILE, RIGHT_FILE, RESET_FILE];
+const CORNE_LEFT_FILE = "corne_left-nice_nano_v2-zmk.uf2";
+const CORNE_RIGHT_FILE = "corne_right-nice_nano_v2-zmk.uf2";
+/** The archive of both keyboards: five files, with one settings reset. */
+const V03_ARCHIVE = [CORNE_LEFT_FILE, CORNE_RIGHT_FILE, LEFT_FILE, RIGHT_FILE, RESET_FILE];
 // The vendor built the left half with displays, so its left file carries two
 // more shields, each behind a space.
 const VENDOR_LEFT_FILE = "sofle_left nice_view_adapter nice_view-nice_nano_v2-zmk.uf2";
@@ -1092,6 +1155,11 @@ const MAIN_LEFT_FILE = "sofle_left-nice_nano@2.0.0__zmk-zmk.uf2";
 const MAIN_RIGHT_FILE = "sofle_right-nice_nano@2.0.0__zmk-zmk.uf2";
 const MAIN_RESET_FILE = "settings_reset-nice_nano@2.0.0__zmk-zmk.uf2";
 const MAIN_FILES = [MAIN_LEFT_FILE, MAIN_RIGHT_FILE, MAIN_RESET_FILE];
+// ZMK `main` writes the two Corne halves with extra shields behind a space.
+const MAIN_CORNE_LEFT_FILE = "corne_left nice_view_adapter nice_view-nice_nano@2.0.0__zmk-zmk.uf2";
+const MAIN_CORNE_RIGHT_FILE = "corne_right nice_view_adapter nice_view-nice_nano@2.0.0__zmk-zmk.uf2";
+/** The archive of both keyboards on ZMK `main`: five files, with one settings reset. */
+const MAIN_ARCHIVE = [MAIN_CORNE_LEFT_FILE, MAIN_CORNE_RIGHT_FILE, ...MAIN_FILES];
 
 const FULL_SHA = "6ff5669bd389c96a53150e1c41b62aa1155d382f";
 const OTHER_SHA = "8db18824ab19ed4febf10787d38e229eae3aa764";
@@ -1135,25 +1203,21 @@ const MAIN_GREEN_JOBS: readonly Job[] = [
   { name: "build / Fetch Build Keyboards", conclusion: "success" },
   { name: "build / Build (nice_nano@2.0.0//zmk, sofle_right)", conclusion: "success" },
   { name: MAIN_LEFT_JOB, conclusion: "success" },
+  { name: "build / Build (nice_nano@2.0.0//zmk, corne_left nice_view_adapter nice_view, studio-rpc-usb-uart)", conclusion: "success" },
+  { name: "build / Build (nice_nano@2.0.0//zmk, corne_right nice_view_adapter nice_view)", conclusion: "success" },
   { name: "build / Build (nice_nano@2.0.0//zmk, settings_reset)", conclusion: "success" },
   { name: "build / Merge Output Artifacts", conclusion: "success" },
 ];
 
-/** The jobs of one run, and the name that ZMK wrote for each short name. */
+/** The jobs of one run, and the name of each file that ZMK wrote into the archive. */
 interface StagedBuild {
   readonly jobs: readonly Job[];
-  readonly files: Readonly<Record<FirmwareName, string>>;
+  readonly files: readonly string[];
 }
 
-const V03_BUILD: StagedBuild = {
-  jobs: GREEN_JOBS,
-  files: { sofle_left: LEFT_FILE, sofle_right: RIGHT_FILE, settings_reset: RESET_FILE },
-};
+const V03_BUILD: StagedBuild = { jobs: GREEN_JOBS, files: V03_ARCHIVE };
 
-const MAIN_BUILD: StagedBuild = {
-  jobs: MAIN_GREEN_JOBS,
-  files: { sofle_left: MAIN_LEFT_FILE, sofle_right: MAIN_RIGHT_FILE, settings_reset: MAIN_RESET_FILE },
-};
+const MAIN_BUILD: StagedBuild = { jobs: MAIN_GREEN_JOBS, files: MAIN_ARCHIVE };
 
 function tempRoot(): string {
   return mkdtempSync(join(tmpdir(), scratchName("get-firmware-test") + "-"));
@@ -1175,8 +1239,10 @@ interface ToolRun {
   readonly stderr: string;
   /** One line for each call of `git` or `gh`, with the tool name first. */
   readonly calls: readonly string[];
-  /** The `firmware` directory of the fake checkout. */
+  /** The directory of the keyboard, `firmware/<keyboard>`, in the fake checkout. */
   readonly firmware: string;
+  /** The temporary directory that holds the fake checkout. */
+  readonly base: string;
 }
 
 /** The shim `git`. It answers the four questions that the tool asks, and no more. */
@@ -1225,11 +1291,18 @@ const STAGED_BUILD = "2026-09-30-6ff5669";
  * points git at a repository that `cwd` does not name. The shim `git` answers
  * for a checkout in a temporary directory, so the firmware lands there.
  *
- * @param args The command line after the name of the script.
+ * @param keyboard The keyboard that the command line names first.
+ * @param args The command line after the keyboard.
  * @param stage What the shim `git` says about the checkout.
+ * @param options Set `keyboardArgument` to false to leave the keyboard out of the command line.
  * @returns The exit code, the error output, every call, and the firmware path.
  */
-function runTool(args: readonly string[], stage: Stage): ToolRun {
+function runTool(
+  keyboard: Keyboard,
+  args: readonly string[],
+  stage: Stage,
+  options: { readonly keyboardArgument: boolean } = { keyboardArgument: true },
+): ToolRun {
   const base = tempRoot();
   const checkout = join(base, "checkout");
   const bin = join(base, "bin");
@@ -1268,9 +1341,8 @@ function runTool(args: readonly string[], stage: Stage): ToolRun {
     }),
   );
   writeFileSync(join(fixtures, "message.txt"), "feat: port the wired Sofle keymap\n\nThe body.\n");
-  writeFileSync(join(fixtures, "artifact", build.files.sofle_left), "left");
-  writeFileSync(join(fixtures, "artifact", build.files.sofle_right), "right");
-  writeFileSync(join(fixtures, "artifact", build.files.settings_reset), "reset");
+  // Each file holds the short name of its shield, so a test can tell which file arrived.
+  for (const file of build.files) writeFileSync(join(fixtures, "artifact", file), shieldOf(file));
 
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
@@ -1283,13 +1355,13 @@ function runTool(args: readonly string[], stage: Stage): ToolRun {
   env.SHIM_HEAD = FULL_SHA;
   env.SHIM_BRANCH = stage.branch;
 
-  const done = spawnSync("npx", ["--yes", "tsx", fileURLToPath(import.meta.url), ...args], {
+  const done = spawnSync("npx", ["--yes", "tsx", fileURLToPath(import.meta.url), ...(options.keyboardArgument ? [keyboard] : []), ...args], {
     cwd: checkout,
     encoding: "utf8",
     env,
   });
   const calls = existsSync(log) ? readFileSync(log, "utf8").split("\n").filter((line) => line !== "") : [];
-  return { status: done.status, stderr: done.stderr ?? "", calls, firmware: join(checkout, FIRMWARE_DIR) };
+  return { status: done.status, stderr: done.stderr ?? "", calls, firmware: join(checkout, firmwareDir(keyboard)), base };
 }
 
 /** The `gh run list` call of one run, or a failure that names every call. */
@@ -1301,15 +1373,25 @@ function runListCall(result: ToolRun): string {
 
 /** Remove the temporary directory of one run of `runTool`. */
 function dropToolRun(result: ToolRun): void {
-  rmSync(dirname(dirname(result.firmware)), { recursive: true, force: true });
+  rmSync(result.base, { recursive: true, force: true });
+}
+
+/** Judge a run for the Sofle, which most of the cases below use. */
+function judgeSofle(facts: RunFacts): Verdict {
+  return judge(facts, SOFLE);
+}
+
+/** Search for the Sofle, which most of the cases below use. */
+function searchSofle(runs: readonly Run[], look: (run: Run) => RunFacts): Search {
+  return search(runs, look, SOFLE);
 }
 
 function selfTest(): void {
   // --- judge ---------------------------------------------------------------
-  assert.equal(judge({ jobs: GREEN_JOBS, artifacts: [artifact()] }), "usable", "a green build is usable");
+  assert.equal(judgeSofle({ jobs: GREEN_JOBS, artifacts: [artifact()] }), "usable", "a green build is usable");
 
   assert.equal(
-    judge({
+    judgeSofle({
       jobs: [{ name: "Simplified Technical English", conclusion: "failure" }, ...GREEN_JOBS],
       artifacts: [artifact()],
     }),
@@ -1318,7 +1400,7 @@ function selfTest(): void {
   );
 
   assert.equal(
-    judge({
+    judgeSofle({
       jobs: GREEN_JOBS.map((job) =>
         job.name === "build / Merge Output Artifacts" ? { ...job, conclusion: "failure" } : job,
       ),
@@ -1329,7 +1411,7 @@ function selfTest(): void {
   );
 
   assert.equal(
-    judge({
+    judgeSofle({
       jobs: GREEN_JOBS.map((job) =>
         job.name === "build / Merge Output Artifacts" ? { ...job, conclusion: null } : job,
       ),
@@ -1340,7 +1422,7 @@ function selfTest(): void {
   );
 
   assert.equal(
-    judge({
+    judgeSofle({
       jobs: [
         { name: "build / Fetch Build Keyboards", conclusion: "success" },
         { name: "build / Build (nice_nano_v2, settings_reset)", conclusion: "failure" },
@@ -1355,12 +1437,12 @@ function selfTest(): void {
   // On ZMK `main`, the board in the name of each build job holds `//`. Only
   // the prefix makes a build job, so the rest of the name must never matter.
   assert.equal(
-    judge({ jobs: MAIN_GREEN_JOBS, artifacts: [artifact()] }),
+    judgeSofle({ jobs: MAIN_GREEN_JOBS, artifacts: [artifact()] }),
     "usable",
     "a green build of ZMK main is usable",
   );
   assert.equal(
-    judge({
+    judgeSofle({
       jobs: MAIN_GREEN_JOBS.map((job) => (job.name === MAIN_LEFT_JOB ? { ...job, conclusion: "failure" } : job)),
       artifacts: [artifact()],
     }),
@@ -1369,25 +1451,25 @@ function selfTest(): void {
   );
 
   assert.equal(
-    judge({ jobs: [{ name: "Keymap art", conclusion: "success" }], artifacts: [artifact()] }),
+    judgeSofle({ jobs: [{ name: "Keymap art", conclusion: "success" }], artifacts: [artifact()] }),
     "no build job",
     "a run without a build job is not usable",
   );
 
   assert.equal(
-    judge({ jobs: GREEN_JOBS, artifacts: [artifact({ name: "keymap-art" })] }),
+    judgeSofle({ jobs: GREEN_JOBS, artifacts: [artifact({ name: "keymap-art" })] }),
     "no firmware artifact",
     "another artifact is not the firmware",
   );
 
   assert.equal(
-    judge({ jobs: GREEN_JOBS, artifacts: [] }),
+    judgeSofle({ jobs: GREEN_JOBS, artifacts: [] }),
     "no firmware artifact",
     "a run with no artifact is not usable",
   );
 
   assert.equal(
-    judge({ jobs: GREEN_JOBS, artifacts: [artifact({ expired: true })] }),
+    judgeSofle({ jobs: GREEN_JOBS, artifacts: [artifact({ expired: true })] }),
     "firmware artifact expired",
     "an expired artifact is not usable",
   );
@@ -1415,7 +1497,7 @@ function selfTest(): void {
     return found;
   };
 
-  const picked = search([oldest, newest, middle], look);
+  const picked = searchSofle([oldest, newest, middle], look);
   assert.ok(picked.choice !== null, "a usable run is found");
   assert.equal(picked.choice.run.databaseId, 2, "the newest usable run wins, whatever the input order");
   assert.equal(picked.choice.artifact.name, FIRMWARE_ARTIFACT, "the firmware artifact comes back");
@@ -1425,21 +1507,21 @@ function selfTest(): void {
     "every run above the winner is named, with its reason",
   );
 
-  const twoArtifacts = search([newest], () => ({
+  const twoArtifacts = searchSofle([newest], () => ({
     jobs: GREEN_JOBS,
     artifacts: [artifact({ id: 1, name: "keymap-art" }), artifact()],
   }));
   assert.ok(twoArtifacts.choice !== null, "another artifact beside the firmware is fine");
   assert.equal(twoArtifacts.choice.artifact.id, 11072116787, "the firmware artifact is the one taken");
 
-  const tie = search([run(10, "2026-08-18T00:02:19Z"), run(11, "2026-08-18T00:02:19Z")], () => ({
+  const tie = searchSofle([run(10, "2026-08-18T00:02:19Z"), run(11, "2026-08-18T00:02:19Z")], () => ({
     jobs: GREEN_JOBS,
     artifacts: [artifact()],
   }));
   assert.ok(tie.choice !== null, "a tie still gives a run");
   assert.equal(tie.choice.run.databaseId, 11, "the higher run id breaks a tie on the timestamp");
 
-  const none = search([newest, middle], () => ({ jobs: GREEN_JOBS, artifacts: [] }));
+  const none = searchSofle([newest, middle], () => ({ jobs: GREEN_JOBS, artifacts: [] }));
   assert.equal(none.choice, null, "no usable run gives no choice");
   assert.deepEqual(
     none.skipped.map((skip) => [skip.run.databaseId, skip.verdict]),
@@ -1450,7 +1532,7 @@ function selfTest(): void {
     "a search that finds nothing still gives the reason for every run it read",
   );
 
-  const empty = search([], () => ({ jobs: [], artifacts: [] }));
+  const empty = searchSofle([], () => ({ jobs: [], artifacts: [] }));
   assert.equal(empty.choice, null, "an empty list gives no choice");
   assert.deepEqual(empty.skipped, [], "an empty list gives no reason");
 
@@ -1459,7 +1541,7 @@ function selfTest(): void {
   const pushRun = run(37030817726, "2026-10-02T15:59:23Z", FULL_SHA, "push");
   const pullRun = run(37030821965, "2026-10-02T15:59:25Z", FULL_SHA, "pull_request");
   const looked: number[] = [];
-  const merged = search([pullRun, pushRun], (candidate) => {
+  const merged = searchSofle([pullRun, pushRun], (candidate) => {
     looked.push(candidate.databaseId);
     return { jobs: GREEN_JOBS, artifacts: [artifact()] };
   });
@@ -1472,13 +1554,13 @@ function selfTest(): void {
   );
   assert.ok(!looked.includes(37030821965), "the tool reads no job and no artifact of a pull_request run");
 
-  const dispatched = search([run(20, "2026-10-02T15:59:23Z", FULL_SHA, "workflow_dispatch")], () => ({
+  const dispatched = searchSofle([run(20, "2026-10-02T15:59:23Z", FULL_SHA, "workflow_dispatch")], () => ({
     jobs: GREEN_JOBS,
     artifacts: [artifact()],
   }));
   assert.ok(dispatched.choice !== null, "a workflow_dispatch run is usable");
 
-  const scheduled = search([run(21, "2026-10-02T15:59:23Z", FULL_SHA, "schedule")], () => ({
+  const scheduled = searchSofle([run(21, "2026-10-02T15:59:23Z", FULL_SHA, "schedule")], () => ({
     jobs: GREEN_JOBS,
     artifacts: [artifact()],
   }));
@@ -1514,32 +1596,166 @@ function selfTest(): void {
   assert.equal(shieldOf(RESET_FILE), "settings_reset", "a shield ends at the first hyphen");
 
   assert.deepEqual(
-    mapFirmware(REAL_FILES),
+    mapFirmware(REAL_FILES, SOFLE),
     { sofle_left: LEFT_FILE, sofle_right: RIGHT_FILE, settings_reset: RESET_FILE },
     "the three real names map onto the three short names",
   );
   assert.deepEqual(
-    mapFirmware([RESET_FILE, LEFT_FILE, RIGHT_FILE]),
+    mapFirmware([RESET_FILE, LEFT_FILE, RIGHT_FILE], SOFLE),
     { sofle_left: LEFT_FILE, sofle_right: RIGHT_FILE, settings_reset: RESET_FILE },
     "the order of the archive does not matter",
   );
 
-  assert.throws(() => mapFirmware([LEFT_FILE, RIGHT_FILE]), /settings_reset/, "a missing file fires");
-  assert.throws(() => mapFirmware([]), /sofle_left/, "an empty archive fires");
+  assert.throws(() => mapFirmware([LEFT_FILE, RIGHT_FILE], SOFLE), /settings_reset/, "a missing file fires");
+  assert.throws(() => mapFirmware([], SOFLE), /sofle_left/, "an empty archive fires");
   assert.throws(
-    () => mapFirmware([...REAL_FILES, "sofle_top-nice_nano_v2-zmk.uf2"]),
+    () => mapFirmware([...REAL_FILES, "sofle_top-nice_nano_v2-zmk.uf2"], SOFLE),
     /sofle_top/,
     "an unknown shield fires, and the message names it",
   );
   assert.throws(
-    () => mapFirmware([...REAL_FILES, VENDOR_LEFT_FILE]),
+    () => mapFirmware([...REAL_FILES, VENDOR_LEFT_FILE], SOFLE),
     /sofle_left/,
     "two files that claim one name fire",
   );
   assert.throws(
-    () => mapFirmware([...REAL_FILES, "sofle_left.hex"]),
+    () => mapFirmware([...REAL_FILES, "sofle_left.hex"], SOFLE),
     /sofle_left\.hex/,
     "a file that is not a uf2 fires",
+  );
+
+  // The archive holds the files of both keyboards. Each keyboard takes its own
+  // three files, and the other files stay where they are.
+  assert.deepEqual(
+    mapFirmware(V03_ARCHIVE, SOFLE),
+    { sofle_left: LEFT_FILE, sofle_right: RIGHT_FILE, settings_reset: RESET_FILE },
+    "the Sofle takes its three files from the archive of both keyboards",
+  );
+  assert.deepEqual(
+    mapFirmware(V03_ARCHIVE, CORNE),
+    { corne_left: CORNE_LEFT_FILE, corne_right: CORNE_RIGHT_FILE, settings_reset: RESET_FILE },
+    "the Corne takes its three files from the archive of both keyboards",
+  );
+  assert.deepEqual(
+    mapFirmware(MAIN_ARCHIVE, CORNE),
+    { corne_left: MAIN_CORNE_LEFT_FILE, corne_right: MAIN_CORNE_RIGHT_FILE, settings_reset: MAIN_RESET_FILE },
+    "the Corne files of ZMK main carry extra shields, and the first space ends the shield",
+  );
+  assert.deepEqual(
+    mapFirmware([CORNE_LEFT_FILE, CORNE_RIGHT_FILE, RESET_FILE], CORNE),
+    { corne_left: CORNE_LEFT_FILE, corne_right: CORNE_RIGHT_FILE, settings_reset: RESET_FILE },
+    "an archive of the three files of one keyboard passes for that keyboard",
+  );
+  assert.deepEqual(
+    mapFirmware(REAL_FILES, SOFLE),
+    mapFirmware([...REAL_FILES, CORNE_LEFT_FILE], SOFLE),
+    "a file of the other keyboard changes nothing",
+  );
+  assert.throws(
+    () => mapFirmware([CORNE_LEFT_FILE, CORNE_RIGHT_FILE, RESET_FILE], SOFLE),
+    /sofle_left/,
+    "an archive with the files of the other keyboard alone fires for this keyboard",
+  );
+  assert.throws(
+    () => mapFirmware([CORNE_LEFT_FILE, LEFT_FILE, RIGHT_FILE, RESET_FILE], CORNE),
+    /corne_right/,
+    "a missing right half of the Corne fires, though the Sofle files stand there",
+  );
+  assert.throws(
+    () => mapFirmware([...V03_ARCHIVE, "pad_left-nice_nano_v2-zmk.uf2"], CORNE),
+    /pad_left/,
+    "a file of no keyboard fires, whichever keyboard asks",
+  );
+  assert.throws(
+    () => mapFirmware([...V03_ARCHIVE, "corne_left nice_view-nice_nano_v2-zmk.uf2"], CORNE),
+    /corne_left/,
+    "two files that claim one name of the Corne fire",
+  );
+
+  // --- the names of each keyboard ------------------------------------------
+  assert.deepEqual(KEYBOARDS, ["corne", "sofle"], "the script knows two keyboards");
+  assert.deepEqual(
+    firmwareNames(CORNE),
+    ["corne_left", "corne_right", "settings_reset"],
+    "the Corne writes three names",
+  );
+  assert.deepEqual(
+    firmwareNames(SOFLE),
+    ["sofle_left", "sofle_right", "settings_reset"],
+    "the Sofle writes three names",
+  );
+  assert.deepEqual(
+    [...ALL_FIRMWARE_NAMES].sort(),
+    ["corne_left", "corne_right", "settings_reset", "sofle_left", "sofle_right"],
+    "the names of all keyboards hold the settings reset once",
+  );
+  assert.equal(firmwareDir(CORNE), "firmware/corne", "the Corne files go under firmware/corne");
+  assert.equal(firmwareDir(SOFLE), "firmware/sofle", "the Sofle files go under firmware/sofle");
+  assert.equal(FIRMWARE_ROOT, "firmware", "the root of the firmware is firmware");
+
+  // --- judge, for each keyboard --------------------------------------------
+  // A build job that names a shield of the other keyboard does not count.
+  const BOTH_JOBS: readonly Job[] = [
+    { name: "build / Fetch Build Keyboards", conclusion: "success" },
+    { name: "build / Build (nice_nano@2.0.0//zmk, corne_left nice_view_adapter nice_view, studio-rpc-usb-uart)", conclusion: "success" },
+    { name: "build / Build (nice_nano@2.0.0//zmk, corne_right nice_view_adapter nice_view)", conclusion: "success" },
+    { name: "build / Build (nice_nano@2.0.0//zmk, sofle_left)", conclusion: "success" },
+    { name: "build / Build (nice_nano@2.0.0//zmk, sofle_right, studio-rpc-usb-uart)", conclusion: "success" },
+    { name: "build / Build (nice_nano@2.0.0//zmk, settings_reset)", conclusion: "success" },
+    { name: "build / Merge Output Artifacts", conclusion: "success" },
+  ];
+  const withJob = (name: string, conclusion: string | null): readonly Job[] =>
+    BOTH_JOBS.map((job) => (job.name.includes(name) ? { ...job, conclusion } : job));
+  const verdictOf = (jobs: readonly Job[], keyboard: Keyboard): Verdict =>
+    judge({ jobs, artifacts: [artifact()] }, keyboard);
+
+  for (const keyboard of KEYBOARDS) {
+    assert.equal(verdictOf(BOTH_JOBS, keyboard), "usable", `a green run is usable for the ${keyboard}`);
+    assert.equal(
+      verdictOf(withJob("settings_reset", "failure"), keyboard),
+      "build not green",
+      `a red settings_reset job stops the ${keyboard}`,
+    );
+    assert.equal(
+      verdictOf(withJob("Fetch Build Keyboards", "failure"), keyboard),
+      "build not green",
+      `a red fetch job stops the ${keyboard}`,
+    );
+    assert.equal(
+      verdictOf(withJob("Merge Output Artifacts", "failure"), keyboard),
+      "build not green",
+      `a red merge job stops the ${keyboard}`,
+    );
+  }
+  assert.equal(
+    verdictOf(withJob("corne_left", "failure"), SOFLE),
+    "usable",
+    "a red build of the Corne does not stop the Sofle",
+  );
+  assert.equal(
+    verdictOf(withJob("corne_right", null), SOFLE),
+    "usable",
+    "a Corne build that still runs does not hold the Sofle",
+  );
+  assert.equal(
+    verdictOf(withJob("sofle_right", "failure"), CORNE),
+    "usable",
+    "a red build of the Sofle does not stop the Corne",
+  );
+  assert.equal(
+    verdictOf(withJob("corne_left", "failure"), CORNE),
+    "build not green",
+    "a red build of the Corne stops the Corne",
+  );
+  assert.equal(
+    verdictOf(withJob("sofle_left", "failure"), SOFLE),
+    "build not green",
+    "a red build of the Sofle stops the Sofle",
+  );
+  assert.equal(
+    verdictOf(withJob("corne_right", null), CORNE),
+    "build still runs",
+    "a Corne build that still runs holds the Corne",
   );
 
   // The shield ends at the first hyphen, so the board after it must never
@@ -1905,21 +2121,48 @@ function selfTest(): void {
   }
 
   // --- parseArgs -----------------------------------------------------------
-  assert.deepEqual(parseArgs([]), { kind: "get", branch: null }, "no option reads the checkout");
-  assert.deepEqual(parseArgs(["--branch", "issue-7"]), { kind: "get", branch: "issue-7" }, "--branch names one");
+  assert.deepEqual(
+    parseArgs(["sofle"]),
+    { kind: "get", keyboard: "sofle", branch: null },
+    "a keyboard with no option reads the checkout",
+  );
+  assert.deepEqual(
+    parseArgs(["corne"]),
+    { kind: "get", keyboard: "corne", branch: null },
+    "the Corne is a keyboard",
+  );
+  assert.deepEqual(
+    parseArgs(["sofle", "--branch", "x"]),
+    { kind: "get", keyboard: "sofle", branch: "x" },
+    "--branch names one",
+  );
+  assert.deepEqual(
+    parseArgs(["--branch", "x", "corne"]),
+    { kind: "get", keyboard: "corne", branch: "x" },
+    "the keyboard can follow the option",
+  );
   assert.deepEqual(parseArgs(["--self-test"]), { kind: "self-test" }, "--self-test runs the tests");
+
+  // The keyboard is required. A run that guesses one flashes the wrong board.
+  assert.throws(() => parseArgs([]), /keyboard/, "no keyboard fires");
+  assert.throws(() => parseArgs(["--branch", "x"]), /keyboard/, "a branch with no keyboard fires");
+  assert.throws(() => parseArgs(["pad"]), /pad/, "an unknown keyboard fires, and the message names it");
+  assert.throws(() => parseArgs(["Sofle"]), /Sofle/, "a keyboard name is exact");
+  assert.throws(() => parseArgs(["sofle", "corne"]), /twice|one keyboard/, "two keyboards fire");
+  assert.throws(() => parseArgs(["sofle", "sofle"]), /twice|one keyboard/, "a keyboard twice fires");
+  assert.throws(() => parseArgs(["sofle", "--self-test"]), /--self-test.*alone/, "--self-test with a keyboard fires");
 
   // An argument that the script cannot read stops the run. A run that skips it
   // gets the firmware of a branch that nobody asked for.
-  assert.throws(() => parseArgs(["--branch"]), /--branch.*no value/, "--branch with nothing after it fires");
-  assert.throws(() => parseArgs(["--branch", ""]), /--branch.*no value/, "an empty branch name fires");
+  assert.throws(() => parseArgs(["sofle", "--branch"]), /--branch.*no value/, "--branch with nothing after it fires");
+  assert.throws(() => parseArgs(["sofle", "--branch", ""]), /--branch.*no value/, "an empty branch name fires");
   assert.throws(
-    () => parseArgs(["--branch", "--self-test"]),
+    () => parseArgs(["sofle", "--branch", "--self-test"]),
     /--branch.*no value/,
     "an option after --branch is not a branch name",
   );
   assert.throws(
-    () => parseArgs(["--branch", "a", "--branch", "b"]),
+    () => parseArgs(["sofle", "--branch", "a", "--branch", "b"]),
     /--branch.*twice/,
     "--branch twice fires, and no branch wins in silence",
   );
@@ -1928,20 +2171,26 @@ function selfTest(): void {
     /--self-test.*alone/,
     "--self-test with another option fires",
   );
-  assert.throws(() => parseArgs(["issue-7"]), /issue-7/, "a word that follows no option fires");
-  assert.throws(() => parseArgs(["--brnach", "a"]), /--brnach/, "a misspelled option fires");
+  assert.throws(() => parseArgs(["sofle", "issue-7"]), /issue-7/, "a word that is no keyboard fires");
+  assert.throws(() => parseArgs(["sofle", "--brnach", "a"]), /--brnach/, "a misspelled option fires");
 
   // --- a whole run, with a shim git and a shim gh -------------------------
   // The branch decides which firmware arrives. The shim git stands on main
   // here, so a pass proves that the option wins over the checkout.
-  const named = runTool(["--branch", "issue-7"], { branch: "main" });
+  const named = runTool(SOFLE, ["--branch", "issue-7"], { branch: "main" });
   try {
     assert.equal(named.status, 0, `a run with --branch gets the firmware: ${named.stderr.trim()}`);
     assert.match(runListCall(named), / --branch issue-7 /, "the branch of the option reaches gh run list");
     const build = join(named.firmware, STAGED_BUILD);
-    assert.equal(readFileSync(join(build, "sofle_left.uf2"), "utf8"), "left", "the left file arrives");
-    assert.equal(readFileSync(join(build, "sofle_right.uf2"), "utf8"), "right", "the right file arrives");
-    assert.equal(readFileSync(join(build, "settings_reset.uf2"), "utf8"), "reset", "the reset file arrives");
+    assert.equal(readFileSync(join(build, "sofle_left.uf2"), "utf8"), "sofle_left", "the left file arrives");
+    assert.equal(readFileSync(join(build, "sofle_right.uf2"), "utf8"), "sofle_right", "the right file arrives");
+    assert.equal(readFileSync(join(build, "settings_reset.uf2"), "utf8"), "settings_reset", "the reset file arrives");
+    assert.deepEqual(
+      readdirSync(build).sort(),
+      [MANIFEST_FILE, "settings_reset.uf2", "sofle_left.uf2", "sofle_right.uf2"],
+      "the Sofle directory holds its three files and the manifest, and no file of the Corne",
+    );
+    assert.ok(named.firmware.endsWith(join("firmware", "sofle")), "the build lands under firmware/sofle");
     assert.ok(existsSync(join(build, MANIFEST_FILE)), "the manifest stands beside the files");
     assert.equal(readlinkSync(join(named.firmware, LATEST_LINK)), STAGED_BUILD, "latest points at the build");
   } finally {
@@ -1950,7 +2199,7 @@ function selfTest(): void {
 
   // With no option, the checkout decides. A person runs the tool in the
   // worktree of the work to flash, and that work is not on main until it merges.
-  const current = runTool([], { branch: "issue-7" });
+  const current = runTool(SOFLE, [], { branch: "issue-7" });
   try {
     assert.equal(current.status, 0, `a run with no option gets the firmware: ${current.stderr.trim()}`);
     assert.match(runListCall(current), / --branch issue-7 /, "the branch of the checkout reaches gh run list");
@@ -1960,19 +2209,23 @@ function selfTest(): void {
 
   // A build of ZMK `main` has other file names and other job names. The same
   // three short files must arrive, and the manifest must keep each ZMK name.
-  const zmkMain = runTool([], { branch: "zmk-main", build: MAIN_BUILD });
+  const zmkMain = runTool(SOFLE, [], { branch: "zmk-main", build: MAIN_BUILD });
   try {
     assert.equal(zmkMain.status, 0, `a run gets a build of ZMK main: ${zmkMain.stderr.trim()}`);
     const build = join(zmkMain.firmware, STAGED_BUILD);
-    assert.equal(readFileSync(join(build, "sofle_left.uf2"), "utf8"), "left", "the left file of ZMK main arrives");
-    assert.equal(readFileSync(join(build, "sofle_right.uf2"), "utf8"), "right", "the right file of ZMK main arrives");
+    assert.equal(readFileSync(join(build, "sofle_left.uf2"), "utf8"), "sofle_left", "the left file of ZMK main arrives");
+    assert.equal(readFileSync(join(build, "sofle_right.uf2"), "utf8"), "sofle_right", "the right file of ZMK main arrives");
     assert.equal(
       readFileSync(join(build, "settings_reset.uf2"), "utf8"),
-      "reset",
+      "settings_reset",
       "the reset file of ZMK main arrives",
     );
     const manifest = readFileSync(join(build, MANIFEST_FILE), "utf8");
-    for (const [name, original] of Object.entries(MAIN_BUILD.files)) {
+    for (const [name, original] of [
+      ["sofle_left", MAIN_LEFT_FILE],
+      ["sofle_right", MAIN_RIGHT_FILE],
+      ["settings_reset", MAIN_RESET_FILE],
+    ]) {
       assert.ok(
         manifest.includes(`| \`${name}.uf2\` | \`${original}\` |`),
         `the manifest keeps ${original}, the name that ZMK main wrote`,
@@ -1982,9 +2235,58 @@ function selfTest(): void {
     dropToolRun(zmkMain);
   }
 
+  // The same archive gives the files of the Corne when the command names the Corne.
+  const corne = runTool(CORNE, [], { branch: "zmk-main", build: MAIN_BUILD });
+  try {
+    assert.equal(corne.status, 0, `a run gets the Corne from the archive of both keyboards: ${corne.stderr.trim()}`);
+    assert.ok(corne.firmware.endsWith(join("firmware", "corne")), "the build lands under firmware/corne");
+    const build = join(corne.firmware, STAGED_BUILD);
+    assert.deepEqual(
+      readdirSync(build).sort(),
+      [MANIFEST_FILE, "corne_left.uf2", "corne_right.uf2", "settings_reset.uf2"],
+      "the Corne directory holds its three files and the manifest, and no file of the Sofle",
+    );
+    assert.equal(readFileSync(join(build, "corne_left.uf2"), "utf8"), "corne_left", "the left file of the Corne arrives");
+    const manifest = readFileSync(join(build, MANIFEST_FILE), "utf8");
+    assert.ok(
+      manifest.includes(`| \`corne_left.uf2\` | \`${MAIN_CORNE_LEFT_FILE}\` |`),
+      "the manifest keeps the name that ZMK main wrote for the left half of the Corne",
+    );
+    assert.equal(readlinkSync(join(corne.firmware, LATEST_LINK)), STAGED_BUILD, "latest points at the build");
+  } finally {
+    dropToolRun(corne);
+  }
+
+  // A red build of the Corne alone does not stop the download of the Sofle.
+  const redCorne = runTool(SOFLE, [], {
+    branch: "zmk-main",
+    build: {
+      jobs: MAIN_GREEN_JOBS.map((job) => (job.name.includes("corne_left") ? { ...job, conclusion: "failure" } : job)),
+      files: MAIN_ARCHIVE,
+    },
+  });
+  try {
+    assert.equal(redCorne.status, 0, `a red Corne build never stops the Sofle: ${redCorne.stderr.trim()}`);
+  } finally {
+    dropToolRun(redCorne);
+  }
+
+  // An archive that lacks a file of the keyboard stops the run, and writes no directory.
+  const noRight = runTool(CORNE, [], {
+    branch: "zmk-main",
+    build: { jobs: MAIN_GREEN_JOBS, files: MAIN_ARCHIVE.filter((file) => !file.startsWith("corne_right")) },
+  });
+  try {
+    assert.equal(noRight.status, 2, "an archive with no right half of the Corne stops the run");
+    assert.match(noRight.stderr, /corne_right/, "the message names the missing file");
+    assert.ok(!existsSync(join(noRight.firmware, STAGED_BUILD)), "no build directory appears");
+  } finally {
+    dropToolRun(noRight);
+  }
+
   // A pull request is open on the branch. Its run is newer than the push run
   // of the same commit, and it builds a merge commit. The push run must win.
-  const withPull = runTool(["--branch", "issue-7"], {
+  const withPull = runTool(SOFLE, ["--branch", "issue-7"], {
     branch: "main",
     runs: [
       run(37030817726, "2026-10-02T15:59:23Z", FULL_SHA, "push"),
@@ -2003,7 +2305,7 @@ function selfTest(): void {
 
   // A detached HEAD names no branch. An empty name must never reach gh, which
   // reads it as no filter and gives the newest run of any branch.
-  const detached = runTool([], { branch: "" });
+  const detached = runTool(SOFLE, [], { branch: "" });
   try {
     assert.equal(detached.status, 2, "a detached HEAD with no option is a question the tool cannot answer");
     assert.match(detached.stderr, /--branch/, "the message names the option that answers it");
@@ -2018,7 +2320,7 @@ function selfTest(): void {
 
   // A branch with no run is the usual answer right after a push, or before the
   // first one. The message says what to do, not only what is missing.
-  const unbuilt = runTool(["--branch", "issue-7"], { branch: "main", runs: [] });
+  const unbuilt = runTool(SOFLE, ["--branch", "issue-7"], { branch: "main", runs: [] });
   try {
     assert.equal(unbuilt.status, 2, "a branch with no run gives no firmware");
     assert.match(unbuilt.stderr, /no run of build\.yml on issue-7/, "the message names the branch");
@@ -2026,6 +2328,16 @@ function selfTest(): void {
     assert.match(unbuilt.stderr, /gh run watch/, "the message names the command that waits for the build");
   } finally {
     dropToolRun(unbuilt);
+  }
+
+  // A run with no keyboard stops with exit 2 and a usage line, and it calls neither git nor gh.
+  const bare = runTool(SOFLE, [], { branch: "main" }, { keyboardArgument: false });
+  try {
+    assert.equal(bare.status, 2, "a run with no keyboard exits 2");
+    assert.match(bare.stderr, /Usage: scripts\/get-firmware\.ts <corne\|sofle>/, "the message holds a usage line");
+    assert.deepEqual(bare.calls, [], "a run with no keyboard calls neither git nor gh");
+  } finally {
+    dropToolRun(bare);
   }
 
   // --- the entry point -----------------------------------------------------
@@ -2104,7 +2416,7 @@ function getFirmware(branchOption: string | null): void {
     );
   }
 
-  const { choice, skipped } = search(runs, (candidate) => runFacts(root, repo, candidate.databaseId));
+  const { choice, skipped } = searchSofle(runs, (candidate) => runFacts(root, repo, candidate.databaseId));
 
   if (choice === null) {
     for (const skip of skipped) console.error(rejectionLine("run", skip));
@@ -2125,7 +2437,7 @@ function getFirmware(branchOption: string | null): void {
     downloadArtifact(root, repo, choice.run.databaseId, scratch);
     const mapped = mapFirmware(readdirSync(scratch));
 
-    const files: readonly FileFact[] = FIRMWARE_NAMES.map((name) => {
+    const files: readonly FileFact[] = firmwareNames(SOFLE).map((name) => {
       const short = join(scratch, `${name}.uf2`);
       renameSync(join(scratch, mapped[name]), short);
       return { name, original: mapped[name], bytes: statSync(short).size, sha256: sha256(short) };
