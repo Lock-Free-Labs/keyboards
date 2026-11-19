@@ -311,15 +311,18 @@ modifiers. Stop the dictation software first.
 
 ## How to go back to the old rules
 
-Two tags of this repository mark the rules before issue
+Four tags of this repository mark the rules before issue
 timmattison/keyboards#35. A tag keeps the rules in git, not a firmware file.
 This repository keeps the builds of the Sofle in `firmware/sofle/`. It keeps no
 build of the Corne, because `firmware/corne/` is not in git, and GitHub keeps
 each build for 90 days only.
 
-The tags `hrm-original` and `hrm-before-split` stand on the history of the
-Sofle. The history of the Corne has the same two points, but this repository
-has no tag for them. Use their commits.
+Each old repository had the two tags `hrm-original` and `hrm-before-split`.
+Issue timmattison/keyboards#38 moved both repositories into this one, and one
+name cannot hold two tags. Thus each tag here starts with the name of its
+keyboard: `corne/hrm-original`, `corne/hrm-before-split`,
+`sofle/hrm-original`, and `sofle/hrm-before-split`. Each one keeps the message
+of its old tag.
 
 | Rules | Description |
 | --- | --- |
@@ -328,10 +331,10 @@ has no tag for them. Use their commits.
 
 | Keyboard | Rules | Commit | ZMK of that commit | A build with these rules |
 | --- | --- | --- | --- | --- |
-| Sofle | `hrm-original` | `e86a645`, the tag `hrm-original` | `zmkfirmware/zmk@5b51501` | `firmware/sofle/2026-10-09-8b50040`, which `firmware/sofle/last-known-good` points at |
-| Sofle | `hrm-before-split` | `1c4ac48`, the tag `hrm-before-split` | `timmattison/zmk@128d801` | `firmware/sofle/2026-10-12-0e6bfa6`. Both halves ran it from 2026-10-12. |
-| Corne | `hrm-original` | `f0b6568` | `main` of `zmkfirmware/zmk`, with no pin | None |
-| Corne | `hrm-before-split` | `c441b27` | `timmattison/zmk@a3df7cd`. [The fork of ZMK](sofle.md#the-fork-of-zmk) tells how the pin works. | None |
+| Sofle | `hrm-original` | `e86a645`, the tag `sofle/hrm-original` | `zmkfirmware/zmk@5b51501` | `firmware/sofle/2026-10-09-8b50040`, which `firmware/sofle/last-known-good` points at |
+| Sofle | `hrm-before-split` | `1c4ac48`, the tag `sofle/hrm-before-split` | `timmattison/zmk@128d801` | `firmware/sofle/2026-10-12-0e6bfa6`. Both halves ran it from 2026-10-12. |
+| Corne | `hrm-original` | `f0b6568`, the tag `corne/hrm-original` | `main` of `zmkfirmware/zmk`, with no pin | None |
+| Corne | `hrm-before-split` | `c441b27`, the tag `corne/hrm-before-split` | `timmattison/zmk@a3df7cd`. [The fork of ZMK](sofle.md#the-fork-of-zmk) tells how the pin works. | None |
 
 Both Sofle builds have the right half as the central half.
 
@@ -362,7 +365,7 @@ To go back to the current rules after a trial:
 
 Do not skip step 1. Without a `--firmware` value, `flash.ts` flashes
 `firmware/sofle/latest`. On 2026-11-19, that link named `2026-10-12-0e6bfa6`,
-the build of `hrm-before-split`, and no build in `firmware/` held the current
+the build of `hrm-before-split`, and no build in `firmware/sofle/` held the current
 rules.
 
 A saved build also holds the keymap of its day. A keymap change after that day
@@ -407,10 +410,11 @@ keyboards. Thus one change moves both keyboards.
      The rules of `hrm-original` gave "?" there. The test
      `hrm-right-gui-same-hand-stays-letters` shows this rule on `K` now.
 
-   `git show hrm-before-split:config/homerow-mods.dtsi` shows the old nodes of
-   the Sofle history, and `git show c441b27:config/homerow-mods.dtsi` shows
-   them for the Corne history. `git show hrm-original:config/sofle.keymap` and
-   `git show f0b6568:config/corne.keymap` show the nodes of `hrm-original`.
+   `git show sofle/hrm-before-split:config/homerow-mods.dtsi` and
+   `git show corne/hrm-before-split:config/homerow-mods.dtsi` show the old
+   nodes of each keyboard. `git show sofle/hrm-original:config/sofle.keymap`
+   and `git show corne/hrm-original:config/corne.keymap` show the nodes of
+   `hrm-original`.
 3. Change the `tests/hrm-*` cases. They hold the current rules, so some of
    them fail. Each case that fails names a behavior that comes back. Each case
    runs on both keyboards, so one change serves both.
