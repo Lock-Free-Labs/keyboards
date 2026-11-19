@@ -566,28 +566,29 @@ words must name a file that stands in this repository. The slash keeps
 `nice_view` and `CorneWireless` out, because a shield and a Bluetooth name hold
 no slash. A backticked word that holds whitespace is a command. Its first word
 is the claim, and only when that word passes the same rules. So
-`./scripts/flash.ts --status` claims `./scripts/flash.ts`, and `git -C vial-qmk
-status` claims nothing, because `git` holds no slash. A backticked word inside a
-relative link is a claim about this repository, because GitHub resolves that
-link against this repository. The claim is the path of the URL, the file that
-GitHub opens, with no `#fragment` and no `?query`. The word is a second claim
-when it names another file. So the link to `scripts/bump-zmk.ts` in the Sofle
-list must open a file beside this README. The script reads an inline link and
-each form of reference. A link with a scheme, a link that starts with `//` or
-`#`, and an empty link leave the word a claim about this repository, as every
-other word of the list is. The `<` keeps `firmware/<date>-<short hash>/` out,
-because the first word of that span is a template and no file carries it. The
-board name `nice_nano@2.0.0//zmk` holds a slash, and the two other marks keep it
-out. The `@` comes before the revision of a board, and a path holds no empty
-segment. A section with no list, and lists with no path of this repository, both
-stop the run. A code span of a list that wraps to the next line stops the run as
-well. A fenced code block holds no claim, because a `#` line or a `- ` line
-inside one is code. So a new backticked word with a slash in a list of those
-sections never goes unchecked. Outside a relative link, a file at the root of
-this repository, such as `build.yaml`, holds no slash, and the script does not
-check it. The link to `notes/corne.md` below the Corne list goes unchecked as
-well, because it stands outside the list. A section that is absent also stops
-the run, so a missing Sofle section never reads as clean.
+`./scripts/flash.ts --status` claims `./scripts/flash.ts`, and
+`git -C vial-qmk status` claims nothing, because `git` holds no slash. A
+backticked word inside a relative link is a claim about this repository, because
+GitHub resolves that link against this repository. The claim is the path of the
+URL, the file that GitHub opens, with no `#fragment` and no `?query`. The word
+is a second claim when it names another file. So the link to
+`scripts/bump-zmk.ts` in the Sofle list must open a file beside this README. The
+script reads an inline link and each form of reference. A link with a scheme, a
+link that starts with `//` or `#`, and an empty link leave the word a claim
+about this repository, as every other word of the list is. The `<` keeps
+`firmware/<date>-<short hash>/` out, because the first word of that span is a
+template and no file carries it. The board name `nice_nano@2.0.0//zmk` holds a
+slash, and the two other marks keep it out. The `@` comes before the revision of
+a board, and a path holds no empty segment. A section with no list, and lists
+with no path of this repository, both stop the run. A code span of a list that
+wraps to the next line stops the run as well. A fenced code block holds no
+claim, because a `#` line or a `- ` line inside one is code. So a new backticked
+word with a slash in a list of those sections never goes unchecked. Outside a
+relative link, a file at the root of this repository, such as `build.yaml`,
+holds no slash, and the script does not check it. The link to `notes/corne.md`
+below the Corne list goes unchecked as well, because it stands outside the list.
+A section that is absent also stops the run, so a missing Sofle section never
+reads as clean.
 
 An argument that the script does not read stops the run with exit code 2, as
 in `keymap-parity.ts`. A misspelled `--branchh main` thus stops the run and
