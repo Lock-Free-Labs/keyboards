@@ -1083,6 +1083,12 @@ export interface Devicetree {
    * writes it. The path is relative to the file that includes it.
    */
   readonly includes: readonly string[];
+  /**
+   * For each entry of `includes`, in the same order, each object-like
+   * `#define` that stands before its `#include` line. The preprocessor gives
+   * an included file these defines and no define that stands after the line.
+   */
+  readonly includeDefines: readonly ReadonlyMap<string, string>[];
 }
 
 /** The words that start each message of the reader, with the line. */
@@ -1219,16 +1225,23 @@ function removeComments(text: string): { text: string; commentLineEnds: Readonly
  *
  * @param source The whole text of the file.
  * @returns The text with blanks in place of each comment and each directive,
- *   so that every line keeps its number, each object-like `#define`, and each
- *   file that a quoted `#include` names.
+ *   so that every line keeps its number, each object-like `#define`, each
+ *   file that a quoted `#include` names, and for each of those files the
+ *   `#define`s that stand before its line.
  * @throws On a `\` at the end of the file, on a block comment with no end, and
  *   on a directive that the reader does not evaluate or support.
  */
-function preprocess(source: string): { text: string; defines: Map<string, string>; includes: string[] } {
+function preprocess(source: string): {
+  text: string;
+  defines: Map<string, string>;
+  includes: string[];
+  includeDefines: Map<string, string>[];
+} {
   const { text, commentLineEnds } = removeComments(joinLines(source.replace(WINDOWS_LINE_END, "\n")));
   const lines = text.split("\n");
   const defines = new Map<string, string>();
   const includes: string[] = [];
+  const includeDefines: Map<string, string>[] = [];
   for (let i = 0; i < lines.length; i += 1) {
     const match = DIRECTIVE_LINE.exec(lines[i]);
     if (match === null || !DIRECTIVES.has(match[1])) continue;
@@ -1241,8 +1254,9 @@ function preprocess(source: string): { text: string; defines: Map<string, string
       lines[i] = "";
     }
     readDirective(match[1], rest, line, defines, includes);
+    if (includes.length > includeDefines.length) includeDefines.push(new Map(defines));
   }
-  return { text: lines.join("\n"), defines, includes };
+  return { text: lines.join("\n"), defines, includes, includeDefines };
 }
 
 /**
@@ -1603,8 +1617,8 @@ function parseBlocks(text: string): DevicetreeNode[] {
  *   expected there. The reader never skips text that it cannot read.
  */
 export function readDevicetree(source: string): Devicetree {
-  const { text, defines, includes } = preprocess(source);
-  return { blocks: parseBlocks(text), defines, includes };
+  const { text, defines, includes, includeDefines } = preprocess(source);
+  return { blocks: parseBlocks(text), defines, includes, includeDefines };
 }
 
 /** What an error calls each kind of value. */
@@ -3582,6 +3596,52 @@ export interface HomeRowNode {
 interface ReadFile {
   readonly path: string;
   readonly tree: Devicetree;
+  /**
+   * Each `#define` that the files on the include chain give before the
+   * `#include` line that leads to this file. `readIncludes` sets it. A file
+   * that nothing includes has none.
+   */
+  readonly inherited?: ReadonlyMap<string, string>;
+}
+
+/**
+ * Stop the run when an included file gives a name a value that differs from
+ * the value that the chain of includes gave it. The reader already refuses a
+ * second value for one name in one file. This is the same rule across files.
+ *
+ * @param inherited Each `#define` that stands before the `#include` line.
+ * @param own Each `#define` of the included file.
+ * @param includer The file that holds the `#include` line.
+ * @param included The included file.
+ * @throws If a name has two values.
+ */
+function refuseSecondValues(
+  inherited: ReadonlyMap<string, string>,
+  own: ReadonlyMap<string, string>,
+  includer: string,
+  included: string,
+): void {
+  for (const [name, value] of own) {
+    const earlier = inherited.get(name);
+    if (earlier !== undefined && earlier !== value) {
+      throw new Error(
+        `#define ${name} has the value "${earlier}" before the #include of ${included} in ${includer}, ` +
+          `and the value "${value}" in that file — nobody can tell which value a use of ${name} means`,
+      );
+    }
+  }
+}
+
+/**
+ * The names that a node of a file can use in a cell: each `#define` of the
+ * file, and each `#define` that the include chain gives before the line that
+ * leads to the file.
+ *
+ * @param file The file that holds the node.
+ * @returns The names and their values.
+ */
+function visibleDefines(file: ReadFile): ReadonlyMap<string, string> {
+  return new Map([...(file.inherited ?? []), ...file.tree.defines]);
 }
 
 /**
@@ -3589,27 +3649,37 @@ interface ReadFile {
  *
  * The preprocessor looks for a quoted file beside the file that includes it,
  * so this function does the same. A file that two files include is read once.
+ * Each file that it reads gets the `#define`s that stand before the `#include`
+ * line that leads to it, as the preprocessor gives them.
  *
  * @param first The file that the walk starts from, already read.
  * @param read Reads a file. The tests pass their own.
  * @returns The first file, then each included file in the order found.
- * @throws If an included file cannot be read, or if it is not devicetree that
- *   the reader can read. The message names the file.
+ * @throws If an included file cannot be read, if it is not devicetree that
+ *   the reader can read, or if it gives a name a second value. The message
+ *   names the file.
  */
 function readIncludes(first: ReadFile, read: (path: string) => string): ReadFile[] {
   const files: ReadFile[] = [];
-  const pending: string[] = [];
+  const pending: { path: string; from: string; defines: ReadonlyMap<string, string> }[] = [];
   const seen = new Set<string>();
   const visit = (file: ReadFile): void => {
     seen.add(file.path);
     files.push(file);
-    pending.push(...file.tree.includes.map((name) => join(dirname(file.path), name)));
+    file.tree.includes.forEach((name, index) => {
+      // The file gives its includes each define that it got, and each define
+      // that stands before the line of the include.
+      const defines = new Map([...(file.inherited ?? []), ...file.tree.includeDefines[index]]);
+      pending.push({ path: join(dirname(file.path), name), from: file.path, defines });
+    });
   };
   visit(first);
   for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
-    if (seen.has(next)) continue;
-    const path = next;
-    visit({ path, tree: readFileTree(path, read) });
+    if (seen.has(next.path)) continue;
+    const { path, from, defines } = next;
+    const tree = readFileTree(path, read);
+    refuseSecondValues(defines, tree.defines, from, path);
+    visit({ path, tree, inherited: defines });
   }
   return files;
 }
@@ -3647,12 +3717,13 @@ function readWithIncludes(path: string, read: (path: string) => string): ReadFil
 /**
  * Turn one cell of a trigger list into key positions.
  *
- * A cell is a number, or the name of an object-like `#define` of its file
- * whose value is numbers or such names. Both wireless keyboards name their
+ * A cell is a number, or the name of an object-like `#define` whose value is
+ * numbers or such names. The `#define` stands in the file of the node, or in a
+ * file on its include chain before the `#include` line that leads to it. Both wireless keyboards name their
  * lists, for example `#define HRM_THUMBS 50 51 52`.
  *
  * @param cell One cell of the property.
- * @param defines Each `#define` of the file that holds the node.
+ * @param defines Each `#define` that the file of the node sees.
  * @param names The names that the expansion passed through, outermost first.
  * @returns The positions, in the order that the cell gives them.
  * @throws If a name has no `#define`, if a `#define` is empty, or if a
@@ -3671,7 +3742,7 @@ function cellPositions(cell: string, defines: ReadonlyMap<string, string>, names
  * Read the trigger positions of a hold-tap node.
  *
  * @param property The `hold-trigger-key-positions` property.
- * @param defines Each `#define` of the file that holds the node.
+ * @param defines Each `#define` that the file of the node sees.
  * @returns The positions, in file order.
  * @throws If a value is not a cell array, or if a cell gives no position.
  */
@@ -3702,7 +3773,7 @@ function oneString(property: DevicetreeProperty): string {
  *
  * @param label The label of the node.
  * @param node The node.
- * @param defines Each `#define` of the file that holds the node.
+ * @param defines Each `#define` that the file of the node sees.
  * @param where The file and the line of the node.
  * @returns What the comparison reads of the node.
  * @throws If the node is not a hold-tap, or if a property that the comparison
@@ -3777,7 +3848,7 @@ export function homeRowNodes(keymapPath: string, read: (path: string) => string)
     refuseMerges(file.tree, placed, { node: `home row mod ${label}` }, files);
     const where = `${file.path} line ${node.line}`;
     return withContext(
-      () => readHomeRowNode(label, node, file.tree.defines, where),
+      () => readHomeRowNode(label, node, visibleDefines(file), where),
       (message) => `${where}: ${label}: ${message}`,
     );
   });
@@ -7497,7 +7568,7 @@ function selfTest(): void {
         [KEYMAP_FIXTURE]: keymapAround(DEFINE_LINES, ""),
         [NODES_FIXTURE]: nodesFile().replace("#define THUMBS 6 7", "#define THUMBS 6 8"),
       }),
-    /#define THUMBS has the value "6 7" before the #include of .*nodes\.dtsi, and the value "6 8" in that file/,
+    /#define THUMBS has the value "6 7" before the #include of .*nodes\.dtsi in .*board\.keymap, and the value "6 8" in that file/,
     "an included file that gives a name a second value stops the run",
   );
   assert.equal(
