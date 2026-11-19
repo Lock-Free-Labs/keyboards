@@ -360,8 +360,8 @@ good `.uf2` file can happen together, and that is correct.
 
 I write the prose in this repository in ASD-STE100 Simplified Technical
 English. Rule 3.4 of that standard approves three modal verbs: `can`, `will`,
-and `must`. `scripts/ste-check.ts` reads every file that git tracks and reports
-each unapproved modal, with its line and its column.
+and `must`. `scripts/ste-check.ts` reads the tracked files of the Corne config
+and reports each unapproved modal, with its line and its column.
 
 | Word | Write this instead |
 | --- | --- |
@@ -373,7 +373,7 @@ each unapproved modal, with its line and its column.
 
 | Command | Result |
 | --- | --- |
-| `./scripts/ste-check.ts --check` | Exit 1 if a tracked file holds one of the five |
+| `./scripts/ste-check.ts --check` | Exit 1 if a file in the list holds one of the five |
 | `./scripts/ste-check.ts --list` | Print every hit, exit 0 |
 | `./scripts/ste-check.ts --self-test` | Run the tests for the tool itself |
 
@@ -385,26 +385,37 @@ fenced code block and a backtick span are both quoted text, so a keycode name
 and a command in this file stay silent. The tool blanks each quoted span in
 place, so every reported column still points at the right character.
 
-`README.md` is out of scope. It came from KeyboardHoarders, as line 3 of this
-file says. The standard covers my prose, not the prose of another author. The
-tool also steps over bytes that are not text, and over an empty file such as
-`boards/shields/.gitkeep`.
+The tool also steps over a symlink, because a symlink is not prose. It steps
+over bytes that are not text, and over an empty file.
 
 The tool tests the closed list of five words and nothing else. It makes no
 judgement about voice, about sentence length, or about the other rules of the
 standard. A text matcher cannot judge those honestly, and a guard that guesses
 is worse than no guard at all.
 
-The file list comes from `git ls-files`. A hardcoded list of directories goes
-blind to a new directory, and a blind guard prints the same word as a clean
-one. The tool stops with an error, and never with a clean report, if the file
-list comes out empty or if a listed file does not open.
+The tool reads a fixed list of pathspecs: the files of the Corne config, at
+their paths in this repository. `CORNE_PATHSPECS` in `scripts/ste-check.ts`
+holds the list. The reason is the decision of issue 38. That issue moved the
+Corne repository into this one, and each tool keeps the files that it read
+before the move. A wider scope is a separate decision. The prose of the Sofle
+and the other files of this repository get no check from this tool.
+
+The list still comes from git. The tool runs
+`git ls-files -z --error-unmatch -- <pathspecs>`, thus a new file under
+`tests/hrm-*` or `tests/keyboards/corne` is in scope with no change to the tool.
+A pathspec that matches no tracked file stops the run with exit code 2, and the
+message names the pathspec. A list that matches nothing never reports a clean
+result. The tool also stops with an error if a listed file does not open.
+
+Each git command of the tool runs with no `GIT_` variable. A git hook exports
+`GIT_DIR` and `GIT_INDEX_FILE`, and either one sends git to another repository.
 
 ### GitHub Actions runs this check too
 
 The `ste` job in `.github/workflows/build.yml` runs `--self-test` and then
 `--check` on every push. The order matters: a broken tool and a real violation
-fail in the same way, so the tool proves itself first.
+fail in the same way, so the tool proves itself first. The job reads the same
+list of files as a run on this machine.
 
 The `build` job does not wait for the `ste` job either. Prose is not firmware.
 
@@ -416,12 +427,12 @@ back. That row is a recovery instruction, and an instruction that names nothing
 helps nobody.
 
 A squash merge gives the merged work a new hash. A citation that I write on a
-branch then names a commit that `master` never holds. That happened twice in
+branch then names a commit that `main` never holds. That happened twice in
 one day. Both times the file kept its confident tone, and both times the hash
 reached nothing.
 
-`scripts/hash-check.ts` reads every tracked Markdown file, finds each hash in a
-backtick span, and asks git three questions about it:
+`scripts/hash-check.ts` reads `notes/corne.md` and `notes/home-row-mods.md`,
+finds each hash in a backtick span, and asks git four questions about it:
 
 | Question | A bad answer means |
 | --- | --- |
@@ -440,20 +451,31 @@ in prose is a lexical thing, and the verdict is a fact about the repository.
 | `./scripts/hash-check.ts --self-test` | Run the tests for the tool itself |
 
 The exit code separates a rotten citation from a broken tool. Exit 1 is prose to
-fix. Exit 2 is the tool, a shallow checkout, or a file that the tool cannot read.
+fix. Exit 2 is the tool, a shallow checkout, a file that the tool cannot read,
+or a pathspec of the list that matches no tracked file.
 
 I proved that `--check` can fail. It found the rotten citation in this file
 before I fixed it, without a fixture and without a hint. The tests also walk all
 four bad answers and confirm that each one keeps its own name, because a guard
 that fails with the wrong reason sends a reader to the wrong fix.
 
-CAUTION: THE TOOL READS TRACKED MARKDOWN ONLY, AND IT ASKS GIT ABOUT THIS
-REPOSITORY. A HASH IN `~/code/keyboards` THAT NAMES A COMMIT HERE GETS NO CHECK.
+The tool reads a fixed list of two files. `NOTES_PATHSPECS` in
+`scripts/hash-check.ts` holds the list. The reason is the decision of issue 38:
+each tool keeps the files that it read before the move, and a wider scope is a
+separate decision. The other notes cite commits of other repositories, such as
+the ZMK fork and vial-qmk, and this repository does not hold those commits. The
+tool lists its files with `git ls-files -z --error-unmatch`, thus a pathspec
+that matches no tracked file stops the run with exit code 2. Its git commands
+run with no `GIT_` variable.
+
+CAUTION: THE TOOL ASKS GIT ABOUT THIS REPOSITORY ONLY. A HASH IN `notes/sofle.md`,
+`README.md`, OR ANOTHER FILE OUTSIDE THE LIST GETS NO CHECK.
 
 ### GitHub Actions runs this check too, and it needs the whole history
 
 The `hashes` job in `.github/workflows/build.yml` runs `--self-test` and then
-`--check` on every push.
+`--check` on every push. The job reads the same two files as a run on this
+machine.
 
 That job sets `fetch-depth: 0` on `actions/checkout`. The default clones one
 commit, and git then answers "no object of that name" for every hash in the
