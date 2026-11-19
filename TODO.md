@@ -6,76 +6,97 @@ gitignored and a reader starts at this file.
 
 ## Turn on Permissive Hold and Chordal Hold on the wired Sofle
 
-Opened 2026-10-08. Open. timmattison/keyboards#11.
+Opened 2026-10-08. Open. Issue timmattison/keyboards#11.
 
-The wireless Sofle and the wireless Corne now give a modifier when a key of
-the other hand goes down and comes up under a home row key, and they have no
-idle rule. The wired Sofle must get the same rules, or the three keyboards
-behave differently. Until then, `./check-parity.sh` reports each home row node
-of both wireless keyboards as different, and exits 1.
+The wireless Sofle and the wireless Corne give Shift when a key of the other
+hand goes down and comes up under `F` or `J`. They give Control, Alt, and GUI
+only after the tapping term, and they have no idle rule. The wired Sofle must
+get the same rules, or the three keyboards behave differently. Until then,
+`./check-parity.sh` reports each home row node of both wireless keyboards as
+different, and exits 1.
 
-`vial-qmk/builddefs/build_vial.mk` already compiles both settings. But
-Chordal Hold reads the hand of each key from the firmware, and the old
-`vial-qmk/keyboards/sofle/rev1/keyboard.json` gives no hand to any key. Then QMK
-guesses the hands from the geometry, and it makes each thumb a key of one hand
-only. The wireless keyboards make each thumb a trigger of both hands. So the
-wired Sofle needs new firmware. The pull request timmattison/vial-qmk#9 gives
-each thumb the hand `*`, and gives each other key the hand of its half. The
-parity check reads that file, and it reports each wrong or missing hand when
-Chordal Hold is on.
+Vial holds one Permissive Hold switch for the whole keyboard. The branch
+`issue-35` of `vial-qmk` defines `PERMISSIVE_HOLD_SHIFT_ONLY` in the
+`config.h` of the `bertotrackpad` keymap. Then the firmware gives the switch to
+the Shift mod-taps only (`quantum/permissive_hold_shift_only.h`, issue
+timmattison/keyboards#35). The QMK test
+`tests/tap_hold_configurations/permissive_hold_shift_only` tests that rule.
+Without this firmware, the Permissive Hold switch gives Alt+M for a fast
+"smile". The `vial` branch also
+gives each thumb the hand `*` for Chordal Hold, and each other key the hand of
+its half. The parity check reads that file, and it reports each wrong or
+missing hand when Chordal Hold is on.
 
-The Sofle defines no `EE_HANDS`. So `./build-my-keyboard.sh sofle` takes no
-side, and it builds one file for both halves. The file is
-`sofle_rev1_bertotrackpad_rp2040_ce.uf2` in the `vial-qmk` directory. The build
-does not flash it.
+The Sofle defines no `EE_HANDS`. So the build takes no side, and it builds one
+file for both halves. The file is `sofle_rev1_bertotrackpad_rp2040_ce.uf2` in
+the `vial-qmk` directory. The build does not flash it.
 
-1. Merge timmattison/vial-qmk#9 into `vial`.
+CAUTION: DO NOT TURN ON PERMISSIVE HOLD BEFORE THE NEW FIRMWARE IS ON BOTH
+HALVES. THE OLD FIRMWARE GIVES PERMISSIVE HOLD TO EACH HOME ROW KEY, AND A
+FAST "SMILE" THEN TYPES ALT+M.
+
+1. Merge the branch `issue-35` of `vial-qmk` into `vial`.
 2. In `vial-qmk`, check out `vial`, and pull.
-3. Run `./build-my-keyboard.sh sofle` in `vial-qmk`.
-4. Disconnect the left half from the computer.
-5. Put the left half into the bootloader. Hold the `BOOT` button, then connect
+3. Run the QMK test in `vial-qmk`. It must end with "4 tests" passed:
+   `docker run --rm -v "$PWD":/qmk_firmware -w /qmk_firmware ghcr.io/qmk/qmk_cli:latest make test:tap_hold_configurations/permissive_hold_shift_only SKIP_GIT=yes`.
+4. Build the firmware. This Mac has no ARM toolchain on 2026-11-17, so
+   `./build-my-keyboard.sh sofle` stops with "arm-none-eabi-gcc: command not
+   found". Build it in the QMK image instead, from the `vial-qmk` directory:
+   `docker run --rm -v "$PWD":/qmk_firmware -w /qmk_firmware ghcr.io/qmk/qmk_cli:latest make sofle/rev1:bertotrackpad CONVERT_TO=rp2040_ce SKIP_GIT=yes`.
+   The last copy to `/qmk_userspace` fails, and that failure does no harm.
+5. Disconnect the left half from the computer.
+6. Put the left half into the bootloader. Hold the `BOOT` button, then connect
    the half to the computer.
-6. Copy the `.uf2` file to the `RPI-RP2` drive. Wait until the drive goes away.
-7. Do steps 4 to 6 again for the right half. It takes the same file.
-8. Connect the wired Sofle to the computer with USB.
-9. Open the Vial app, and open the QMK Settings tab.
-10. On the tap-hold page, select Permissive Hold and Chordal Hold. Keep Flow
+7. Copy the `.uf2` file to the `RPI-RP2` drive. Wait until the drive goes away.
+8. Do steps 5 to 7 again for the right half. It takes the same file.
+9. Connect the wired Sofle to the computer with USB.
+10. Open the Vial app, and open the QMK Settings tab.
+11. On the tap-hold page, select Permissive Hold and Chordal Hold. Keep Flow
     Tap at 0, and keep the tapping term at 250 ms. Keep Hold On Other Key Press
     and Retro Tapping off.
-11. Save the settings to the keyboard.
-12. Export the layout as `vial/<ISO date>-wired.vil`, for example
-    `vial/2026-10-08-wired.vil`. The parity check reads the newest dated export.
-13. Change the name of the export in the header comment of
+12. Save the settings to the keyboard.
+13. Export the layout as `vial/<ISO date>-wired.vil`, for example
+    `vial/2026-11-20-wired.vil`. The parity check reads the newest dated export.
+14. Change the name of the export in the header comment of
     `zmk-config-sofle/config/sofle.keymap`, and in the "The wired Sofle sets
     this keymap" section of `zmk-config-corne/NOTES.md`.
-14. Commit the export in `vial/`, and push it.
-15. Run `./check-parity.sh`. It must exit 0.
-16. Do the board test of timmattison/keyboards#11 on the wired Sofle. The
-    checklist is in "The board test after a flash" in
-    `zmk-config-corne/NOTES.md`. Record the counts in the issue.
+15. Commit the export in `vial/`, and push it.
+16. Run `./check-parity.sh`. It must exit 0.
+17. Do the board test on the wired Sofle. The checklist is in "The board test
+    after a flash" in `zmk-config-corne/NOTES.md`. Record the counts in issue
+    timmattison/keyboards#11.
 
-## Flash the new home row mods, and do the board tests
+## Flash the split home row mods, and do the board tests
 
-Opened 2026-10-08. Open. timmattison/keyboards#10 and #11.
+Opened 2026-10-08. Changed 2026-11-17. Open. Issues timmattison/keyboards#10,
+#11, and #35.
 
-The `hrm-balanced` branches of `zmk-config-sofle` and `zmk-config-corne` change
-the home row mods. A keyboard keeps its old rules until its flash.
+On 2026-11-17, a fast "smile" typed Alt+M on the wireless Sofle, which had the
+`balanced` rules since its flash of 2026-10-12. The wireless Corne still had
+the old `tap-preferred` rules, and it never typed Alt+M. This was the open
+decision of issue timmattison/keyboards#11. The decision: Shift keeps
+`balanced`, and Control, Alt, and GUI go back to `tap-preferred`, with no idle
+rule. Issue timmattison/keyboards#35 gives the decisions. Four branches named
+`issue-35` make that change: in
+`zmk-config-sofle`, `zmk-config-corne`, `vial-qmk`, and this map. A keyboard
+keeps its old rules until its flash.
 
-1. Both child PRs merged: timmattison/zmk-config-corne#6 and
-   timmattison/zmk-config-sofle#11. Merge timmattison/keyboards#19 next. The
-   branch `hrm-wired-rules` of `zmk-config-sofle` and the branch
-   `hrm-wired-rules` of `zmk-config-corne` change only `NOTES.md`. They
-   describe the check of #19, so they merge with #19.
-2. Flash the right half of the wireless Sofle. If the switch procedure of
-   timmattison/keyboards#15 is not done yet, do it first, as the caution in
-   `README.md` says.
-3. Flash the left half of the wireless Corne.
-4. Do the board checks of each keyboard: "The tests after the flash" in
+1. Merge the four `issue-35` branches together. The parity check of
+   this map needs both wireless keymaps to have the four nodes.
+2. Flash the right half of the wireless Sofle. It is the central half, and the
+   ZMK pin does not move.
+3. Flash the left half of the wireless Corne. The Corne gets the `balanced`
+   Shift for the first time, and its ZMK pin moves to the fork, so flash the
+   right half of the Corne too.
+4. Do the steps of "Turn on Permissive Hold and Chordal Hold on the wired
+   Sofle" above.
+5. Do the board checks of each keyboard: "The tests after the flash" in
    `zmk-config-sofle/NOTES.md`, and "The board test after a flash" in
    `zmk-config-corne/NOTES.md`. Record the counts there.
-5. Use the keyboards for one week. Note each wrong modifier, each "whyf/", and
-   each "l;". If a roll across the hands gives a modifier too often,
-   timmattison/keyboards#11 names the next decision.
+6. Use the keyboards for one week. Note each wrong modifier, each "whyf/", and
+   each "l;". A Shift roll such as "je" to "E" is a known cost of the
+   `balanced` Shift. If it occurs too often, a small `require-prior-idle-ms`
+   on `hsl` and `hsr` alone is the next decision.
 
 ## Confirm the controller of the wired Corne
 
