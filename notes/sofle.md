@@ -1,28 +1,70 @@
 # Notes on this setup
 
-These are my notes, not the vendor ones. `README.md` came from KeyboardHoarders.
-Only its flash lines and its lines about the trackpad gestures are mine. The
-flash lines point to this file. Read this file instead. This file records what
-my wireless Sofle actually is, and why.
+These are my notes, not the vendor ones. The vendor is KeyboardHoarders. This
+file records what my wireless Sofle actually is, and why. The notes of the
+wireless Corne are in [`corne.md`](corne.md). [`home-row-mods.md`](home-row-mods.md)
+holds the home row mods of both keyboards. This repository holds both
+keyboards.
 
-Three parts of `README.md` are wrong for this keyboard:
+The vendor `README.md` is not in this repository. It was wrong in three parts
+for this keyboard:
 
-- The Keymap image shows the vendor layers and the vendor combos. This port
+- The Keymap image showed the vendor layers and the vendor combos. This port
   replaces them. See [The layers](#the-layers). To see the keymap of a
   firmware as an image, see
   [Procedure: see the keymap of a firmware](#procedure-see-the-keymap-of-a-firmware).
-- The trackpad section gives RDY on D0. The vendor confirmed D4 on 2026-09-29.
+- The trackpad section gave RDY on D0. The vendor confirmed D4 on 2026-09-29.
   See [The trackpad](#the-trackpad).
-- The Bluetooth image shows the vendor `ADJUST` layer, with 5 profiles on the
+- The Bluetooth image showed the vendor `ADJUST` layer, with 5 profiles on the
   number row and an `EP TOG` key. This port has 3 profiles on the bottom row of
   `ADJ`, and no `EP TOG` key. See
   [Where the special keys are](#where-the-special-keys-are).
+
+## The upstream of this keyboard
+
+This keyboard started from the vendor config
+[`KeyboardHoarders/Sofle2enc-TPS`](https://github.com/KeyboardHoarders/Sofle2enc-TPS).
+The kept history holds the commits of that config, so a change of the vendor can
+come into this repository.
+
+| Item | Value |
+| --- | --- |
+| Remote | `sofle-upstream` |
+| URL | `https://github.com/KeyboardHoarders/Sofle2enc-TPS.git` |
+| Branch | `main` |
+| Fork point | `2d3502e`, the last vendor commit |
+
+The remote of the old repository was `upstream`. This repository names it
+`sofle-upstream`, so that it can hold the upstream of each keyboard. On
+2026-11-18, the upstream had no commit after `2d3502e`. A clone of this
+repository has no `sofle-upstream` remote, so add it before the first fetch.
+To take a change of the vendor:
+
+1. Run `git remote add sofle-upstream https://github.com/KeyboardHoarders/Sofle2enc-TPS.git`.
+   If `git remote` already lists `sofle-upstream`, skip this step.
+2. Run `git fetch sofle-upstream`.
+3. Run `git log --oneline 2d3502e..sofle-upstream/main` to see the new
+   commits.
+4. To take one change, run `git cherry-pick <commit>`. To take each change after
+   the fork point, run `git merge sofle-upstream/main`. The kept history holds
+   the fork point, so git finds the common ancestor and applies only the newer
+   upstream changes. `config/sofle.keymap` stands at the path of the upstream,
+   so a change of the keymap applies with no move.
+5. Resolve each conflict:
+   - A change to the removed `README.md`: run `git rm README.md`.
+   - A change to `build.yaml`, `config/west.yml`, or
+     `.github/workflows/build.yml`: resolve it by hand. This repository has one
+     of each for both keyboards, and each one holds the entries of the Corne too.
+6. Run `./check-parity.sh`. It must exit 0.
+
+To check the fork point, run `git merge-base HEAD sofle-upstream/main`. The
+output starts with `2d3502e`.
 
 ## Hardware
 
 | Part | What I use |
 | --- | --- |
-| Vendor | KeyboardHoarders. The vendor config is [`KeyboardHoarders/Sofle2enc-TPS`](https://github.com/KeyboardHoarders/Sofle2enc-TPS), and the `upstream` remote points to it. |
+| Vendor | KeyboardHoarders. The vendor config is [`KeyboardHoarders/Sofle2enc-TPS`](https://github.com/KeyboardHoarders/Sofle2enc-TPS), and the `sofle-upstream` remote points to it. |
 | Controller | A nice!nano v2, one in each half. The board target is `nice_nano@2.0.0//zmk` |
 | Display | None. `build.yaml` builds no `nice_view` shield |
 | Shields | `sofle_left` and `sofle_right`, from ZMK `5b51501` |
@@ -198,7 +240,7 @@ of the move are in timmattison/keyboards#9. The table below records them.
 
 | Topic | Decision | Reason |
 | --- | --- | --- |
-| ZMK | Pin `128d801693cd986eeb4b941b6fcf5177c88e41d7`, on `main` of the fork timmattison/zmk | It is `5b51501` (the head of `main` on 2026-10-01, the merge of zmkfirmware/zmk#3110) plus the fix of the hold-tap. A pin keeps a new ZMK commit from changing the firmware with no change in this repository. The modules follow the same rule. The Corne pins `a3df7cd`, which builds the same source. |
+| ZMK | Pin `128d801693cd986eeb4b941b6fcf5177c88e41d7`, on `main` of the fork timmattison/zmk | It is `5b51501` (the head of `main` on 2026-10-01, the merge of zmkfirmware/zmk#3110) plus the fix of the hold-tap. A pin keeps a new ZMK commit from changing the firmware with no change in this repository. The modules follow the same rule. This one pin builds both keyboards. Before the Corne moved into this repository, it pinned `a3df7cd`, which builds the same source. |
 | Zephyr | Keep the branch that ZMK names, `v4.1.0+zmk-fixes`. Record its tip on the day of each build. | An override in `config/west.yml` must copy the import list of `app/west.yml`. Each move of the ZMK pin can make that copy stale. |
 | Workflow | `timmattison/zmk/.github/workflows/build-user-config.yml@128d801…` | The build tools then match the source. The workflow names the same hash as `config/west.yml`. `@main` can change the build with no change here. |
 | Board | `nice_nano@2.0.0//zmk` | It is the Zephyr 4.1 name, and the Corne uses it. `nice_nano_v2` does not resolve on `main`. The revision is written out, so a new default revision cannot build firmware for another controller. |
@@ -242,7 +284,7 @@ hold-tap counts. This is the rule of QMK Chordal Hold. Only hold-taps with
 | Fork | https://github.com/timmattison/zmk, a fork of zmkfirmware/zmk |
 | Pull request | timmattison/zmk#1. On 2026-10-10, it squash-merged into `main` of the fork as `128d801`. GitHub then deleted the branch `hold-trigger-on-release-rollover`. The branch had five commits on `5b51501`: the test commit, the fix, two more test commits, and a record commit. `refs/pull/1/head` of the fork keeps them. |
 | Test commit | `6272b64`, "test(hold-tap): add rollover cases for hold-trigger-on-release" |
-| Fix commit | `a3df7cd`, "fix(hold-tap): count only releases of keys pressed after the hold-tap". The Corne pins it. The tag `corne-zmk-pin` of the fork points at it, so the fork keeps it. |
+| Fix commit | `a3df7cd`, "fix(hold-tap): count only releases of keys pressed after the hold-tap". The Corne pinned it before the move into this repository. The tag `corne-zmk-pin` of the fork points at it, so the fork keeps it. |
 | Later test commits | `ad9dee9` and `1f0a6d3`. They add more rollover cases, and they change only `app/tests/hold-tap`. |
 | Pin | `128d801`. Its tree is the tree of `0f9af6c`, the last head of the branch. It differs from `a3df7cd` only in `app/tests/hold-tap`. |
 
@@ -271,28 +313,29 @@ To move the ZMK pin, do these steps:
 2. Run the ZMK hold-tap tests of the fork (`app/tests/hold-tap`). All must
    pass.
 3. Push `main` of the fork. The new hash is the head of `main`.
-4. Change the hash in `config/west.yml`.
-5. Change the hash in `.github/workflows/build.yml` to the same value.
-6. Push, and wait for a green build.
-7. Run `scripts/firmware-test.ts`. The 5 rollover cases fail when the fix is
+4. Run `./scripts/bump-zmk.ts`. It writes the new hash into `config/west.yml` and
+   into `.github/workflows/build.yml`. Each file then names the same hash.
+5. Push, and wait for a green build.
+6. Run `scripts/firmware-test.ts`. The 5 rollover cases fail when the fix is
    missing.
-8. Read the Zephyr tip in the build log. Add a row to the table above.
-9. Flash both halves. See [Procedure: flash both halves](#procedure-flash-both-halves).
-10. Move the pin of `zmk-config-corne` to the same hash. "The fork of ZMK" in
-    its `NOTES.md` gives the steps.
+7. Read the Zephyr tip in the build log. Add a row to the table above.
+8. Flash both halves. See [Procedure: flash both halves](#procedure-flash-both-halves).
+   The same pin builds the Corne, so flash both halves of the Corne too. See
+   [Procedure: flash the firmware](corne.md#procedure-flash-the-firmware).
 
-`zmk-config-corne` pins the commit `a3df7cd` of `timmattison/zmk`, in
-`config/west.yml` and in its build workflow. `a3df7cd` and `128d801` differ only
-in `app/tests/hold-tap`, so the two pins build the same firmware source. Both
-repositories use the same board name:
+This repository holds one ZMK pin for both keyboards. Before the move into this
+repository, the Corne pinned the commit `a3df7cd` of `timmattison/zmk`.
+`a3df7cd` and `128d801` differ only in `app/tests/hold-tap`, so the two pins
+build the same firmware source. Both keyboards use the same board name:
 
-| Repository | ZMK | Board |
+| Keyboard | ZMK | Board |
 | --- | --- | --- |
-| `zmk-config-sofle` | `timmattison/zmk`, pinned at `128d801` (`5b51501`, the fix of the hold-tap, and its tests) | `nice_nano@2.0.0//zmk` |
-| `zmk-config-corne` | `timmattison/zmk`, pinned at `a3df7cd` (`5b51501` and the fix of the hold-tap) | `nice_nano@2.0.0//zmk` |
+| Sofle | `timmattison/zmk`, pinned at `128d801` (`5b51501`, the fix of the hold-tap, and its tests) | `nice_nano@2.0.0//zmk` |
+| Corne | `timmattison/zmk`, pinned at `128d801` (the same commit) | `nice_nano@2.0.0//zmk` |
 
-The Corne `NOTES.md` explains the Zephyr 4.1 board names. The old name
-`nice_nano_v2` does not build on ZMK `main`.
+[The board name carries a revision and a variant](corne.md#the-board-name-carries-a-revision-and-a-variant)
+explains the Zephyr 4.1 board names. The old name `nice_nano_v2` does not build
+on ZMK `main`.
 
 ## Configuration and the reason for each option
 
@@ -466,7 +509,7 @@ the branch `main` for both modules. The logs of vendor run 35932323567
 `HEAD is now at 91bbe0c Initial commit`. Run 36655846388 of this port fetched
 the same two commits, and so did run 37015940433.
 
-CAUTION: DO NOT PIN THE DRIVER TO `52fcfe5`. ISSUE 4 OF `timmattison/keyboards`
+CAUTION: DO NOT PIN THE DRIVER TO `52fcfe5`. ISSUE 4 OF THIS REPOSITORY
 NAMES THAT HASH, BUT NO VENDOR BUILD USED IT. IT IS THE HEAD OF `master`, THE
 DEFAULT BRANCH OF THE MODULE.
 
@@ -486,9 +529,9 @@ Four layers, defined in `config/sofle.keymap`. To see them as an image, run
 | 2 | `SYM` | Symbols | `.vil` layer 3 | `-`, `+`, `[`, `]`, `_`, `=`, `{`, and `}` on the right hand. All other keys are transparent. |
 | 3 | `ADJ` | System | The Corne `ADJ` | Function keys, Bluetooth, bootloader, Studio unlock |
 
-The `.vil` is `vial/2026-08-14-wired.vil` in `timmattison/keyboards`, the
-keymap of my wired Sofle. Its layer 1 is a Colemak-DH alphabet. No key of the
-wired Sofle reaches it, so this keymap does not carry it.
+The `.vil` is `vial/2026-08-14-wired.vil`, the keymap of my wired Sofle. Its
+layer 1 is a Colemak-DH alphabet. No key of the wired Sofle reaches it, so this
+keymap does not carry it.
 
 The Sofle has no `EXTRA` layer. On the Corne, `EXTRA` holds the mouse move
 keys. Here the trackpad replaces them.
@@ -532,213 +575,19 @@ REACHES `ADJ`.
 ### Home row mods
 
 Four hold-tap behaviors give a modifier on hold and a letter on tap. They live
-in `config/homerow-mods.dtsi`. `sofle.keymap` includes that file, and each
-`tests/hrm-*` case includes it too.
+in `config/homerow-mods.dtsi`, the one file that the wireless Corne uses too.
+The Sofle positions are: the left hand is 0–5, 12–17, 24–29, and 36–42, the
+right hand is 6–11, 18–23, 30–35, and 43–49, and the thumbs are 50–59. 42 and
+43 are the encoder pushes. `config/sofle.keymap` defines them as
+`HRM_LEFT_HAND`, `HRM_RIGHT_HAND`, and `HRM_THUMBS`, and then it includes the
+file.
 
-| Hand | Node | Keys | Flavor |
-| --- | --- | --- | --- |
-| Left | `hml` | `A` = Control, `S` = Alt, `D` = GUI | `tap-preferred` |
-| Left | `hsl` | `F` = Shift | `balanced` |
-| Right | `hsr` | `J` = Shift | `balanced` |
-| Right | `hmr` | `K` = GUI, `L` = Alt, `;` = Control | `tap-preferred` |
-
-The four nodes have the same values, except the flavor and the trigger
-positions.
-
-| Property | Value | Reason |
-| --- | --- | --- |
-| `flavor` of `hsl` and `hsr` | `balanced` | A key that goes down and comes up while `F` or `J` is down makes Shift. Thus `F` held over a tap of `/` gives `?`, even when `F` is down for less than the tapping term. A roll, where the home row key comes up first, stays two letters. |
-| `flavor` of `hml` and `hmr` | `tap-preferred` | Control, Alt, and GUI give their modifier only when the key stays down for the tapping term. A key that goes down and comes up under them does not make a hold. Thus a fast "smile" types "smile", not Alt+M. The next section gives the reason. |
-| `hold-trigger-key-positions` | `hml` and `hsl`: each key of the right hand and each thumb key. `hmr` and `hsr`: each key of the left hand and each thumb key. | Only a key of the other hand or a thumb key makes a hold. A fast sequence on one hand stays letters. A thumb key gives the modifier, so Shift+Space works, and Alt+Backspace works after the tapping term. ZMK takes one list for each node, so each hand has its own nodes. |
-| `hold-trigger-on-release` | On | ZMK reads the trigger position at the first release after the home row key, not at the first press. A second home row key of the same hand is still down at that time, so it does not count. Thus `D`+`F`+`P` gives GUI+Shift+P, and `L`+`;` gives Control+Alt. Only the release of a key that went down after the home row key counts. ZMK `5b51501` also counted a key that went down before it (a roll into the home row key). The fork fixes this: see [The fork of ZMK](#the-fork-of-zmk). Thus "use?" types "use?". |
-| `tapping-term-ms` | 200 | A home row key that stays down for 200 ms gives the modifier, with no other key. |
-| `quick-tap-ms` | 180 | A second press of the same key less than 180 ms after the first press is a tap at once. A hold of it repeats the letter. |
-| Idle rule | None | No `global-quick-tap` and no `require-prior-idle-ms`. [Why the home row mods have no idle rule](#why-the-home-row-mods-have-no-idle-rule) gives the reason. |
-
-The positions of the trigger lists are the Sofle positions: the left hand is
-0–5, 12–17, 24–29, and 36–42, the right hand is 6–11, 18–23, 30–35, and
-43–49, and the thumbs are 50–59. 42 and 43 are the encoder pushes.
-
-`config/homerow-mods.dtsi` of `zmk-config-corne` holds the same four nodes,
-with the Corne positions. Keep the two files the same, except the positions.
-
-The wired Sofle has the same rules after its Vial steps in `TODO.md` of
-timmattison/keyboards. It needs firmware from the `vial` branch of `vial-qmk`
-that holds PR timmattison/vial-qmk#10 (branch `issue-35`), Permissive Hold and
-Chordal Hold on, and no Flow Tap. Vial holds
-one Permissive Hold switch for the whole keyboard. The `bertotrackpad` keymap,
-which the wired Sofle builds, defines `PERMISSIVE_HOLD_SHIFT_ONLY` in its
-`config.h`. Then `get_permissive_hold` gives the switch to the Shift mod-taps
-only (`is_permissive_hold_key` in `quantum/permissive_hold_shift_only.h`). So Shift acts like `hsl` and `hsr`, and Control, Alt,
-and GUI act like `hml` and `hmr`. The parity check knows this rule. See
-[The parity check](#the-parity-check).
-
-The same firmware gives each thumb the hand `*` for Chordal Hold, so each thumb
-key is a trigger of both hands on all three keyboards.
+[Home row mods](home-row-mods.md) gives the rules, the reason for each value,
+the costs, the tests, and the way back to the old rules.
 
 A change of `config/homerow-mods.dtsi` is a keymap change, so flash the
 right half only. A move of the ZMK pin needs a flash of both halves. See
 [Procedure: flash both halves](#procedure-flash-both-halves).
-
-#### Why Shift and the other modifiers have different flavors
-
-Issue timmattison/keyboards#11 gave each home row key the `balanced` flavor, so
-that a fast `J`+`1` types "!". It left one decision open: what to do when a
-roll across the hands gives a modifier too often. On 2026-11-17, a fast "smile"
-typed Alt+M on this keyboard, about once in a few tries. `M` went down and came
-up while `S` was still down, and `balanced` made that a hold. The wireless
-Corne still ran the old `tap-preferred` rules at that time, and it never typed
-Alt+M.
-
-Each fault that issue timmattison/keyboards#11 and issue
-timmattison/keyboards#10 fixed came from Shift or from the idle rule. The Alt+M
-fault came from Control, Alt, and GUI. So each group got the flavor that suits
-it:
-
-- Shift stays `balanced`. "why?", "use?", and a fast "!" still give Shift.
-- Control, Alt, and GUI went back to `tap-preferred`, with no idle rule. They
-  give their modifier only after the 200 ms tapping term, as the old Corne did.
-
-The tests `hrm-alt-over-a-fast-tap-stays-letters` and
-`hrm-right-gui-over-a-fast-tap-stays-letters` hold the new rule.
-`hrm-alt-held-over-a-tap` proves that Alt still works after the tapping term.
-`hrm-right-gui-held-over-a-tap` proves the same for GUI.
-`hrm-shift-over-a-tap` holds the Shift rule.
-
-#### Why the home row mods have no idle rule
-
-Until issue timmattison/keyboards#10, the `hm` node held `global-quick-tap`
-with `quick-tap-ms = <180>`. ZMK reads that deprecated property as
-`require-prior-idle-ms` with the same value. Thus a home row key was a tap at
-once when it came less than 180 ms after the press of another key.
-
-Two things broke on that rule:
-
-- "why?" typed "whyf/". `F` came soon after the `y`, so `F` was a tap, and a
-  hold of `F` repeated the `f`.
-- `L` and `;` held together for Control+Alt typed "l;". Control+Alt starts my
-  dictation software.
-
-The wired Sofle has no idle rule either. Its Flow Tap term, Vial setting 27,
-is 0.
-
-#### The costs of these rules
-
-The first cost: Control, Alt, and GUI need the full 200 ms. A fast Alt+Backspace
-types "s" and Backspace, and a fast Cmd+C with `K` types "kc". Hold the key for 200 ms
-before the other key comes up. The test `hrm-alt-over-a-fast-thumb-stays-letters`
-pins this cost.
-
-The second cost: Shift still gives Shift when a key of the other hand goes down
-and comes up while `F` or `J` is down, also in a fast word. For example, "je"
-with `J` still down when `E` comes up gives "E". A small
-`require-prior-idle-ms` can decrease this, but it brings back "whyf/" for a key
-that comes sooner than its value.
-
-The third cost: NAV puts the arrows, Home, End, and the numbers 1 thru 5 on
-left-hand positions. When such a key comes up less than 200 ms after a
-left-hand home row key goes down, the keyboard types the letter and then the
-key. This is also true with a layer key down. For example, `S`, then NAV, then
-a fast tap of the left arrow gives "s" and the left arrow, not Alt and the left
-arrow. If the arrows move to the right hand, the cost of the arrows goes away,
-but the keymap then no longer matches the wired Sofle. The test
-`hrm-same-hand-arrow-types-the-letter` pins this cost.
-
-The same occurs for `hmr` and `hsr` with the right-hand numbers of NAV, and
-with each key of SYM. SYM puts all of its keys on right-hand positions. For
-example, `K`, then SYM, then a fast tap of `=` gives "k=", not Cmd+= (zoom in).
-
-To get the modifier, hold the home row key for 200 ms before the other key
-comes up. Shift of the other hand gives Shift also when it is down for less
-than 200 ms. Press that home row key before the layer key. On NAV, the home
-row positions type other keys: `J` types 4, and `D` types the up arrow. Thus
-for Shift and an arrow, press `J`, then NAV, then the arrow. For Cmd+= on SYM,
-hold `D`, the Cmd of the left hand, for 200 ms, because the left-hand keys of
-SYM are transparent.
-
-The fourth cost: each thumb key is in both trigger lists, so a thumb key of the
-same half can make a hold. With Shift, this occurs at once: Space with `J`
-gives Shift+Space, and Backspace with `F` gives Shift+Backspace. With Control,
-Alt, and GUI, it occurs only after the 200 ms tapping term. Thus a fast Space
-with `K` types "k" and a space, and Spotlight does not open. A roll, where the
-home row key comes up first, stays a letter and the thumb key. The tests
-`hrm-thumb-gives-the-mod`, `hrm-right-thumb-gives-the-mod`,
-`hrm-shift-thumb-gives-the-mod`, and `hrm-right-gui-thumb-gives-the-mod` pin
-this rule.
-
-[Procedure: run the firmware tests](#procedure-run-the-firmware-tests) names
-the test of each rule.
-
-#### How to go back to the old rules
-
-Two tags of this repository mark the rules before issue
-timmattison/keyboards#35. A tag keeps the rules in git. This repository also
-keeps a build of each in `firmware/`.
-
-| Tag | Commit | Rules | A build with these rules |
-| --- | --- | --- | --- |
-| `hrm-original` | `e86a645` | One `hm` node for all eight keys: `tap-preferred`, `global-quick-tap` with `quick-tap-ms = <180>`, and no trigger positions. ZMK is pinned at `5b51501`. | `firmware/2026-10-09-8b50040`, which `firmware/last-known-good` points at |
-| `hrm-before-split` | `1c4ac48` | `hml` and `hmr` for all eight keys: `balanced`, the trigger lists of each hand, `hold-trigger-on-release`, and no idle rule. ZMK comes from the fork, pinned at `128d801`. | `firmware/2026-10-12-0e6bfa6`. Both halves ran it from 2026-10-12. |
-
-Both builds have the right half as the central half.
-
-**Try the old rules with a saved build.** This way needs no commit, and it
-is the fast way to compare the rules for a day.
-
-- For the rules of `hrm-original`: run `scripts/flash.ts both --firmware
-  firmware/2026-10-09-8b50040`. That build has another ZMK pin, so flash both
-  halves. See [Procedure: flash both halves](#procedure-flash-both-halves).
-- For the rules of `hrm-before-split`: run `scripts/flash.ts right --firmware
-  firmware/2026-10-12-0e6bfa6`. That build has the same ZMK pin as the split
-  rules, so the right half is sufficient.
-
-To go back to the current rules after a trial:
-
-1. Run `./scripts/get-firmware.ts --branch main`. It gets the newest build of
-   `main` and points `firmware/latest` at it.
-2. Run `./scripts/flash.ts both` after a trial of `hrm-original`, because the
-   ZMK pin moves back. Run `./scripts/flash.ts right` after a trial of
-   `hrm-before-split`.
-
-Do not skip step 1. Without a `--firmware` value, `flash.ts` flashes
-`firmware/latest`. On 2026-11-19, that link named `2026-10-12-0e6bfa6`, the
-build of `hrm-before-split`, and no build in `firmware/` held the current
-rules.
-
-A saved build also holds the keymap of its day. A keymap change after that day
-is not in the build.
-
-**Go back to the old rules for good.**
-
-1. Make a worktree from `main`.
-2. Change `config/homerow-mods.dtsi`. Keep the four nodes, the keymap, and the
-   ZMK pin.
-   - For the rules of `hrm-before-split`: set the flavor of `hml` and `hmr` to
-     `"balanced"`.
-   - For the rules of `hrm-original`: set the flavor of each node to
-     `"tap-preferred"`, add `require-prior-idle-ms = <180>;` to each node, and
-     remove `hold-trigger-key-positions` and `hold-trigger-on-release`. ZMK
-     reads the old `global-quick-tap` as `require-prior-idle-ms`.
-   - For a part of the rules: set the flavor of `hsl` and `hsr` to
-     `"tap-preferred"`. Then all eight keys use time alone, and a fast `J`+`1`
-     types "j1" again.
-
-   `git show hrm-before-split:config/homerow-mods.dtsi` and
-   `git show hrm-original:config/sofle.keymap` show the old nodes.
-3. Change the `tests/hrm-*` cases. They hold the current rules, so some of
-   them fail. Each case that fails names a behavior that comes back.
-
-   Change the text that states the current rules too: the header of
-   `config/homerow-mods.dtsi`, and [Home row mods](#home-row-mods) in this
-   file, with its tables and its subsections. For the rules of
-   `hrm-original`, remove the paragraph of the header that forbids
-   `global-quick-tap` and `require-prior-idle-ms`.
-4. Make the same change on the wireless Corne and on the wired Sofle.
-   "How to go back to the old rules" in `zmk-config-corne/NOTES.md` gives the
-   wired steps.
-5. Run `./check-parity.sh` in timmattison/keyboards. It must exit 0.
-6. Flash the right half. A change of `config/homerow-mods.dtsi` alone needs no
-   flash of the left half.
 
 ### The encoders
 
@@ -864,9 +713,10 @@ Before that answer, the vendor repository contradicted itself:
 | `14867ca` "fix 6789 error", 2026-09-23 | D0 (`&gpio0 8`). Its comment says that D4 gave phantom 6/7/8/9 presses. |
 | `2d3502e` "fix pin issue", 2026-09-23 | D4 again. This is the value that the vendor confirmed. |
 
-CAUTION: THE TRACKPAD SECTION OF `README.md` STILL SAYS D0, AND IT SAYS THAT D4
-CANNOT BE USED. THAT TEXT IS OUT OF DATE. `14867ca` CHANGED IT, AND `2d3502e`
-CHANGED THE OVERLAY BACK BUT NOT THE README. TRUST D4.
+CAUTION: THE TRACKPAD SECTION OF THE VENDOR `README.md` SAYS D0, AND IT SAYS
+THAT D4 CANNOT BE USED. THIS REPOSITORY HAS NO COPY OF THAT FILE. THE TEXT IS
+OUT OF DATE. `14867ca` CHANGED IT, AND `2d3502e` CHANGED THE OVERLAY BACK BUT
+NOT THE README. TRUST D4.
 
 The overlay turns on scroll, zoom, single tap, two-finger tap, and
 press-and-hold. It turns on no swipe. See [The swipes are off](#the-swipes-are-off).
@@ -960,21 +810,26 @@ gives the details.
 Do these steps in a checkout of this repository, on the branch to flash. A
 worktree is a checkout too.
 
-1. Push the branch to GitHub. The Actions workflow builds the three files.
+1. Push the branch to GitHub. The `build` job of `.github/workflows/build.yml`,
+   the one workflow of this repository, builds the firmware of both keyboards.
 2. Wait for the build. `gh run watch` shows it, and it stops when the build
    ends. A build takes about 3 to 4 minutes.
-3. Run `./scripts/get-firmware.ts`.
+3. Run `./scripts/get-firmware.ts sofle`.
 4. Read the last line that the tool prints. It states whether this firmware
    holds the commit that the checkout stands on.
 
 | Command | Result |
 | --- | --- |
-| `./scripts/get-firmware.ts` | Get the newest green firmware of the branch of the checkout |
-| `./scripts/get-firmware.ts --branch main` | Get the newest green firmware of `main`, from any checkout |
+| `./scripts/get-firmware.ts sofle` | Get the newest green firmware of the branch of the checkout |
+| `./scripts/get-firmware.ts sofle --branch main` | Get the newest green firmware of `main`, from any checkout |
 | `./scripts/get-firmware.ts --self-test` | Run the tests for the tool itself |
 
-The tool writes the three files into `firmware/<date>-<short hash>/` of the
-checkout, under short names. It points `firmware/latest` at that directory.
+GitHub Actions runs the self-tests of this tool, of `keymap-image.ts`, and of
+`flash.ts` in the `tool-test` job of `.github/workflows/build.yml`. That job runs
+no download and no flash.
+
+The tool writes the three files into `firmware/sofle/<date>-<short hash>/` of the
+checkout, under short names. It points `firmware/sofle/latest` at that directory.
 
 | The tool writes | ZMK wrote | Flash it to |
 | --- | --- | --- |
@@ -1000,31 +855,28 @@ push or of a manual dispatch alone.
 A detached HEAD names no branch, so the tool then needs `--branch`. A branch
 with no run stops the tool, and the message says to push it.
 
-`firmware/latest` is a link, and the tool replaces a link alone. A directory of
+`firmware/sofle/latest` is a link, and the tool replaces a link alone. A directory of
 that name stops the run, because a firmware directory that a person built by
 hand is a thing to keep.
 
-The tool is a copy of `scripts/get-firmware.ts` in `zmk-config-corne`. This
-copy adds three parts:
+One script serves both keyboards. `./scripts/get-firmware.ts corne` gets the
+firmware of the Corne into `firmware/corne/`. See
+[The tool that gets the firmware](corne.md#the-tool-that-gets-the-firmware).
+`scripts/keymap-image.ts` reads each manifest with `parseManifest` of this
+script.
 
-- The branch (`--branch`).
-- The skip of pull request runs (`judgeEvent`).
-- `parseManifest`.
-
-`scripts/keymap-image.ts` reads each manifest with `parseManifest`. A sync from
-the Corne copy must keep it. A fix to a part that both copies share belongs in
-both.
-
-Git tracks none of it. `.gitignore` keeps `firmware/` out.
+Git tracks `firmware/sofle/`, because the flash log names each build that a
+half ran. `.gitignore` keeps `firmware/corne/` out.
 
 Before the first flash, also download the vendor baseline. It lets you go back
 to the vendor keymap:
 
 ```sh
-gh run download 36633652406 -R timmattison/zmk-config-sofle -n firmware -D firmware/2d3502e-vendor
+gh run download 36633652406 -R timmattison/zmk-config-sofle -n firmware -D firmware/sofle/2d3502e-vendor
 ```
 
-GitHub deletes the artifact of that run on 2026-12-28. Nobody knows if its left
+The run belongs to the old repository `timmattison/zmk-config-sofle`, which this
+repository replaced. The command names that repository for this reason. GitHub deletes the artifact of that run on 2026-12-28. Nobody knows if its left
 file is the same file that came on the board. It holds the vendor keymap all
 the same.
 
@@ -1033,17 +885,17 @@ Before the flash of the move to ZMK `main`, also download the `v0.3` build of
 tool takes the newest green run of a branch, and `main` moved past `6ff5669`.
 
 ```sh
-gh run download 36797392166 -R timmattison/zmk-config-sofle -n firmware -D firmware/6ff5669
+gh run download 36797392166 -R timmattison/zmk-config-sofle -n firmware -D firmware/sofle/6ff5669
 ```
 
-The command keeps the file names that ZMK wrote, and it writes no `MANIFEST.md`.
-In a checkout that already holds `firmware/6ff5669/`, skip the command. GitHub
+This run belongs to the old repository too. The command keeps the file names
+that ZMK wrote, and it writes no `MANIFEST.md`. In a checkout that already holds `firmware/sofle/6ff5669/`, skip the command. GitHub
 deletes the artifact of that run on 2026-12-30.
 
 ## Procedure: see the keymap of a firmware
 
 `scripts/keymap-image.ts` shows the keymap of a firmware as an image in the
-terminal. It works for each firmware in `firmware/`, for a `.uf2` file in a
+terminal. It works for each firmware in `firmware/sofle/`, for a `.uf2` file in a
 different directory, and for a commit with no firmware.
 
 1. Open a terminal that shows images, for example iTerm2. `ic` draws the image.
@@ -1053,18 +905,17 @@ different directory, and for a commit with no firmware.
 
 | Command | Result |
 | --- | --- |
-| `./scripts/keymap-image.ts` | The keymap of `firmware/latest` |
-| `./scripts/keymap-image.ts firmware/2026-10-02-c588d45` | The keymap of one firmware directory |
+| `./scripts/keymap-image.ts` | The keymap of `firmware/sofle/latest` |
+| `./scripts/keymap-image.ts firmware/sofle/2026-10-02-c588d45` | The keymap of one firmware directory |
 | `./scripts/keymap-image.ts ~/Downloads/sofle_right.uf2` | The keymap of the `.uf2` file of the central half, in a different directory |
 | `./scripts/keymap-image.ts --commit 6ff5669` | The keymap of a commit, with no firmware |
 | `./scripts/keymap-image.ts --layer NavNum` | One layer only. Give `--layer` one time for each layer. |
 | `./scripts/keymap-image.ts --out keymap.png` | The same image, and keep the PNG |
 | `./scripts/keymap-image.ts --self-test` | Run the tests for the tool itself |
 
-The tool reads the `firmware/` directory and the git history of the checkout
-that holds the tool, not of the current directory. Thus it works from
-`~/code/keyboards` too. A path that you give is relative to the current
-directory.
+The tool reads the `firmware/sofle/` directory and the git history of the checkout
+that holds the tool, not of the current directory. Thus it works from each
+directory. A path that you give is relative to the current directory.
 
 ### How the tool finds the keymap
 
@@ -1078,7 +929,7 @@ commit and with each local file that the keymap includes outside `config/`
 | You give | The tool finds the commit in | The route in the header |
 | --- | --- | --- |
 | `--commit <rev>` | `git rev-parse` | `--commit` |
-| Nothing | `firmware/latest/MANIFEST.md` | `manifest` |
+| Nothing | `firmware/sofle/latest/MANIFEST.md` | `manifest` |
 | A directory with a `MANIFEST.md` | That manifest | `manifest` |
 | A `.uf2` file | The manifest that holds the SHA-256 of the file | `SHA-256` |
 | A directory with no `MANIFEST.md` | The short hash at the start of its name | `directory name` |
@@ -1089,7 +940,7 @@ existed. The name of each one starts with its commit.
 
 A `.uf2` file beside a `MANIFEST.md` must have a SHA-256 that the manifest
 holds. A `.uf2` file in a different directory has no manifest beside it, thus
-the tool finds its SHA-256 in each `firmware/*/MANIFEST.md` of the checkout.
+the tool finds its SHA-256 in each `firmware/sofle/*/MANIFEST.md` of the checkout.
 
 ZMK compiles the keymap into the central half only. Thus a `.uf2` file proves
 a keymap only when it is the file of the central half at its commit. The file
@@ -1127,7 +978,7 @@ It then shows no image:
   also tells you to give that directory.
 - A `MANIFEST.md` does not parse. The message names it. The tool reads a
   manifest in the directory that you give, beside the `.uf2` file, and in
-  `firmware/` for the scan. The scan does not skip a bad manifest.
+  `firmware/sofle/` for the scan. The scan does not skip a bad manifest.
 - The file stands beside a manifest that does not hold its SHA-256. The file
   is not the firmware that the manifest names.
 - The manifests of two commits hold the SHA-256, and the keymaps, or the local
@@ -1211,74 +1062,20 @@ reads no source text. The build cases `tests/sofle-right-radio` and
 configure step compiles nothing, so each devicetree case and each build case
 takes a few seconds.
 
-Each `tests/hrm-*` case is a snapshot case of the home row mods. Each one
-includes `tests/hrm-keymap.dtsi`. That file holds the DEF and NAV layers of
-`config/sofle.keymap`. It sets the mock matrix to 1 row of 60 columns, so the
-column of each mock event is a Sofle key position, and a trigger position
-means the same key as on the keyboard. The snapshots hold the key codes that
-go to the computer, and nothing else.
+Each `tests/hrm-*` case is a snapshot case of the home row mods. Each case
+exists one time, and the script runs it once for each keyboard, the Corne and
+the Sofle. The Sofle key positions come from
+`tests/keyboards/sofle/hrm-keymap.dtsi`. That file holds the DEF and NAV layers
+of `config/sofle.keymap`. It sets the mock matrix to 1 row of 60 columns, so the
+column of each mock event is a Sofle key position. [The tests of the rules](home-row-mods.md#the-tests-of-the-rules)
+gives each case, the proof that each case holds, and how to add a case. Write
+the snapshot of a home row case by hand, from the rule that the case proves,
+and not with `--accept`. A snapshot from a run records a fault as the correct
+answer.
 
-| Case | What it proves |
-| --- | --- |
-| `hrm-shift-over-a-tap` | `F` held over a tap of `/` gives `?`, also when `F` is down for less than the tapping term |
-| `hrm-shift-soon-after-a-letter` | "why?" types "why?", not "whyf/", when `F` comes 80 ms after the `y` |
-| `hrm-right-shift-soon-after-a-letter` | The same rule on `J` |
-| `hrm-chord-soon-after-a-letter` | `L`+`;` 80 ms after a letter gives Control+Alt, not "l;" |
-| `hrm-same-hand-stays-letters` | `F` held over a tap of `E`, on the same hand, gives "fe" |
-| `hrm-right-same-hand-stays-letters` | `J` held over a tap of `/`, on the same hand, gives "j/" |
-| `hrm-right-gui-same-hand-stays-letters` | `K` held for 300 ms over a tap of `/`, on the same hand, that comes up before the tapping term gives "k/" |
-| `hrm-thumb-gives-the-mod` | `S` held for 270 ms over a tap of Backspace gives Alt+Backspace |
-| `hrm-right-thumb-gives-the-mod` | `J` held over a tap of Space gives Shift+Space |
-| `hrm-shift-thumb-gives-the-mod` | `F` held for 100 ms over a tap of Backspace gives Shift+Backspace |
-| `hrm-right-gui-thumb-gives-the-mod` | `K` held for 270 ms over a tap of Space gives GUI+Space |
-| `hrm-two-mods-on-one-hand` | `D` and `F` held for the tapping term over a tap of `P` give GUI+Shift+P |
-| `hrm-right-two-mods-on-one-hand` | `K` and `J` held for the tapping term over a tap of `E` give GUI+Shift+E |
-| `hrm-alt-over-a-fast-tap-stays-letters` | `S` held for 100 ms over a tap of `M` gives "sm", not Alt+M |
-| `hrm-right-gui-over-a-fast-tap-stays-letters` | `K` held for 100 ms over a tap of `E` gives "ke", not GUI+E |
-| `hrm-alt-held-over-a-tap` | `S` held for 250 ms over a tap of `M` that comes before the tapping term gives Alt+M. It is a guard |
-| `hrm-right-gui-held-over-a-tap` | `K` held for 250 ms over a tap of `E` that comes before the tapping term gives GUI+E. It is a guard |
-| `hrm-alt-over-a-fast-thumb-stays-letters` | `S` held for 100 ms over a tap of Backspace gives "s" and Backspace. It pins a known cost |
-| `hrm-rollover-then-shift` | A roll from `E` into `F`, then a tap of `/` inside `F`, gives "e?". The release of `E` does not count as a key tapped inside `F` |
-| `hrm-right-rollover-then-shift` | The same rule on `J`: a roll from `P` into `J`, then a tap of `E`, gives "pE" |
-| `hrm-rollover-then-same-hand-stays-letters` | A roll from `P` into `F`, then a tap of `E` on the same hand, gives "pfe". The rolled `P` does not make `F` a hold |
-| `hrm-right-rollover-then-same-hand-stays-letters` | The same rule on `J`: a roll from `E` into `J`, then a tap of `/`, gives "ej/" |
-| `hrm-rollover-then-held-shift` | A roll from `E` into `F`, a hold of `F` for 400 ms, then a tap of `/`, gives "e?". The roll does not change a long hold |
-| `hrm-roll-stays-letters` | A roll from `F` to `/` gives "f/" |
-| `hrm-tap-again-to-repeat` | A second `F` press 130 ms after the first is a tap at once |
-| `hrm-same-hand-arrow-types-the-letter` | `S` held with NAV, and a tap of the left arrow that comes up 110 ms after `S` goes down, give "s" and the left arrow. It pins a known cost |
-
-Each case failed on the commit before the change that it tests, or it is a
-guard that the comment of its keymap names. A mutation that removed the thumbs
-from the trigger list of `hml` made `hrm-thumb-gives-the-mod` fail. Before the
-split, `J` was on `hmr`, and a mutation that removed the thumbs from the
-trigger list of `hmr` made `hrm-right-thumb-gives-the-mod` fail. The split
-moved `J` to `hsr`, so that case now guards the thumbs of `hsr`.
-The four guards `hrm-right-gui-same-hand-stays-letters`,
-`hrm-right-gui-held-over-a-tap`, `hrm-right-gui-thumb-gives-the-mod`, and
-`hrm-shift-thumb-gives-the-mod` came from the reviews of issue
-timmattison/keyboards#35. Each one targets one mutant: no
-`hold-trigger-key-positions` in `hmr` (GUI+/), no `HRM_LEFT_HAND` in `hmr`
-("ke"), no `HRM_THUMBS` in `hmr` ("k" and a space), and no `HRM_THUMBS` in
-`hsl` ("f" and Backspace).
-The cases `hrm-alt-over-a-fast-tap-stays-letters` and
-`hrm-alt-over-a-fast-thumb-stays-letters` failed on the `balanced` flavor of
-`hml`: "sm" gave Alt+M. A mutation that gave `hmr` the `balanced` flavor made
-`hrm-right-gui-over-a-fast-tap-stays-letters` fail with GUI+E.
-`hrm-alt-held-over-a-tap` is a guard: it passes on both flavors.
-The case `hrm-same-hand-arrow-types-the-letter` pins a cost, not a rule. It
-passed at once. A mutation that removed `hold-trigger-key-positions` from
-`hml` made it fail.
-
-The `tests/hrm-*` cases of `zmk-config-corne` are these cases, file for file.
-Only `tests/hrm-keymap.dtsi` differs, because it holds the positions. Keep the
-cases of the two repositories the same. Name each key of a new case with a
-`POS_` macro of `tests/hrm-keymap.dtsi`, so the case runs on both keyboards.
-Write the snapshot of a home row case by hand, from the rule that the case
-proves, and not with `--accept`. A snapshot from a run records a fault as the
-correct answer.
-
-Run the tests before each flash. Run them again after each move of the ZMK pin
-or of a driver pin in `config/west.yml`. A ZMK change can change what the
+Run the tests before each flash. GitHub Actions runs the same script in the
+`firmware-tests` job of `.github/workflows/build.yml`. Run the tests again
+after each move of the ZMK pin or of a driver pin in `config/west.yml`. A ZMK change can change what the
 listener does with the same overlay, or which value a half gets.
 
 1. Start Docker. Colima works. The tests need the `docker` command.
@@ -1291,7 +1088,8 @@ listener does with the same overlay, or which value a half gets.
    (about 6 GB). It also fills a Docker volume with the west workspace (a few
    GB). Later runs reuse both.
 5. Read the result. Each case prints `PASS: tests/<name>` or
-   `FAILED: tests/<name>`. A last line gives the number of cases that passed.
+   `FAILED: tests/<name>`. A home row case prints `PASS: tests/<name> on <keyboard>`
+   for each keyboard, and each pair counts as one case. A last line gives the number of cases that passed.
    The command exits with 0 when every case passes, and with 1 when one fails.
 6. If a case fails, read the diff above the `FAILED` line. A line that starts
    with `-` is the expected log. A line that starts with `+` is the new log.
@@ -1319,8 +1117,9 @@ listener does with the same overlay, or which value a half gets.
    tests nothing. A failing build case prints each value that differs.
 10. To test the script itself, run `scripts/firmware-test.ts --self-test`.
 
-The name of the Docker volume is `zmk-config-sofle-west-` and 12 hex digits of
-the hash of `config/west.yml`. A new manifest gives a new volume. A volume runs
+The name of the Docker volume is `keyboards-west-` and 12 hex digits of
+the hash of `config/west.yml`. One volume serves both keyboards. A new manifest
+gives a new volume. A volume runs
 `west update` only once, and it keeps the commits of that run. Thus the script
 stops before the first case when a project of `config/west.yml` names a branch,
 a tag, or a short hash. Pin each project to a full commit hash.
@@ -1333,8 +1132,13 @@ commit of that time.
 Old volumes stay on the disk. Each volume holds about 3 GB, and each move of a
 pin adds one.
 
-1. List the volumes with `docker volume ls --filter name=zmk-config-sofle-west-`.
+1. List the volumes with `docker volume ls --filter name=keyboards-west-`.
 2. Remove an old volume with `docker volume rm <name>`.
+
+The volumes of the two old repositories stay on the disk too. The Sofle runner
+made the volumes `zmk-config-sofle-west-` with a hash, and the Corne runner made
+`zmk-config-corne-west`. `docker volume ls` lists them. Remove each one with
+`docker volume rm <name>`, for example `docker volume rm zmk-config-corne-west`.
 
 ## Procedure: the test before the flash
 
@@ -1439,7 +1243,7 @@ See
 | Date | Firmware | Words that are not wemo, of 50 | Verdict |
 | --- | --- | --- | --- |
 | Not done yet | The 2M PHY, before the flash of timmattison/keyboards#20 | Not done yet | Not done yet. Do the test before the flash. |
-| 2026-10-09 | The 1M PHY, `firmware/2026-10-09-8b50040/`, from run 37941628828 | 0. Both legs were between the halves, and they blocked the line of sight. The number of words typed is not recorded. | Pass. No word came out of order, with two legs. The procedure uses one leg. No count before the flash exists, but before the flash one leg changed the order of the keys. |
+| 2026-10-09 | The 1M PHY, `firmware/sofle/2026-10-09-8b50040/`, from run 37941628828 | 0. Both legs were between the halves, and they blocked the line of sight. The number of words typed is not recorded. | Pass. No word came out of order, with two legs. The procedure uses one leg. No count before the flash exists, but before the flash one leg changed the order of the keys. |
 
 Add a row for each test. Keep the old rows.
 
@@ -1531,7 +1335,7 @@ procedure.
    ```
 
    The tool waits for the `NICENANO` drive, copies
-   `firmware/latest/sofle_right.uf2` to it, and waits for the drive to close.
+   `firmware/sofle/latest/sofle_right.uf2` to it, and waits for the drive to close.
    Then it adds a row to [the flash log](#the-flash-log). Each wait shows
    what the tool waits for. See [What the tool shows](#what-the-tool-shows).
    macOS can show a message that the disk did not eject correctly. Ignore it.
@@ -1540,7 +1344,7 @@ procedure.
 
 The computer keeps its pairing.
 
-To flash a build other than `firmware/latest`, add `--firmware` and the name of
+To flash a build other than `firmware/sofle/latest`, add `--firmware` and the name of
 its directory, for example `./scripts/flash.ts right --firmware last-known-good`.
 
 ## Procedure: flash the left half
@@ -1570,7 +1374,7 @@ CONNECT ONE HALF AT A TIME, AND FLASH `sofle_left` TO THE LEFT HALF ONLY.
    ```
 
    The tool waits for the `NICENANO` drive, copies
-   `firmware/latest/sofle_left.uf2` to it, and waits for the drive to close.
+   `firmware/sofle/latest/sofle_left.uf2` to it, and waits for the drive to close.
    Then it adds a row to [the flash log](#the-flash-log). Each wait shows
    what the tool waits for. See [What the tool shows](#what-the-tool-shows).
    Ignore a message that the disk did not eject correctly.
@@ -1589,7 +1393,7 @@ Flash both halves in these cases:
 
 `./scripts/flash.ts both` flashes the left half, then the right half, with the
 files of one build. It finds the build directory one time, at the start. Thus a
-new `firmware/latest` during the run does not change the file of the right
+new `firmware/sofle/latest` during the run does not change the file of the right
 half. The tool never waits for a key press. The `NICENANO` drive of each half
 starts the flash of that half, so no key is necessary while a half is in its
 bootloader.
@@ -1621,7 +1425,7 @@ NAMES.
    ./scripts/flash.ts both
    ```
 
-   To flash a build other than `firmware/latest`, add `--firmware` and the name
+   To flash a build other than `firmware/sofle/latest`, add `--firmware` and the name
    of its directory, for example `./scripts/flash.ts both --firmware last-known-good`.
 4. When the tool tells you, connect the left half to the computer with a USB
    cable. Double-tap the reset button of the left half.
@@ -1746,17 +1550,17 @@ have the same role, and they never connect.
 
 | Build | Directory |
 | --- | --- |
-| `main` at `96964e1` (#5), the last build before the switch | `firmware/2026-10-02-96964e1/` in the main checkout. Run 37062518737 built it. Do not use `./scripts/get-firmware.ts --branch main` for this build. After the switch merges, the newest `main` holds the switch. |
-| ZMK `v0.3` at `6ff5669` | `firmware/6ff5669/`. [Get the firmware](#procedure-get-the-firmware) gives the command that writes it. |
-| The vendor keymap | `firmware/2d3502e-vendor/`. Its left file is `sofle_left nice_view_adapter nice_view-nice_nano_v2-zmk.uf2`. |
+| `main` at `96964e1` (#5), the last build before the switch | `firmware/sofle/2026-10-02-96964e1/` in the main checkout. Run 37062518737 built it. Do not use `./scripts/get-firmware.ts sofle --branch main` for this build. After the switch merges, the newest `main` holds the switch. |
+| ZMK `v0.3` at `6ff5669` | `firmware/sofle/6ff5669/`. [Get the firmware](#procedure-get-the-firmware) gives the command that writes it. |
+| The vendor keymap | `firmware/sofle/2d3502e-vendor/`. Its left file is `sofle_left nice_view_adapter nice_view-nice_nano_v2-zmk.uf2`. |
 
-`firmware/6ff5669/` and `firmware/2d3502e-vendor/` have no `MANIFEST.md`. The
+`firmware/sofle/6ff5669/` and `firmware/sofle/2d3502e-vendor/` have no `MANIFEST.md`. The
 tool finds the file of each half by the start of the name that ZMK wrote, and
 the row says `no manifest` in place of the commit.
 
 ## The flash log
 
-`firmware/flash-log.md` records each flash of each half. Each row gives the UTC
+`firmware/sofle/flash-log.md` records each flash of each half. Each row gives the UTC
 time, the half, the image, the firmware directory, the commit of the build, the
 SHA-256 of the file, and the source of the row. The last row of a half records
 the firmware that the half runs now. The two halves often run different builds,
@@ -1773,7 +1577,7 @@ source `tool` when it flashes the half. It writes a row with the source
 
 `./scripts/flash.ts` adds a row after each flash. It adds each row at the end
 of the table, and it never changes a row. It does not commit the log. Commit
-`firmware/flash-log.md` after each flash.
+`firmware/sofle/flash-log.md` after each flash.
 
 Each checkout of the repository has its own copy of the log. A flash in a
 worktree records its row on the branch of that worktree. The row reaches `main`
@@ -1798,18 +1602,18 @@ It also gives a warning for each of these conditions:
 | A half runs `settings_reset`. That half runs no keymap. | Flash the firmware of that half. |
 | The halves run builds with different ZMK pins. The tool reads the pin from `config/west.yml` at the commit of each build. | Flash both halves from one build. See [Procedure: flash both halves](#procedure-flash-both-halves). "Never run the two halves on different ZMK commits." See [ZMK and Zephyr versions](#zmk-and-zephyr-versions). |
 | The ZMK pin of a half is not known. A build with no manifest names no commit, and a commit that this checkout does not hold gives no `config/west.yml`. | Run `git fetch`, or make sure by hand that both halves run the same ZMK commit. |
-| `firmware/latest` is newer than the build on a half. | Flash that half if it needs the newer build. The left half often runs an older build, and that is correct when the change acts on the right half only. |
-| A half does not run `firmware/last-known-good`. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, move the link to that build. |
+| `firmware/sofle/latest` is newer than the build on a half. | Flash that half if it needs the newer build. The left half often runs an older build, and that is correct when the change acts on the right half only. |
+| A half does not run `firmware/sofle/last-known-good`. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, move the link to that build. |
 | The flash log of a different worktree holds a newer row of a half. The warning names the worktree, its branch, and the row. | Merge that branch, or run `./scripts/flash.ts --status` in that worktree. |
 | The flash log of a different worktree holds a different row of a half, and the times do not tell which flash came last. A date only and a full time on the same day cause this. The warning names the worktree, its branch, and the row. | Find which flash came last. Then merge that branch, or run `./scripts/flash.ts --status` in that worktree. |
 | The flash log of a different worktree does not parse. | Fix that log in its own checkout. See "A flash log line does not parse" in [When the tool stops](#when-the-tool-stops-1). |
 | `--status` cannot list the worktrees of the repository. | Git failed. The message tells why. |
 
-The tool never moves `firmware/last-known-good`. A flash does not prove that a
+The tool never moves `firmware/sofle/last-known-good`. A flash does not prove that a
 build works. The tests after the flash do. Move the link by hand:
 
 ```sh
-ln -sfn 2026-10-09-8b50040 firmware/last-known-good
+ln -sfn 2026-10-09-8b50040 firmware/sofle/last-known-good
 ```
 
 | Exit code | Meaning |
@@ -1831,7 +1635,7 @@ the row is `by hand`:
 
 - Name the half, as for a flash. Add `--settings-reset` for a flash of
   `settings_reset.uf2`.
-- Name the build with `--firmware`. Without it, the tool uses `firmware/latest`.
+- Name the build with `--firmware`. Without it, the tool uses `firmware/sofle/latest`.
 - The time of the row is now. For an earlier flash, add `--flashed-at` with the
   UTC date or time, for example `--flashed-at 2026-10-09` or
   `--flashed-at 2026-10-09T14:30:00Z`. The tool refuses a time in the future,
@@ -1845,7 +1649,7 @@ the half.
 
 The first two rows of the log come from this command, with
 `--flashed-at 2026-10-09`. On 2026-10-09 the owner
-said that the board runs `firmware/last-known-good`, which is
+said that the board runs `firmware/sofle/last-known-good`, which is
 `2026-10-09-8b50040`. The time of that flash is not known, thus the rows give
 the date only.
 
@@ -1857,15 +1661,15 @@ of the left half, the log keeps that row. Each stop exits with code 2.
 
 | Message | Cause | What to do |
 | --- | --- | --- |
-| The file does not agree with its manifest | The SHA-256 of the file differs from the value in `MANIFEST.md`. The file is a firmware of unknown origin. | Do not flash the file. Git tracks `firmware/`, thus `git restore firmware/<directory>` gives back the file of the commit. Else get the firmware again with `./scripts/get-firmware.ts`. |
+| The file does not agree with its manifest | The SHA-256 of the file differs from the value in `MANIFEST.md`. The file is a firmware of unknown origin. | Do not flash the file. Git tracks `firmware/sofle/`, thus `git restore firmware/sofle/<directory>` gives back the file of the commit. Else get the firmware again with `./scripts/get-firmware.ts sofle`. |
 | More than one drive starts with `NICENANO` | Two halves are in the bootloader, or macOS kept an old mount point. macOS gives the second drive a name such as `NICENANO 1`. | Disconnect one half. Look in `/Volumes` for an old `NICENANO` directory. |
 | No drive that starts with `NICENANO` appeared | The half did not open its drive in 60 seconds. | Double-tap the reset button of the half, and run the tool again. |
 | The drive has no `INFO_UF2.TXT` | A directory named `NICENANO` is in `/Volumes`, but it is not an open bootloader drive. | Find the half, double-tap its reset button, and run the tool again. |
 | The drive did not close after the copy | The drive stayed open for 30 seconds after the copy. The half did not take the file. | Double-tap the reset button, and run the tool again. |
 | The copy failed | The write to the drive failed. The half can have taken part of the file. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, add a row with `--already-flashed`. Else flash again. |
-| The half took the file, but the script cannot write the row | The write to `firmware/flash-log.md` failed after the drive closed, for example because the disk is full. The half runs the new firmware. The log does not change, because the tool writes a temporary file and renames it over the log only when the write is complete. | Correct the cause, then run the command that the message gives. It adds the row with `--already-flashed`, the time of the flash, and the source `by hand`. |
-| A flash log line does not parse | A person changed `firmware/flash-log.md` by hand. A merge of two branches can also put the rows of a half out of time order. | Fix the line. Put the rows of each half in time order, or restore the file with git. The tool refuses to flash a half that it cannot record. |
-| The script cannot write the log | `firmware/` does not let the user write, or the log `firmware/flash-log.md` exists and does not let the user write. The tool writes a new log in `firmware/` and renames it over the old one, thus the rename needs a writable `firmware/`. The rename does not need a writable log, but the tool refuses a read-only log, because a read-only log tells that the log must not change. | Make them writable, for example `chmod u+w firmware firmware/flash-log.md`, and run the tool again. |
+| The half took the file, but the script cannot write the row | The write to `firmware/sofle/flash-log.md` failed after the drive closed, for example because the disk is full. The half runs the new firmware. The log does not change, because the tool writes a temporary file and renames it over the log only when the write is complete. | Correct the cause, then run the command that the message gives. It adds the row with `--already-flashed`, the time of the flash, and the source `by hand`. |
+| A flash log line does not parse | A person changed `firmware/sofle/flash-log.md` by hand. A merge of two branches can also put the rows of a half out of time order. | Fix the line. Put the rows of each half in time order, or restore the file with git. The tool refuses to flash a half that it cannot record. |
+| The script cannot write the log | `firmware/sofle/` does not let the user write, or the log `firmware/sofle/flash-log.md` exists and does not let the user write. The tool writes a new log in `firmware/sofle/` and renames it over the old one, thus the rename needs a writable `firmware/sofle/`. The rename does not need a writable log, but the tool refuses a read-only log, because a read-only log tells that the log must not change. | Make them writable, for example `chmod u+w firmware firmware/sofle/flash-log.md`, and run the tool again. |
 | The clock time is earlier than a row of the half | The clock of the computer is wrong. Or a row came from a computer with a clock that was ahead. | If the clock of the computer is wrong, correct the clock. If the clock is correct, wait until the clock passes the time that the message names, and run the tool again. Do not change the row. A row of a half cannot stand before an earlier row. The last row of a half must show its newest flash. |
 | The left half runs `<directory>` now, and the right half does not | `both` stopped after the left half took its file. The right half did not open its drive in 60 seconds, its drive did not close, or the tool cannot write the row of the left half. The halves now run different builds. | If the message also gives an `--already-flashed` command for the left half, correct the cause and run that command first. Then run the command at the end of the message, for example `./scripts/flash.ts right --firmware 2026-10-12-0e6bfa6`. It flashes the right half from the same build. |
 | The left half runs `<directory>` now. If the tests of the right half fail, flash the right half again | `both` stopped because the copy to the drive of the right half failed. The right half can have taken part of its file. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, add the row of the right half with `--already-flashed`. Else run the command at the end of the message. |
@@ -1882,15 +1686,15 @@ holds a `tool` row for each one. If an open drive of this board shows no
 an issue.
 
 Run `./scripts/flash.ts --self-test` to run the tests of the tool. They use a
-temporary directory for the drive and for `firmware/`. They never touch
-`/Volumes` or the `firmware/` of the checkout.
+temporary directory for the drive and for `firmware/sofle/`. They never touch
+`/Volumes` or the `firmware/sofle/` of the checkout.
 
 ## Procedure: find the firmware on a half
 
 The flash log records each flash, but it does not read the half.
 `./scripts/flash.ts --identify` reads the firmware back from a half in the
 bootloader. It compares the bytes with each image of each build in
-`firmware/`, and it names each build that the half holds. The bytes on the chip
+`firmware/sofle/`, and it names each build that the half holds. The bytes on the chip
 are the proof (timmattison/keyboards#27).
 
 The procedure does not flash, and it does not change the log or the drive. Do
@@ -1941,7 +1745,7 @@ Press the reset button of the half one time, or disconnect the half. The half st
 
 This is the output of `./scripts/flash.ts left --identify` for the left half.
 The read-back is the copy of the drive of the half in
-`backup/sofle-pre-2026-11-18/left/` of `timmattison/keyboards`. The log has no
+`backup/sofle-pre-2026-11-18/left/` of this repository. The log has no
 flash after 2026-10-12, thus the copy holds the bytes that the chip holds.
 `<copy>` replaces the temporary directory that held the copy.
 
@@ -1954,7 +1758,7 @@ log    left  2026-10-12T22:23:21Z  sofle_left  2026-10-12-0e6bfa6  tool  (agrees
 Press the reset button of the half one time, or disconnect the half. The half stays in the bootloader until then.
 ```
 
-Both halves run the build `2026-10-12-0e6bfa6`, and `firmware/flash-log.md`
+Both halves run the build `2026-10-12-0e6bfa6`, and `firmware/sofle/flash-log.md`
 agrees with each half. Both halves have bootloader 0.6.0 (`INFO_UF2.TXT`:
 `UF2 Bootloader 0.6.0`, `SoftDevice: S140 version 6.1.1`, `Date: Jun 19 2021`).
 
@@ -1966,7 +1770,7 @@ agrees with each half. Both halves have bootloader 0.6.0 (`INFO_UF2.TXT`:
   `sofle_right` of `54d3b06` and `0e6bfa6` is the same. The `sofle_left` of
   `8b50040`, `54d3b06`, and `0e6bfa6` is the same. `settings_reset` is the same
   in nine directories.
-- The `log` line gives the last row of the half in `firmware/flash-log.md`.
+- The `log` line gives the last row of the half in `firmware/sofle/flash-log.md`.
   `(agrees)` means that a match has the image and the directory of the row.
   `(differs)` means that no match has them. `no row` means that the log has no
   row for the half.
@@ -1980,7 +1784,7 @@ and the line that tells you to press the reset button comes last.
 | 1 | The match does not agree with the last row of the half, or the half has no row. | Run the `--already-flashed` command that the warning gives. It adds the correct row. Add `--flashed-at` with the time of the flash when you know it. Else the row gets the clock time. See [Add a row for a flash that has no row](#add-a-row-for-a-flash-that-has-no-row). |
 | 1 | The half runs the image of the other half. Both halves then try to be the same half. | Flash the half with its own image, with the command that the warning gives. |
 | 1 | The bytes do not tell which half this is. The half runs `settings_reset`. | Run the tool again with `left` or `right`. |
-| 1 | The bytes match no build in `firmware/`. | The half runs a build that `firmware/` does not hold. Get that build with `./scripts/get-firmware.ts` and run the tool again, or flash the half. |
+| 1 | The bytes match no build in `firmware/sofle/`. | The half runs a build that `firmware/sofle/` does not hold. Get that build with `./scripts/get-firmware.ts sofle` and run the tool again, or flash the half. |
 | 2 | The tool stopped. It wrote nothing. | See [When `--identify` stops](#when---identify-stops). |
 
 The tool never adds a row. A read is not a flash, and a read does not know the
@@ -1989,7 +1793,7 @@ time of the flash. Thus a person decides each row, the same as for
 
 ### When `--identify` stops
 
-The tool checks each file of `firmware/` and the log before it waits for the
+The tool checks each file of `firmware/sofle/` and the log before it waits for the
 drive. Thus a bad file stops the tool before you put the half in the
 bootloader.
 
@@ -1999,13 +1803,13 @@ bootloader.
 | More than one drive starts with `NICENANO` | Two halves are in the bootloader, or macOS kept an old mount point. | Disconnect one half. Look in `/Volumes` for an old `NICENANO` directory. |
 | The drive has no `INFO_UF2.TXT` | A directory named `NICENANO` is in `/Volumes`, but it is not an open bootloader drive. | Find the half, double-tap its reset button, and run the tool again. |
 | The drive has no `CURRENT.UF2` | The bootloader does not show the flash as a file. | Record the version of the bootloader from `INFO_UF2.TXT`, and open an issue. The tool cannot read this half. |
-| A block of a file: a magic number is wrong, the family flag is not set, the family ID is not the ID of that file (`0x239a00b3` in `CURRENT.UF2`, `0xada52840` in an image), the payload is not 256 bytes, the address is not a multiple of 256, an address stands twice, or the file is not a whole number of 512-byte blocks | `CURRENT.UF2` or an image of `firmware/` does not have the UF2 form of the nRF52840 that the tool reads. The tool cannot prove "no match" against a file that it cannot read. | For an image of `firmware/`: `git restore firmware/<directory>`, or get the build again. For `CURRENT.UF2`: run the tool again. If the stop stays, record the version of the bootloader, and open an issue. |
+| A block of a file: a magic number is wrong, the family flag is not set, the family ID is not the ID of that file (`0x239a00b3` in `CURRENT.UF2`, `0xada52840` in an image), the payload is not 256 bytes, the address is not a multiple of 256, an address stands twice, or the file is not a whole number of 512-byte blocks | `CURRENT.UF2` or an image of `firmware/sofle/` does not have the UF2 form of the nRF52840 that the tool reads. The tool cannot prove "no match" against a file that it cannot read. | For an image of `firmware/sofle/`: `git restore firmware/sofle/<directory>`, or get the build again. For `CURRENT.UF2`: run the tool again. If the stop stays, record the version of the bootloader, and open an issue. |
 | `CURRENT.UF2` does not cover an image | No image that `CURRENT.UF2` covers matches, and `CURRENT.UF2` does not cover all of one or more images. A partial cover cannot prove "no match". An older bootloader can size `CURRENT.UF2` from the last flash. | Record the size of `CURRENT.UF2` and the version of the bootloader, and open an issue. |
 | The read did not end in 30000 ms | The drive did not give the bytes in 30 seconds. | Disconnect the half. Connect it, double-tap the reset button, and run the tool again. |
 | The file holds more than 4194304 bytes | `CURRENT.UF2` is larger than two times a UF2 file of the whole flash of the nRF52840 (2 MiB). The drive is not the bootloader of a nice!nano. | Make sure that the drive is the drive of the half. |
 | `cat` could not read the file | The read failed. A reset of the half during the read causes this. | Double-tap the reset button of the half, and run the tool again. |
-| The file does not agree with its manifest | A file of `firmware/` differs from its `MANIFEST.md`. | `git restore firmware/<directory>`, or get the build again. |
-| A file is not an image that this tool knows | A `.uf2` file of `firmware/` maps to none of `sofle_left`, `sofle_right`, and `settings_reset`. A file that the tool skips can hide a match. | Remove the file, or move it out of `firmware/`. |
+| The file does not agree with its manifest | A file of `firmware/sofle/` differs from its `MANIFEST.md`. | `git restore firmware/sofle/<directory>`, or get the build again. |
+| A file is not an image that this tool knows | A `.uf2` file of `firmware/sofle/` maps to none of `sofle_left`, `sofle_right`, and `settings_reset`. A file that the tool skips can hide a match. | Remove the file, or move it out of `firmware/sofle/`. |
 | A flash log line does not parse | See "A flash log line does not parse" in [When the tool stops](#when-the-tool-stops). | Fix the line. |
 | `--identify` cannot stand with `both` | `--identify` reads the drive of one half. | Name `left` or `right`. Do the procedure one time for each half. |
 
@@ -2017,13 +1821,13 @@ file from the flash. In `src/usb/uf2/ghostfat.c` and `src/usb/uf2/uf2cfg.h` of
 that bootloader at `master`, the file covers `0x1000` (`USER_FLASH_START`) to
 `0xED000` (`USER_FLASH_END`). That is 3776 blocks, or 1,933,312 bytes.
 Bootloader 0.6.0 on this board gives a smaller file: 2752 blocks, or 1,409,024
-bytes, from `0x1000` to `0xAD000`. That range holds each image of `firmware/`,
+bytes, from `0x1000` to `0xAD000`. That range holds each image of `firmware/sofle/`,
 because the longest image ends at `0x82D00`. See
 [Read the output of `--identify`](#read-the-output-of---identify).
 
 The bootloader writes its board ID, `0x239A00B3`, in the family ID field of
 each block of `CURRENT.UF2`. The board ID is `CFG_UF2_BOARD_APP_ID`: the USB
-VID `0x239A` and the PID `0x00B3`. Each image in `firmware/` carries the family
+VID `0x239A` and the PID `0x00B3`. Each image in `firmware/sofle/` carries the family
 ID of the nRF52840, `0xADA52840`. The tool requires the correct ID in each
 file. Any other ID stops it.
 
@@ -2036,7 +1840,7 @@ The ZMK board `nice_nano` at `5b51501` puts the partitions here:
 | `storage_partition` (the settings and the Bluetooth bonds) | `0xEC000` | `0xF4000` |
 | `boot_partition` | `0xF4000` | `0x100000` |
 
-Each image in `firmware/` starts at `0x26000`, with the family ID
+Each image in `firmware/sofle/` starts at `0x26000`, with the family ID
 `0xADA52840` and payloads of 256 bytes. Three facts come from this layout:
 
 1. `CURRENT.UF2` and an image do not start at the same address, and their block
@@ -2053,7 +1857,7 @@ Each image in `firmware/` starts at `0x26000`, with the family ID
 An image matches when each of its blocks stands in `CURRENT.UF2` at the same
 address with the same 256 bytes. An image that `CURRENT.UF2` does not cover
 fully is never compared, and it never counts as "no match". The tool compares
-each `.uf2` file of each directory of `firmware/`. It resolves the links, thus
+each `.uf2` file of each directory of `firmware/sofle/`. It resolves the links, thus
 `latest` and `last-known-good` name a directory and never add one.
 
 ### The limits of `--identify`
@@ -2064,9 +1868,9 @@ each `.uf2` file of each directory of `firmware/`. It resolves the links, thus
 | The tool never adds a row. When the match does not agree with the last row of the half, it gives the `--already-flashed` command, with `--firmware`, that adds the correct row. | A read is not a flash, and a read does not know the time of the flash. |
 | The tool never writes to the drive. | A write to the drive is a flash. |
 | The half must be in the bootloader. | In normal mode, the USB descriptors of ZMK give no build ID. The left half is the peripheral, thus it does not connect as a USB keyboard at all. A build ID in the firmware is a different change. |
-| The tool names only the builds that `firmware/` holds. | It compares bytes with files. A build that is not in `firmware/` gives no match. |
+| The tool names only the builds that `firmware/sofle/` holds. | It compares bytes with files. A build that is not in `firmware/sofle/` gives no match. |
 | The read has a bound of 30 seconds. The tool reads `CURRENT.UF2` through a child `cat` process, and it kills that process at the bound. | A read in the thread pool of Node also blocks the exit of the process. On 2026-10-12 a read of a FIFO with no writer showed this: `process.exit()` did not end the process. A child process does not hold the parent. |
-| The tool reads the wireless Sofle only. | `zmk-config-corne` has no `flash.ts`. |
+| The tool reads the wireless Sofle only. | The Corne has no `flash.ts`. |
 
 Run `./scripts/flash.ts --self-test` to run the tests. Each test makes a fake
 `CURRENT.UF2` in a new temporary directory. The fake starts at `0x1000`, and it
@@ -2215,16 +2019,16 @@ saved keymap changes only. The pairings stay.
 
 ## The parity check
 
-`scripts/keymap-parity.ts` in `timmattison/keyboards` is the test of this
-keymap. It compares 180 positions and 12 encoder directions against the `.vil`,
+`scripts/keymap-parity.ts` is the test of this keymap. It compares 180 positions and 12 encoder directions against the `.vil`,
 which is 60 positions and 4 encoder directions on each of `DEF`, `NAV`, and
 `SYM`. It compares `ADJ` with the Corne `ADJ` at the 42 shared positions. It
 also finds the route to `ADJ`, and it fails when no route exists.
 
-| Command, from `timmattison/keyboards` | Result |
+| Command | Result |
 | --- | --- |
-| `./scripts/keymap-parity.ts --check` | Check `zmk-config-sofle/config/sofle.keymap` of the main checkout |
-| `./scripts/keymap-parity.ts --check --root ~/code/keyboards --sofle-keymap <path>/config/sofle.keymap` | Check the keymap of a worktree, before it merges |
+| `./scripts/keymap-parity.ts --check` | Check `config/sofle.keymap` and the other files of this checkout |
+| `./check-parity.sh` | The same check, with `--root ~/code/keyboards`. A worktree needs that root, because it has no `vial-qmk`. |
+| `./scripts/keymap-parity.ts --check --sofle-keymap <path>` | Check one other `sofle.keymap` file |
 | `./scripts/keymap-parity.ts --self-test` | Run the tests for the script itself |
 
 Exit 0 means that the files match. Exit 1 means that they differ, or that no
@@ -2283,10 +2087,10 @@ The commit messages and the issues of timmattison/keyboards are the record.
 | The 1M PHY, timmattison/keyboards#20 | Turn off the 2M PHY on both halves with `CONFIG_BT_CTLR_PHY_2M=n`. The change gives about 3 dB more margin on the link between the halves. A leg between the halves delayed the keys of the left half, and they came out after the keys of the right half. Name the PHY, not `CONFIG_ZMK_BLE_EXPERIMENTAL_CONN`. Test each half with a build case that reads `zephyr/.config`. Flash both halves, the right half first, with no `settings_reset`. |
 | The keymap image, timmattison/keyboards#18 | Show the keymap of a firmware with `scripts/keymap-image.ts`. Find the commit through `MANIFEST.md`, because a `.uf2` file holds no readable keymap and no commit. Draw with keymap-drawer `0.23.0` through `uvx`, with the label map `keymap-drawer.yaml`, in light mode. When two commits give the same file, accept the match only if their keymaps are the same. |
 | The home row mods, timmattison/keyboards#10 and #11 | Remove the idle rule from each home row key, so that "why?" and the `L`+`;` chord work directly after a letter. Use the `balanced` flavor, with the keys of the other hand and the thumbs as trigger positions, and `hold-trigger-on-release`. Move the ZMK pin to the fork timmattison/zmk, whose fix counts only the release of a key that went down after the home row key. Replace `hm` with `hml` and `hmr`, and move them into `config/homerow-mods.dtsi`. Test the timing with `tests/hrm-*`, which run the real ZMK hold-tap code. Make the same change on the wireless Corne. Flash both halves, the right half first, because the ZMK pin moves. |
-| The flash log, timmattison/keyboards#24 | Flash each half with `scripts/flash.ts`. The copy and the record are one step, thus no flash leaves no record. Record each flash as one row at the end of `firmware/flash-log.md`. The row gives the SHA-256 of the file, because that value names the file exactly. Compare the file with `MANIFEST.md` before the copy, and write the row only after the drive closes. A person names the half, because both halves open a drive with the same name. Each checkout keeps its own log, and a flash records its row on the branch of its checkout. `--status` gives a warning when a different worktree holds a newer row of a half. It also gives a warning when that row is a different row and the times cannot order it, for example a date only and a full time on the same day. The parser refuses rows of a half that stand out of time order. `--status` gives a warning when the halves run different ZMK pins. The tool never moves `firmware/last-known-good`, and it never commits the log. |
+| The flash log, timmattison/keyboards#24 | Flash each half with `scripts/flash.ts`. The copy and the record are one step, thus no flash leaves no record. Record each flash as one row at the end of `firmware/sofle/flash-log.md`. The row gives the SHA-256 of the file, because that value names the file exactly. Compare the file with `MANIFEST.md` before the copy, and write the row only after the drive closes. A person names the half, because both halves open a drive with the same name. Each checkout keeps its own log, and a flash records its row on the branch of its checkout. `--status` gives a warning when a different worktree holds a newer row of a half. It also gives a warning when that row is a different row and the times cannot order it, for example a date only and a full time on the same day. The parser refuses rows of a half that stand out of time order. `--status` gives a warning when the halves run different ZMK pins. The tool never moves `firmware/sofle/last-known-good`, and it never commits the log. |
 | The split home row mods, timmattison/keyboards#35 | A fast "smile" typed Alt+M, because `balanced` gave Alt when `M` went down and came up under `S`. Give Control, Alt, and GUI (`hml` and `hmr`) the `tap-preferred` flavor, so that they give their modifier only after the 200 ms tapping term. Move Shift to `hsl` and `hsr`, and keep them `balanced`, so that "why?" and a fast "!" still work. Add no idle rule. Make the same change on the wireless Corne, and give Permissive Hold to the Shift keys only on the wired Sofle. Flash the right half only. |
 | The flash of both halves, timmattison/keyboards#28 | Add `./scripts/flash.ts both`. It flashes the left half, then the right half, with the files of one build, and it never waits for a key press, because a person cannot type while a half is in its bootloader. The left half is first, because the right half is the central half and still types during the flash of the left half. Do every check for both halves before the first copy, so a fault in the right file cannot leave the halves on two builds. After a stop that follows the copy to the left half, keep the row of the left half when the tool wrote it. If the left half took its file, or part of it, tell which half runs the build, and give the command that finishes the work. If the drive of the left half does not close, no half changed, thus give only the message of the stop. Refuse `--settings-reset` and `--already-flashed` with `both`. Show each wait at the time of the wait: the drive, the half, the reset button, and the bound, then the seconds that remain each 10 seconds, then the wait for the drive to close. |
-| The read-back, timmattison/keyboards#27 | Prove the firmware of a half from the bytes on the chip, not from the log. `./scripts/flash.ts --identify` reads `CURRENT.UF2` from the bootloader drive, and it compares the payload of each image of each build in `firmware/` address by address, over the addresses that the image covers. It names every directory that matches, because different builds often hold the same bytes. It fails closed: a block that does not parse, or an image that the read-back does not cover when nothing matches, stops it. It keeps the read-back in memory only, because the read-back holds the first page of the settings. It never adds a row and never writes to the drive. It reads through a child `cat` with a bound of 30 seconds, because a read in the thread pool of Node also blocks the exit of the process. |
+| The read-back, timmattison/keyboards#27 | Prove the firmware of a half from the bytes on the chip, not from the log. `./scripts/flash.ts --identify` reads `CURRENT.UF2` from the bootloader drive, and it compares the payload of each image of each build in `firmware/sofle/` address by address, over the addresses that the image covers. It names every directory that matches, because different builds often hold the same bytes. It fails closed: a block that does not parse, or an image that the read-back does not cover when nothing matches, stops it. It keeps the read-back in memory only, because the read-back holds the first page of the settings. It never adds a row and never writes to the drive. It reads through a child `cat` with a bound of 30 seconds, because a read in the thread pool of Node also blocks the exit of the process. |
 
 Each change merges into `main` as one commit, so this table names the issue of
 each change and no commit of its branch. `git log --oneline 2d3502e..main`
