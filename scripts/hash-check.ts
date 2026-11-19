@@ -257,7 +257,14 @@ export const NOTES_PATHSPECS: readonly string[] = ["notes/corne.md", "notes/home
  *   looks exactly like a clean report, so the run stops and names the pathspec.
  */
 export function listScopedFiles(root: string, pathspecs: readonly string[]): string[] {
-  return [];
+  const listed = git(root, ["ls-files", "-z", "--error-unmatch", "--", ...pathspecs]);
+  if (!listed.ok) {
+    throw new Error(`git could not list the files of the pathspecs. ${listed.err}`);
+  }
+  return listed.out
+    .split("\0")
+    .filter((path) => path.length > 0)
+    .filter((path) => !lstatSync(join(root, path)).isSymbolicLink());
 }
 
 /**
