@@ -1,15 +1,15 @@
 /*
  * The home row mods of the base layer: a modifier on hold, a letter on tap.
  *
- * This file holds the home row mods of both wireless keyboards. Each keymap
- * (`corne.keymap` and `sofle.keymap`) and each
- * `tests/keyboards/<keyboard>/hrm-keymap.dtsi` defines HRM_LEFT_HAND,
- * HRM_RIGHT_HAND, and HRM_THUMBS, and then includes this file. Thus each test
- * runs the timing that the firmware uses, not a copy. The key positions are
- * the only part that differs between the keyboards.
+ * This file holds the home row mods of both wireless keyboards. Do not include
+ * it from a keymap. Include `config/<keyboard>-homerow-mods.dtsi` instead.
+ * That file defines HRM_LEFT_HAND, HRM_RIGHT_HAND, and HRM_THUMBS for one
+ * keyboard, and then includes this file. `config/<keyboard>.keymap` and
+ * `tests/keyboards/<keyboard>/hrm-keymap.dtsi` both include it. Thus each test
+ * runs the key positions and the timing that the firmware uses, not a copy.
+ * The key positions are the only part that differs between the keyboards.
  *
- * Include this file after <behaviors.dtsi>, because the nodes use &kp. Define
- * the three names before the #include line.
+ * Include that file after <behaviors.dtsi>, because the nodes use &kp.
  *
  * notes/home-row-mods.md gives the reason for each value.
  *

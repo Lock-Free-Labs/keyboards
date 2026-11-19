@@ -177,6 +177,7 @@ export const CORNE_PATHSPECS: readonly string[] = [
   "zephyr/module.yml",
   "config/corne.keymap",
   "config/corne.conf",
+  "config/corne-homerow-mods.dtsi",
   "config/homerow-mods.dtsi",
   "config/west.yml",
   "notes/corne.md",

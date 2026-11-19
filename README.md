@@ -381,8 +381,9 @@ So the script also checks the rules of the home row mods
 (timmattison/keyboards#10 and #11). The wired Sofle keeps its rules in the
 `settings` block of the export. Both wireless keyboards keep them in four nodes
 of one file, `config/homerow-mods.dtsi`, which each keymap includes: `hml` and
-`hmr` for Control, Alt, and GUI, and `hsl` and `hsr` for Shift. Each keymap gives
-its own key positions. [`notes/home-row-mods.md`](notes/home-row-mods.md) gives
+`hmr` for Control, Alt, and GUI, and `hsl` and `hsr` for Shift. Each keyboard
+gives its own key positions in `config/sofle-homerow-mods.dtsi` or
+`config/corne-homerow-mods.dtsi`, and that file includes the shared file. [`notes/home-row-mods.md`](notes/home-row-mods.md) gives
 the rules.
 
 Vial holds one Permissive Hold switch for the whole keyboard. The

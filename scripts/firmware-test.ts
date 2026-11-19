@@ -16,10 +16,10 @@
  *   `native_sim` board, which runs as a program on the host. The case feeds
  *   mock input events to the code and compares the log of the run with a saved
  *   snapshot. Each snapshot case of this repository includes
- *   `config/tps43-listener.dtsi` or `config/homerow-mods.dtsi` (the home row
- *   cases through `tests/keyboards/<keyboard>/hrm-keymap.dtsi`), the same files that the firmware
- *   uses. Thus a test runs the real listener chain or the real home row mods,
- *   not a copy of them.
+ *   `config/tps43-listener.dtsi` or `config/<keyboard>-homerow-mods.dtsi` (the
+ *   home row cases through `tests/keyboards/<keyboard>/hrm-keymap.dtsi`), the
+ *   same files that the firmware uses. Thus a test runs the real listener
+ *   chain or the real home row mods, not a copy of them.
  * - A **devicetree case** holds `devicetree.json`. It names a board, a shield,
  *   a compatible, and the value that each property of that node must have. The
  *   script configures the real build of the shield and reads the devicetree
@@ -46,8 +46,8 @@
  *
  * Each hrm case exists once, and it runs once for each keyboard. The keyboards
  * are the directories under `tests/keyboards/` that hold `hrm-keymap.dtsi`.
- * That file holds the key positions, the mock key scan, and the keymap of one
- * keyboard. One container for each keyboard runs all the selected hrm cases in
+ * That file includes the key positions of the firmware, and it holds the mock
+ * key scan and the keymap of one keyboard. One container for each keyboard runs all the selected hrm cases in
  * parallel, because one container for each case is too slow. Each result
  * prints as `PASS: tests/<case> on <keyboard>`, and each pair of case and
  * keyboard counts as one case in the summary. The snapshots hold keycodes and
@@ -678,7 +678,16 @@ const HRM_PREFIX = "hrm-";
 /** The directory of the keyboards, relative to `tests/`. */
 const KEYBOARDS_DIR = "keyboards";
 
-/** The file of one keyboard that holds its key positions. Each hrm case includes `../hrm-keymap.dtsi`. */
+/** The directory of the firmware config, relative to the repository root. */
+const CONFIG_DIR = "config";
+
+/** The end of the name of the file that holds the key positions of one keyboard. */
+const POSITIONS_SUFFIX = "-homerow-mods.dtsi";
+
+/** The names that only the file of the key positions may define. */
+const POSITION_DEFINES: readonly string[] = ["HRM_LEFT_HAND", "HRM_RIGHT_HAND", "HRM_THUMBS"];
+
+/** The test keymap of one keyboard. It includes the file of the key positions. Each hrm case includes `../hrm-keymap.dtsi`. */
 const HRM_KEYMAP_NAME = "hrm-keymap.dtsi";
 
 /** The file that marks a snapshot case as pending. run-test.sh reports a failed pending case as a pass. */
@@ -724,7 +733,7 @@ export function isHrmCase(name: string): boolean {
 }
 
 /**
- * Find the keyboards that hold the key positions for the hrm cases.
+ * Find the keyboards that have a test keymap for the hrm cases.
  *
  * @param testsDir The absolute path of the `tests` directory.
  * @returns The sorted names of the directories under `tests/keyboards/` that
@@ -745,13 +754,51 @@ export function discoverKeyboards(testsDir: string): string[] {
 }
 
 /**
+ * Refuse a keyboard whose key positions do not come from the firmware file.
+ *
+ * `config/<keyboard>-homerow-mods.dtsi` holds the positions of one keyboard.
+ * `config/<keyboard>.keymap` and `tests/keyboards/<keyboard>/hrm-keymap.dtsi`
+ * must both include that file and must define no position themselves. Else a
+ * change of a position in the keymap leaves each hrm case green. The check
+ * reads the directives line by line, as the C preprocessor does.
+ *
+ * @param testsDir The absolute path of the `tests` directory.
+ * @param keyboard The keyboard name.
+ * @throws If a file defines a position, if a file does not include the file
+ *   of positions, if the file of positions is missing, or if the keymap is
+ *   missing. The message names the file and the rule.
+ */
+export function assertPositionsFromFirmware(testsDir: string, keyboard: string): void {
+  const configDir = join(dirname(testsDir), CONFIG_DIR);
+  const positionsFile = join(configDir, `${keyboard}${POSITIONS_SUFFIX}`);
+  const files = [join(configDir, `${keyboard}.keymap`), join(testsDir, KEYBOARDS_DIR, keyboard, HRM_KEYMAP_NAME)];
+  for (const file of files) {
+    if (!existsSync(file)) throw new Error(`${file} does not exist, and the keyboard ${keyboard} needs it`);
+    const lines = readFileSync(file, "utf8").split("\n");
+    const defined = lines.map((line) => /^\s*#\s*define\s+(\w+)/.exec(line)?.[1]).filter((name) => name !== undefined && POSITION_DEFINES.includes(name));
+    if (defined.length > 0) {
+      throw new Error(`${file} defines ${defined.join(", ")}: the key positions belong in ${positionsFile} only`);
+    }
+    const includes = lines
+      .map((line) => /^\s*#\s*include\s+"([^"]+)"/.exec(line)?.[1])
+      .filter((path): path is string => path !== undefined)
+      .map((path) => resolve(dirname(file), path));
+    if (!includes.includes(positionsFile)) {
+      throw new Error(`${file} must include ${positionsFile}, so that the key positions come from the firmware file`);
+    }
+    if (!existsSync(positionsFile)) throw new Error(`${positionsFile} does not exist, and ${file} includes it`);
+  }
+}
+
+/**
  * Find the keyboards that a run needs.
  *
  * @param testsDir The absolute path of the `tests` directory.
  * @param cases The selected cases.
  * @returns The keyboards, or an empty list when no selected case is an hrm case.
  * @throws If a selected case is an hrm case and no keyboard exists. A run that
- *   tests nothing must never pass.
+ *   tests nothing must never pass. Also throws if a keyboard fails
+ *   {@link assertPositionsFromFirmware}.
  */
 export function keyboardsFor(testsDir: string, cases: readonly TestCase[]): string[] {
   if (!cases.some((testCase) => isHrmCase(testCase.name))) return [];
@@ -762,6 +809,7 @@ export function keyboardsFor(testsDir: string, cases: readonly TestCase[]): stri
         "and the hrm cases need at least one",
     );
   }
+  for (const keyboard of keyboards) assertPositionsFromFirmware(testsDir, keyboard);
   return keyboards;
 }
 
@@ -788,7 +836,7 @@ export function acceptingKeyboard(keyboards: readonly string[], accept: boolean)
  * Each case includes `../hrm-keymap.dtsi`. The script copies each case to
  * `/hrm/tests/<case>`, and it writes a shim at `/hrm/tests/hrm-keymap.dtsi`.
  * The shim includes the file of the keyboard by its absolute path in the
- * mount. That file includes `../../../config/homerow-mods.dtsi`, which
+ * mount. That file includes `../../../config/<keyboard>-homerow-mods.dtsi`, which
  * resolves to the real file in `/ws/config`. Thus each include path in the
  * repository stays true. A bind mount over a file inside the read-only `tests`
  * mount cannot work. A symbolic link makes `..` resolve to the wrong place.

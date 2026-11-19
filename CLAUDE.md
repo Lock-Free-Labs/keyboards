@@ -29,8 +29,10 @@ rule is a change to every keyboard that can carry it, not to one keyboard.
 - If a firmware cannot carry a setting, tell me, and write the reason in the
   note of that keyboard: `notes/corne.md` or `notes/sofle.md`.
 - The wireless Sofle and the wireless Corne keep their home row mods in one
-  file, `config/homerow-mods.dtsi`. Each keymap gives its own key positions.
-  Each `tests/hrm-*` case runs on both keyboards.
+  file, `config/homerow-mods.dtsi`. Each keyboard gives its own key positions
+  in one more file: `config/sofle-homerow-mods.dtsi` or
+  `config/corne-homerow-mods.dtsi`. The keymap and the hrm tests of that
+  keyboard include it. Each `tests/hrm-*` case runs on both keyboards.
 - The keymap and the settings of the wired Sofle change only through the Vial
   GUI. Give me the steps, and ask me to export a new `.vil` file into `vial/`.
   A rule that Vial cannot hold, such as the hand of each key for Chordal Hold,

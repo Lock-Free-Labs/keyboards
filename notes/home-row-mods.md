@@ -12,7 +12,9 @@ keyboard.
 
 Four hold-tap behaviors give a modifier on hold and a letter on tap. They live
 in `config/homerow-mods.dtsi`. `config/corne.keymap` and `config/sofle.keymap`
-include that file, and each `tests/hrm-*` case includes it too.
+include that file through the file of the positions of their keyboard (see
+[The key positions](#the-key-positions)), and each `tests/hrm-*` case does the
+same.
 
 | Hand | Node | Keys | Flavor |
 | --- | --- | --- | --- |
@@ -37,8 +39,8 @@ positions.
 ## The key positions
 
 The trigger lists of the nodes name key positions. The positions are the only
-part that differs between the keyboards. Each keymap defines three names for
-them, and the nodes use the names.
+part that differs between the keyboards. One file for each keyboard defines
+three names for them, and the nodes use the names.
 
 | Name | Corne | Sofle |
 | --- | --- | --- |
@@ -48,19 +50,24 @@ them, and the nodes use the names.
 
 On the Sofle, positions 42 and 43 are the encoder pushes.
 
-Each keymap defines the three names, and then it includes the one file:
+One file for each keyboard defines the three names, and then it includes the
+shared file:
 
-- `config/corne.keymap` defines the Corne positions, and then it includes
-  `homerow-mods.dtsi`.
-- `config/sofle.keymap` defines the Sofle positions, and then it includes
-  `homerow-mods.dtsi`.
-- `tests/keyboards/corne/hrm-keymap.dtsi` and
-  `tests/keyboards/sofle/hrm-keymap.dtsi` define the same positions as the
-  keymap of their keyboard, and then they include the same file. Thus each test
-  runs the timing that the firmware uses, not a copy.
+- `config/corne-homerow-mods.dtsi` defines the Corne positions, and then it
+  includes `homerow-mods.dtsi`.
+- `config/sofle-homerow-mods.dtsi` defines the Sofle positions, and then it
+  includes `homerow-mods.dtsi`.
+- `config/corne.keymap` and `tests/keyboards/corne/hrm-keymap.dtsi` include
+  `corne-homerow-mods.dtsi`. `config/sofle.keymap` and
+  `tests/keyboards/sofle/hrm-keymap.dtsi` include `sofle-homerow-mods.dtsi`.
+  Thus each test runs the positions and the timing that the firmware uses, not
+  a copy.
 
-A define must come before the `#include` line, and the include must come after
-`<behaviors.dtsi>`, because the nodes use `&kp`.
+A keymap and a test keymap must not define the three names. `firmware-test.ts`
+checks this before each hrm run, and it refuses a run when a keymap or a test
+keymap defines a name or does not include the file of its keyboard.
+
+The include must come after `<behaviors.dtsi>`, because the nodes use `&kp`.
 
 ## The wired Sofle
 
@@ -184,7 +191,7 @@ Each case exists one time, and it runs on both keyboards:
 
 - Each case includes `../hrm-keymap.dtsi`. The script gives each keyboard its
   own `tests/keyboards/<keyboard>/hrm-keymap.dtsi` in that place. That file
-  holds the key positions, the DEF and NAV layers of the keymap of the keyboard,
+  includes the key positions, holds the DEF and NAV layers of the keymap of the keyboard,
   and the mock matrix. The mock matrix has 1 row of 42 columns on the Corne and
   1 row of 60 columns on the Sofle. Thus the column of each mock event is a key
   position of the keyboard, and a trigger position means the same key as on the
@@ -394,7 +401,8 @@ One file, `config/homerow-mods.dtsi`, holds the rules of both wireless
 keyboards. Thus one change moves both keyboards.
 
 1. Make a worktree from `main`.
-2. Change `config/homerow-mods.dtsi`. Keep the four nodes, the keymaps, and the
+2. Change `config/homerow-mods.dtsi`. Keep the four nodes, the keymaps, the files
+   of the key positions, and the
    ZMK pin.
    - For the rules of `hrm-before-split`: set the flavor of `hml` and `hmr` to
      `"balanced"`.

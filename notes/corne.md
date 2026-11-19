@@ -157,9 +157,9 @@ A conditional layer also turns on `ADJ` when `NAV` and `SYM` are both on.
 Four hold-tap behaviors give a modifier on hold and a letter on tap. They live
 in `config/homerow-mods.dtsi`, the one file that the wireless Sofle uses too.
 The Corne positions are: the left hand is 0–5, 12–17, and 24–29, the right hand
-is 6–11, 18–23, and 30–35, and the thumbs are 36–41. `config/corne.keymap`
+is 6–11, 18–23, and 30–35, and the thumbs are 36–41. `config/corne-homerow-mods.dtsi`
 defines them as `HRM_LEFT_HAND`, `HRM_RIGHT_HAND`, and `HRM_THUMBS`, and then it
-includes the file.
+includes the shared file. `config/corne.keymap` includes `corne-homerow-mods.dtsi`.
 
 [Home row mods](home-row-mods.md) gives the rules, the reason for each value,
 the costs, the tests, the board test of this keyboard, and the way back to the
@@ -284,8 +284,8 @@ To keep a change, edit `config/corne.keymap` and commit it. Then do
 8. Do steps 4 and 5 for the right half.
 9. Copy `firmware/corne/latest/corne_right.uf2` to that drive.
 
-If the change touches `config/corne.keymap` or `config/homerow-mods.dtsi`
-alone, steps 1 thru 7 are sufficient. The left half is the central half, and
+If the change touches `config/corne.keymap`, `config/corne-homerow-mods.dtsi`,
+or `config/homerow-mods.dtsi` alone, steps 1 thru 7 are sufficient. The left half is the central half, and
 ZMK processes the keymap on the central half. A change to `corne.conf` needs
 both halves.
 
@@ -567,10 +567,11 @@ fixed times, and the key events that must come out. ZMK builds each case for its
 
 The Corne takes part through the home row mod cases. Each `tests/hrm-*` case
 exists one time, and the script runs it once for each keyboard. The Corne key
-positions come from `tests/keyboards/corne/hrm-keymap.dtsi`. That file holds the
-DEF and NAV layers of `config/corne.keymap`. It includes
-`config/homerow-mods.dtsi`, so the tests run the timing that the firmware uses,
-not a copy. It sets the mock matrix to 1 row of 42 columns, so the column of
+positions come from `config/corne-homerow-mods.dtsi`, the file that
+`config/corne.keymap` includes. `tests/keyboards/corne/hrm-keymap.dtsi` includes
+it too, so the tests run the positions and the timing that the firmware uses,
+not a copy. That test keymap holds the DEF and NAV layers of
+`config/corne.keymap`. It sets the mock matrix to 1 row of 42 columns, so the column of
 each mock event is a Corne key position.
 [The tests of the rules](home-row-mods.md#the-tests-of-the-rules) gives each
 case and how to add one. The cases that test the trackpad and the roles of the

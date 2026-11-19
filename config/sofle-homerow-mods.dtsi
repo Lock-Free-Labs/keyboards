@@ -1,0 +1,17 @@
+/*
+ * The key positions of the Sofle, for the trigger positions of
+ * homerow-mods.dtsi.
+ *
+ * `config/sofle.keymap` and `tests/keyboards/sofle/hrm-keymap.dtsi` both
+ * include this file. Thus each hrm case runs the positions and the timing of
+ * the firmware, not a copy.
+ *
+ * Each layer of sofle.keymap holds 60 positions in 5 rows of 12, 12, 12, 14,
+ * and 10. The fourth row holds the two encoder pushes in the middle: 42 on
+ * the left half and 43 on the right half. The fifth row is the thumb keys.
+ */
+#define HRM_LEFT_HAND 0 1 2 3 4 5 12 13 14 15 16 17 24 25 26 27 28 29 36 37 38 39 40 41 42
+#define HRM_RIGHT_HAND 6 7 8 9 10 11 18 19 20 21 22 23 30 31 32 33 34 35 43 44 45 46 47 48 49
+#define HRM_THUMBS 50 51 52 53 54 55 56 57 58 59
+
+#include "homerow-mods.dtsi"

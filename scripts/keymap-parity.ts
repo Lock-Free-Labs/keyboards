@@ -72,7 +72,8 @@
  * keyboards the same in their settings too, as far as the firmwares let me.
  * The wired Sofle keeps its rules in the `settings` block of the export. Each
  * wireless keyboard keeps them in the `hml`, `hsl`, `hsr`, and `hmr` hold-tap
- * nodes of `config/homerow-mods.dtsi`, which its keymap includes. `hsl` and
+ * nodes of `config/homerow-mods.dtsi`, which its keymap includes through the
+ * file of its key positions. `hsl` and
  * `hsr` hold Shift, and `hml` and `hmr` hold Control, Alt, and GUI. The reader
  * names each quoted `#include`, so the script reads that file too. Each rule
  * must agree in both directions (timmattison/keyboards#10 and #11):
@@ -3838,7 +3839,8 @@ function readHomeRowNode(
  * `HOME_ROW_LABELS`.
  *
  * Both wireless keyboards keep the nodes in `config/homerow-mods.dtsi`, which
- * the keymap includes in quotes. So the reader looks through the keymap and
+ * the keymap includes in quotes through `config/<keyboard>-homerow-mods.dtsi`.
+ * So the reader looks through the keymap and
  * through each file that it includes in quotes, at any depth.
  *
  * @param keymapPath The keymap.

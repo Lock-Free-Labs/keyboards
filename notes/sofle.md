@@ -578,14 +578,14 @@ Four hold-tap behaviors give a modifier on hold and a letter on tap. They live
 in `config/homerow-mods.dtsi`, the one file that the wireless Corne uses too.
 The Sofle positions are: the left hand is 0–5, 12–17, 24–29, and 36–42, the
 right hand is 6–11, 18–23, 30–35, and 43–49, and the thumbs are 50–59. 42 and
-43 are the encoder pushes. `config/sofle.keymap` defines them as
+43 are the encoder pushes. `config/sofle-homerow-mods.dtsi` defines them as
 `HRM_LEFT_HAND`, `HRM_RIGHT_HAND`, and `HRM_THUMBS`, and then it includes the
-file.
+shared file. `config/sofle.keymap` includes `sofle-homerow-mods.dtsi`.
 
 [Home row mods](home-row-mods.md) gives the rules, the reason for each value,
 the costs, the tests, and the way back to the old rules.
 
-A change of `config/homerow-mods.dtsi` is a keymap change, so flash the
+A change of `config/homerow-mods.dtsi` or of `config/sofle-homerow-mods.dtsi` is a keymap change, so flash the
 right half only. A move of the ZMK pin needs a flash of both halves. See
 [Procedure: flash both halves](#procedure-flash-both-halves).
 
@@ -1065,8 +1065,9 @@ takes a few seconds.
 Each `tests/hrm-*` case is a snapshot case of the home row mods. Each case
 exists one time, and the script runs it once for each keyboard, the Corne and
 the Sofle. The Sofle key positions come from
-`tests/keyboards/sofle/hrm-keymap.dtsi`. That file holds the DEF and NAV layers
-of `config/sofle.keymap`. It sets the mock matrix to 1 row of 60 columns, so the
+`config/sofle-homerow-mods.dtsi`, the file that `config/sofle.keymap` includes.
+`tests/keyboards/sofle/hrm-keymap.dtsi` includes it too. That test keymap holds
+the DEF and NAV layers of `config/sofle.keymap`. It sets the mock matrix to 1 row of 60 columns, so the
 column of each mock event is a Sofle key position. [The tests of the rules](home-row-mods.md#the-tests-of-the-rules)
 gives each case, the proof that each case holds, and how to add a case. Write
 the snapshot of a home row case by hand, from the rule that the case proves,
