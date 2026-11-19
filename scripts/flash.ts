@@ -2658,7 +2658,7 @@ const TEST_READBACK_END = 0xed000;
 const TEST_READBACK_FAMILY = 0x239a00b3;
 
 /** The number of blocks of each fake image. The images have different sizes. */
-const TEST_IMAGE_BLOCKS: Readonly<Record<FirmwareNamesOf<typeof SOFLE>, number>> = { sofle_left: 3, sofle_right: 4, settings_reset: 2 };
+const TEST_IMAGE_BLOCKS: Readonly<Record<FirmwareName, number>> = { corne_left: 3, corne_right: 4, sofle_left: 3, sofle_right: 4, settings_reset: 2 };
 
 /** One block of a fake UF2 file: an address and a payload of 256 bytes. */
 interface TestBlock {
@@ -2730,13 +2730,14 @@ function testBlocksOf(file: Buffer): TestBlock[] {
  * starting at 0x26000, with payload bytes that differ between images and
  * between builds. `MANIFEST.md` holds the true SHA-256 values.
  *
- * @param firmwareRoot The `firmware/sofle/` directory of the test.
+ * @param firmwareRoot The `firmware/<keyboard>/` directory of the test.
  * @param name The name of the build directory.
  * @param commit The commit that the manifest names.
  * @param seed A text that the payload bytes depend on. The default is the name
  *   of the build. Two builds with one seed hold equal payloads.
  * @param blockCounts The number of blocks of an image, for each image that the
  *   test names. An image that the test does not name has `TEST_IMAGE_BLOCKS` blocks.
+ * @param keyboard The keyboard of the build. The default is the Sofle.
  * @returns The facts of the build. `bytes` holds the UF2 file of each image.
  */
 function writeFakeUf2Build(
@@ -2745,12 +2746,13 @@ function writeFakeUf2Build(
   commit: string = COMMIT_B,
   seed: string = name,
   blockCounts: Partial<Record<FirmwareName, number>> = {},
+  keyboard: Keyboard = SOFLE,
 ): FakeBuild {
   const dir = join(firmwareRoot, name);
   mkdirSync(dir, { recursive: true });
   const bytes = {} as Record<FirmwareName, Buffer>;
   const files: FileFact[] = [];
-  for (const image of firmwareNames(SOFLE)) {
+  for (const image of firmwareNames(keyboard)) {
     const blocks: TestBlock[] = [];
     for (let index = 0; index < (blockCounts[image] ?? TEST_IMAGE_BLOCKS[image]); index++) {
       blocks.push({
@@ -6307,6 +6309,118 @@ async function selfTest(): Promise<void> {
       });
     }
   }
+
+  // --- identify: the builds of the other keyboard -----------------------------
+  // Each half of both keyboards shows the same NICENANO drive. The tool
+  // compares the read-back with the builds of both keyboards, and it says when
+  // the half runs an image of the other keyboard.
+  await withRoot(async (t) => {
+    const corneRoot = join(t.root, "firmware", "corne");
+    writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    const corne = writeFakeUf2Build(corneRoot, "2026-11-19-a328685", COMMIT_A, "2026-11-19-a328685", {}, CORNE);
+    writeLink(corneRoot, LATEST_LINK, corne.name);
+    writeFakeDrive(t.volumes, makeReadBack(corne.bytes.corne_right));
+
+    const done = await run(["sofle", "--identify"], t.place);
+    assert.deepEqual(done.err, [], "identify: a half of the Corne under the Sofle prints nothing to standard error");
+    assert.equal(done.exitCode, 1, "identify: a half of the Corne under a command of the Sofle exits 1");
+    assert.deepEqual(
+      done.out.filter((line) => line.startsWith("match ")),
+      ["match  corne_right  firmware/corne/2026-11-19-a328685  8b50040  (latest)"],
+      `identify: the match line names the image and the directory of the Corne: ${JSON.stringify(done.out)}`,
+    );
+    const warnings = done.out.filter((line) => line.startsWith("warning: "));
+    assert.equal(warnings.length, 1, `identify: one warning names the other keyboard: ${JSON.stringify(done.out)}`);
+    assert.ok(
+      warnings[0].includes("an image of the Corne") && warnings[0].includes("./scripts/flash.ts corne --identify"),
+      `identify: the warning names the Corne and gives its command: ${warnings[0]}`,
+    );
+    assert.ok(!done.out.some((line) => line.startsWith("log ")), "identify: no log line, because no log of the Sofle holds a half of the Corne");
+    assert.equal(done.out.at(-1), resetReminder, "identify: the last line tells the person to reset or disconnect the half");
+  });
+
+  // A half of the Corne under a command of the Corne: the match agrees with the
+  // log of the Corne. With no row, the warning gives the record of the Corne.
+  await withRoot(async (t) => {
+    const corneRoot = join(t.root, "firmware", "corne");
+    writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    const corne = writeFakeUf2Build(corneRoot, "2026-11-19-a328685", COMMIT_A, "2026-11-19-a328685", {}, CORNE);
+    const corneLog = join(corneRoot, FLASH_LOG_FILE);
+    writeFileSync(corneLog, corneLogHeader + rowsText([testRow(corne, "left", "corne_left")]));
+    writeFakeDrive(t.volumes, makeReadBack(corne.bytes.corne_left));
+
+    const done = await run(["corne", "--identify"], t.place);
+    assert.deepEqual(done.err, [], "identify: a half of the Corne prints nothing to standard error");
+    assert.equal(done.exitCode, 0, `identify: a left half of the Corne that agrees with the log of the Corne exits 0: ${JSON.stringify(done.out)}`);
+    assert.deepEqual(
+      done.out.filter((line) => line.startsWith("match ")),
+      ["match  corne_left  2026-11-19-a328685  8b50040"],
+      "identify: the match of the Corne names the directory in firmware/corne/",
+    );
+    assert.ok(
+      done.out.includes("log    left  2026-10-12T22:23:56Z  corne_left  2026-11-19-a328685  tool  (agrees)"),
+      `identify: the log of the Corne agrees: ${JSON.stringify(done.out)}`,
+    );
+
+    writeFileSync(corneLog, corneLogHeader);
+    const noRow = await run(["corne", "--identify"], t.place);
+    assert.equal(noRow.exitCode, 1, "identify: a half of the Corne with no row exits 1");
+    assert.ok(
+      noRow.out.some((line) => line.startsWith("warning: ") && line.includes("./scripts/flash.ts corne left --already-flashed --firmware 2026-11-19-a328685.")),
+      `identify: the warning gives the record command of the Corne: ${JSON.stringify(noRow.out)}`,
+    );
+  });
+
+  // settings_reset is the same file for both keyboards. It names no keyboard,
+  // thus it gives no warning about the other keyboard.
+  await withRoot(async (t) => {
+    const corneRoot = join(t.root, "firmware", "corne");
+    const sofle = writeFakeUf2Build(t.firmwareRoot, "2026-11-19-a328685", COMMIT_A, "one run");
+    writeFakeUf2Build(corneRoot, "2026-11-19-a328685", COMMIT_A, "one run", {}, CORNE);
+    writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(sofle, "right", "settings_reset")]));
+    writeFakeDrive(t.volumes, makeReadBack(sofle.bytes.settings_reset));
+
+    const done = await run(["sofle", "right", "--identify"], t.place);
+    assert.equal(done.exitCode, 0, `identify: a shared settings_reset agrees with the log of the Sofle: ${JSON.stringify(done.out)}`);
+    assert.deepEqual(
+      done.out.filter((line) => line.startsWith("match ")),
+      ["match  settings_reset  2026-11-19-a328685  8b50040"],
+      "identify: the settings_reset of the Corne gives no match line",
+    );
+    assert.deepEqual(done.out.filter((line) => line.startsWith("warning: ")), [], "identify: a shared settings_reset gives no warning");
+  });
+
+  // No firmware/corne/ yet: a command of the Corne reads no build of its own,
+  // and it does not stop.
+  await withRoot(async (t) => {
+    writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    writeFakeDrive(t.volumes, makeReadBack(null));
+    const done = await run(["corne", "--identify"], t.place);
+    assert.deepEqual(done.err, [], "identify: a Corne with no firmware/corne/ prints nothing to standard error");
+    assert.equal(done.exitCode, 1, "identify: no match exits 1");
+    assert.ok(
+      done.out.includes("no build in firmware/corne/ or in firmware/sofle/ matches the bytes of the half"),
+      `identify: the line names the directories of both keyboards: ${JSON.stringify(done.out)}`,
+    );
+  });
+
+  // A bad file stops the tool before the wait, in the directory of either keyboard.
+  await withRoot(async (t) => {
+    const corneRoot = join(t.root, "firmware", "corne");
+    const sofle = writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
+    const corne = writeFakeUf2Build(corneRoot, "2026-11-19-a328685", COMMIT_A, "2026-11-19-a328685", {}, CORNE);
+    writeFileSync(join(corne.dir, "corne_left.uf2"), sofle.bytes.sofle_left);
+    const badCorne = await run(["sofle", "--identify"], t.place);
+    assert.equal(badCorne.exitCode, 2, "identify: a file of firmware/corne/ that does not agree with its manifest stops the Sofle too");
+    assert.match(badCorne.err.join("\n"), /corne_left\.uf2 does not agree/, "identify: the stop names the file of the Corne");
+    assert.deepEqual(badCorne.out, [], "identify: the stop comes before the wait for the drive");
+
+    writeFileSync(join(corne.dir, "corne_left.uf2"), corne.bytes.corne_left);
+    writeFileSync(join(sofle.dir, "corne_right.uf2"), corne.bytes.corne_right);
+    const foreign = await run(["sofle", "--identify"], t.place);
+    assert.equal(foreign.exitCode, 2, "identify: an image of the Corne in firmware/sofle/ stops the tool");
+    assert.match(foreign.err.join("\n"), /corne_right\.uf2 is not an image of the Sofle/, "identify: the stop names the file and the keyboard");
+  });
 
   // --- identify: the tool shows the time that remains while it waits for the drive ---
   // The lines name the half only when the person named it. With no half, the
