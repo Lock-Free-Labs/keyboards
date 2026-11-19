@@ -1,0 +1,66 @@
+/*
+ * Test of the touch code of the TPS43 listener.
+ *
+ * The TPS43 driver sends INPUT_BTN_TOUCH 1 when the first finger lands, and
+ * INPUT_BTN_TOUCH 0 when the last finger lifts. ZMK main presses mouse button
+ * 0 for that code. A touch then holds the left button, and a cursor movement
+ * becomes a drag. The driver sends INPUT_BTN_0 for a tap and INPUT_BTN_1 for
+ * a two-finger tap, and those clicks must pass. This case proves both sides:
+ * the touch code stops, and a click passes. The mock below takes the place of
+ * the trackpad and sends:
+ *   one finger lands, moves by 10/5, and lifts.
+ *   two fingers land, scroll by a wheel value of 16, and lift.
+ *   a tap: touch down, touch up, then INPUT_BTN_0 press and release.
+ *   a two-finger tap: touch down, touch up, then INPUT_BTN_1 press and release.
+ * The driver reports the touch change before the gesture (tps43.c). The
+ * snapshot holds a movement of 10/5, a scroll of 0/2, and the button lines of
+ * the two taps. It holds no button line of a touch.
+ */
+
+#include "../../config/tps43-listener.dtsi"
+#include <dt-bindings/zmk/kscan_mock.h>
+
+/ {
+    tps43_trackpad: tps43_trackpad {
+        compatible = "zmk,input-mock";
+        event-startup-delay = <100>;
+        event-period = <100>;
+        events
+            = <INPUT_EV_KEY INPUT_BTN_TOUCH 1 1>
+            , <INPUT_EV_REL INPUT_REL_X 10 0>
+            , <INPUT_EV_REL INPUT_REL_Y 5 1>
+            , <INPUT_EV_KEY INPUT_BTN_TOUCH 0 1>
+            , <INPUT_EV_KEY INPUT_BTN_TOUCH 1 1>
+            , <INPUT_EV_REL INPUT_REL_WHEEL 16 1>
+            , <INPUT_EV_KEY INPUT_BTN_TOUCH 0 1>
+            , <INPUT_EV_KEY INPUT_BTN_TOUCH 1 1>
+            , <INPUT_EV_KEY INPUT_BTN_TOUCH 0 1>
+            , <INPUT_EV_KEY INPUT_BTN_0 1 1>
+            , <INPUT_EV_KEY INPUT_BTN_0 0 1>
+            , <INPUT_EV_KEY INPUT_BTN_TOUCH 1 1>
+            , <INPUT_EV_KEY INPUT_BTN_TOUCH 0 1>
+            , <INPUT_EV_KEY INPUT_BTN_1 1 1>
+            , <INPUT_EV_KEY INPUT_BTN_1 0 1>
+            ;
+        exit-after;
+    };
+
+    keymap {
+        compatible = "zmk,keymap";
+        label = "Default keymap";
+
+        default_layer {
+            bindings = <&none>;
+        };
+    };
+};
+
+/*
+ * The kscan mock exits the simulation when its last event ends. An empty list
+ * exits at once, before the first input event. This one event waits 5 seconds.
+ * The input mock above has exit-after, thus it ends the run after its last
+ * event, long before the kscan mock.
+ */
+&kscan {
+    events = <ZMK_MOCK_PRESS(0,0,5000)>;
+};

@@ -1,0 +1,29 @@
+# This file generates the GitHub Actions matrix.
+#
+# ZMK main moved to Zephyr 4.1, and a board name now carries a revision and a
+# variant. The old name `nice_nano_v2` does not resolve on main. The name below
+# reads as the `nice_nano` board, revision 2.0.0, in its `zmk` variant. Each
+# file name then holds `nice_nano@2.0.0__zmk`, because the workflow writes each
+# `/` of the board as `_`.
+#
+# I write the revision out, as zmk-config-corne does. `nice_nano//zmk` also
+# works today, because 2.0.0 is the default revision. A new default then builds
+# firmware for another controller with no word, and I own the v2 only.
+#
+# See https://zmk.dev/blog/2025/12/09/zephyr-4-1#zmk-board-variant
+#
+# The shields did not change. Only the board did.
+#
+# The right half is the central half (timmattison/keyboards#15), so it takes
+# the studio-rpc-usb-uart snippet. ZMK Studio talks to the central half over
+# USB. The build cases in tests/ read this file, so they test the same board
+# and snippet as GitHub Actions.
+---
+include:
+  - board: "nice_nano@2.0.0//zmk"
+    shield: sofle_left
+  - board: "nice_nano@2.0.0//zmk"
+    shield: sofle_right
+    snippet: studio-rpc-usb-uart
+  - board: "nice_nano@2.0.0//zmk"
+    shield: settings_reset

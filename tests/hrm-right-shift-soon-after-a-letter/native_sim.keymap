@@ -1,0 +1,26 @@
+/*
+ * The right-hand Shift soon after a letter: T, then J soon after it, with a
+ * tap of E while J is down.
+ *
+ * The J press comes 80 ms after the T press. The E tap comes while J is down,
+ * so J must give Shift, and E must become a capital.
+ *
+ * This is hrm-shift-soon-after-a-letter on the other hand. The two Shift keys
+ * are separate nodes, so each one needs its own test.
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        /* A letter. */
+        HRM_PRESS(POS_T, 50)
+        HRM_RELEASE(POS_T, 30)
+        /* Hold J, 80 ms after the T press. */
+        HRM_PRESS(POS_J, 40)
+        /* Tap E while J is down. */
+        HRM_PRESS(POS_E, 30)
+        HRM_RELEASE(POS_E, 30)
+        HRM_RELEASE(POS_J, 300)
+    >;
+};

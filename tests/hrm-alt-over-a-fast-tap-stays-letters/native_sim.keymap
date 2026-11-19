@@ -1,0 +1,25 @@
+/*
+ * A fast word across the hands stays letters: "sm" types "sm", not Alt+M.
+ *
+ * Press S, tap M on the other hand while S is down, then release S, 100 ms
+ * after its press. A fast "smile" overlaps the keys in this way. The keyboard
+ * must type "s" and "m".
+ *
+ * Control, Alt, and GUI give their modifier only when the key stays down for
+ * the 200 ms tapping term. The balanced flavor failed this test: the release
+ * of M under S gave Alt+M. Shift keeps the balanced flavor, so
+ * hrm-shift-over-a-tap still gives "?".
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_S, 40)
+        /* Tap M, on the other hand, while S is down. */
+        HRM_PRESS(POS_M, 30)
+        HRM_RELEASE(POS_M, 30)
+        /* Release S, 100 ms after its press. */
+        HRM_RELEASE(POS_S, 300)
+    >;
+};

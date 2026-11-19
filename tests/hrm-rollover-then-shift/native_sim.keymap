@@ -1,0 +1,28 @@
+/*
+ * A roll into F, then a tap of / inside F, gives Shift.
+ *
+ * Type E, and roll into F: E comes up while F is down. Then tap / while F is
+ * still down. The E press came before the F press, thus E is not a key tapped
+ * inside F. The / tap is the first key tapped inside F, and / is on the other
+ * hand. F must give Shift, and / must become ?. The keyboard must type "e?".
+ *
+ * ZMK 5b51501 failed this test. With hold-trigger-on-release, it counted the
+ * release of E, which went down before F, as the first other key. Thus the
+ * keyboard typed "ef/".
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_E, 40)
+        /* Roll into F. */
+        HRM_PRESS(POS_F, 30)
+        /* E comes up while F is down: the roll into F. */
+        HRM_RELEASE(POS_E, 30)
+        /* Tap / while F is down. */
+        HRM_PRESS(POS_FSLH, 30)
+        HRM_RELEASE(POS_FSLH, 30)
+        HRM_RELEASE(POS_F, 300)
+    >;
+};

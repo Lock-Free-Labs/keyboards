@@ -1,0 +1,27 @@
+/*
+ * The dictation chord directly after a letter: T, then L and ; held together.
+ *
+ * The L press comes 80 ms after the T press, and the ; press 20 ms after L.
+ * Both keys stay down for longer than the tapping term, so the keyboard must
+ * send right Alt and right Control, and no letter. Control+Alt starts the
+ * dictation software (timmattison/keyboards#10).
+ *
+ * An idle rule of 180 ms failed this test. L came less than 180 ms after the
+ * T, so L was a tap at once. Its "l" started the 180 ms again, so ; was a tap
+ * too, and the keyboard typed "l;".
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        /* A letter. */
+        HRM_PRESS(POS_T, 50)
+        HRM_RELEASE(POS_T, 30)
+        /* Hold L and ;, 80 ms after the T press. */
+        HRM_PRESS(POS_L, 20)
+        HRM_PRESS(POS_SEMI, 400)
+        HRM_RELEASE(POS_SEMI, 20)
+        HRM_RELEASE(POS_L, 300)
+    >;
+};

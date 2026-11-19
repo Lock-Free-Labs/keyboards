@@ -1,0 +1,14 @@
+{
+  "board": "nice_nano@2.0.0//zmk",
+  "shield": "sofle_right",
+  "compatible": "azoteq,tps43",
+  "properties": {
+    "swipes": false,
+    "three-finger-swipe": false,
+    "scroll": true,
+    "zoom": true,
+    "single-tap": true,
+    "two-finger-tap": true,
+    "press-and-hold": true
+  }
+}

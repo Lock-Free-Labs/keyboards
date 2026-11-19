@@ -1,0 +1,27 @@
+/*
+ * Two home row mods on the right hand combine: GUI+Shift+E.
+ *
+ * Hold K, then hold J, then tap E on the other hand, then release J and K.
+ * The keyboard must send right GUI and right Shift together with E.
+ *
+ * This is hrm-two-mods-on-one-hand on the other hand. The nodes of each hand
+ * are separate, so each hand needs its own test.
+ *
+ * GUI gives its modifier only when K stays down for the 200 ms tapping term,
+ * so E comes 280 ms after the K press.
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        /* Hold K, then J. Hold both for the tapping term. */
+        HRM_PRESS(POS_K, 30)
+        HRM_PRESS(POS_J, 250)
+        /* Tap E, on the other hand, while K and J are down. */
+        HRM_PRESS(POS_E, 30)
+        HRM_RELEASE(POS_E, 30)
+        HRM_RELEASE(POS_J, 30)
+        HRM_RELEASE(POS_K, 300)
+    >;
+};

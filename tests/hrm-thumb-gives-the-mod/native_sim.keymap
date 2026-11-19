@@ -1,0 +1,29 @@
+/*
+ * A thumb key inside a held home row key gives the modifier.
+ *
+ * Hold S, tap Backspace while S is down, and keep S down for 270 ms. Then
+ * release S. Backspace is a left thumb key, on the same half as S. The
+ * keyboard must send Alt+Backspace, which deletes a word on macOS.
+ *
+ * S stays down for 270 ms, because Alt gives its modifier only after the
+ * tapping term. hrm-alt-over-a-fast-thumb-stays-letters releases S sooner and
+ * gets "s".
+ *
+ * This case proves that the trigger list of hml includes a left thumb key. A
+ * key that is not in the list makes S a tap at the tapping term.
+ * hrm-right-thumb-gives-the-mod proves that the trigger list of the right Shift
+ * key includes a right thumb key.
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_S, 40)
+        /* Tap Backspace, a left thumb key, while S is down. */
+        HRM_PRESS(POS_BSPC, 30)
+        HRM_RELEASE(POS_BSPC, 200)
+        /* Release S, 270 ms after its press. */
+        HRM_RELEASE(POS_S, 300)
+    >;
+};

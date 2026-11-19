@@ -1,0 +1,58 @@
+name: Build ZMK firmware
+on: [push, pull_request, workflow_dispatch]
+
+jobs:
+  tool-test:
+    name: The tests of the scripts
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # keymap-image.ts runs keymap-drawer through uvx, and its self-test parses
+      # the real keymap. A self-test that skips when uvx is missing reports green
+      # and proves nothing, thus this job installs uv. The hash pins the action,
+      # and `version` pins uv to the version that the Mac ran the self-test with.
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.9.13"
+          enable-cache: false
+
+      # This job runs the self-tests of get-firmware.ts, firmware-test.ts,
+      # keymap-image.ts, and flash.ts. It runs no download, no Docker, and no
+      # flash. A download needs the API, a token, and a disk. A broken script is
+      # what this job catches. The self-test of firmware-test.ts holds the
+      # mutation tests. They make an empty tests directory and an empty
+      # snapshot fail.
+      - name: Test get-firmware.ts
+        run: npx --yes tsx scripts/get-firmware.ts --self-test
+
+      - name: Test firmware-test.ts
+        run: npx --yes tsx scripts/firmware-test.ts --self-test
+
+      # The self-test parses config/sofle.keymap with keymap-drawer.yaml, and it
+      # fails on each binding that shows raw. Shims replace rsvg-convert and ic,
+      # because this machine has no terminal that shows images.
+      - name: Test keymap-image.ts
+        run: npx --yes tsx scripts/keymap-image.ts --self-test
+
+      # The self-test of flash.ts makes a temporary directory for the drive and
+      # for firmware/. It never touches /Volumes or the firmware/ of the checkout.
+      - name: Test flash.ts
+        run: npx --yes tsx scripts/flash.ts --self-test
+
+  # This job does not wait for the tests of the scripts. A red test of a script
+  # must never stop me from getting firmware. scripts/get-firmware.ts obeys the
+  # same rule when it picks a run to download: it reads the build jobs, and it
+  # reads them alone.
+  build:
+    # The same hash as the zmk project in config/west.yml. The fork
+    # timmattison/zmk holds that hash on its main branch. Then the build tools
+    # match the source. With @main, a new ZMK commit can change the build with
+    # no change in this repository.
+    uses: timmattison/zmk/.github/workflows/build-user-config.yml@128d801693cd986eeb4b941b6fcf5177c88e41d7

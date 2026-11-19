@@ -1,0 +1,15 @@
+{
+  "description": "The left half is the peripheral half (timmattison/keyboards#15). It sends its keys and its encoder to the right half. It has no USB keyboard, no ZMK Studio, no trackpad driver, and no trackpad listener. No split proxy carries the trackpad: DT_HAS_ZMK_INPUT_SPLIT_ENABLED is n.",
+  "shield": "sofle_left",
+  "kconfig": {
+    "CONFIG_ZMK_SPLIT": "y",
+    "CONFIG_ZMK_SPLIT_ROLE_CENTRAL": "n",
+    "CONFIG_ZMK_USB": "n",
+    "CONFIG_ZMK_STUDIO_RPC": "n",
+    "CONFIG_ZMK_STUDIO_TRANSPORT_UART": "n",
+    "CONFIG_INPUT_TPS43": "n",
+    "CONFIG_DT_HAS_AZOTEQ_TPS43_ENABLED": "n",
+    "CONFIG_DT_HAS_ZMK_INPUT_PROCESSOR_ZOOM_ENABLED": "n",
+    "CONFIG_DT_HAS_ZMK_INPUT_SPLIT_ENABLED": "n"
+  }
+}

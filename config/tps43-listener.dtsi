@@ -1,0 +1,105 @@
+/*
+ * The processors and the listener of the Azoteq TPS43 trackpad.
+ *
+ * This file turns the trackpad input events into mouse movement, scroll,
+ * pinch-zoom and swipe behaviors. config/sofle_right.overlay includes it, and
+ * each snapshot case in tests/ includes it. Thus a snapshot test runs the
+ * real chain.
+ *
+ * The file that includes this one must define a node with the label
+ * tps43_trackpad. The right overlay gives that label to the TPS43 node. The
+ * right half is the central half (timmattison/keyboards#15), so the listener
+ * reads the trackpad directly, with no split proxy. A test gives the label to
+ * an input mock.
+ */
+
+#include <input/processors.dtsi>
+#include <dt-bindings/input/input-event-codes.h>
+#include <dt-bindings/zmk/keys.h>
+#include <behaviors.dtsi>
+
+// This define is off for macOS. Thus swipe and zoom send the macOS
+// shortcuts in the #else branches below. When the define is on, swipe and
+// zoom send Ctrl shortcuts for Windows and Linux.
+// #define TRACKPAD_WIN_MODE
+
+/ {
+    input_processors {
+        // The TPS43 driver (tps43.c at c329f30) sends INPUT_BTN_TOUCH 1 when
+        // the first finger lands, and INPUT_BTN_TOUCH 0 when the last finger
+        // lifts. ZMK main (5b51501) presses mouse button 0 for that code.
+        // ZMK v0.3 ignored it. Thus each touch held the left button: a cursor
+        // movement became a drag, and a two-finger scroll in Google Maps
+        // panned the map. This processor binds the code to &none and stops it
+        // before the listener sees it. Tap-to-click and press-and-hold still
+        // click, because the driver sends INPUT_BTN_0 and INPUT_BTN_1 for
+        // those. The case tests/tps43-touch tests that the touch code stops
+        // and that a tap and a two-finger tap still click.
+        touch_stopper: touch_stopper {
+            compatible = "zmk,input-processor-behaviors";
+            #input-processor-cells = <0>;
+            codes = <INPUT_BTN_TOUCH>;
+            bindings = <&none>;
+        };
+
+        zip_zoom_mapper: zip_zoom_mapper {
+            compatible = "zmk,input-processor-zoom";
+            #input-processor-cells = <0>;
+            event-code = <INPUT_REL_MISC>;
+            sensitivity = <10>;
+#ifdef TRACKPAD_WIN_MODE
+            bindings = <&kp LC(MINUS)>, <&kp LC(EQUAL)>;
+#else
+            bindings = <&kp LG(MINUS)>, <&kp LG(EQUAL)>;
+#endif
+            track-remainders;
+        };
+
+        swipe_button_mapper: swipe_button_mapper {
+            compatible = "zmk,input-processor-behaviors";
+            #input-processor-cells = <0>;
+            codes = <INPUT_BTN_NORTH INPUT_BTN_EAST INPUT_BTN_SOUTH INPUT_BTN_WEST>;
+#ifdef TRACKPAD_WIN_MODE
+            bindings = <&kp LG(TAB)>, <&kp LC(PG_DN)>, <&kp LG(D)>, <&kp LC(PG_UP)>;
+#else
+            // The default macOS shortcuts, in the order of codes: Mission
+            // Control, move right a Space, application windows, and move
+            // left a Space. See "The tests after the flash" in NOTES.md.
+            // The right half sends no swipe code now, because
+            // sofle_right.overlay turns the swipes off. This mapper stays
+            // for timmattison/keyboards#14.
+            bindings = <&kp LC(UP)>, <&kp LC(RIGHT)>, <&kp LC(DOWN)>, <&kp LC(LEFT)>;
+#endif
+        };
+    };
+
+    tps43_listener: tps43_listener {
+        compatible = "zmk,input-listener";
+        status = "okay";
+        device = <&tps43_trackpad>;
+        // zip_scroll_scaler divides each vertical and horizontal wheel value
+        // by 8. The TPS43 driver on the right half sends all of the finger
+        // movement of each report as wheel units, because scroll-sensitivity
+        // is 100 in sofle_right.overlay. macOS reads each unit as one click
+        // of a mouse wheel, and Google Maps zooms one step for each click.
+        // track-remainders keeps the part that each division discards. Thus
+        // small movements add up, and a slow movement still scrolls.
+        //
+        // 8 passed the scroll tests of "The tests after the flash" in NOTES.md
+        // on 2026-10-02, on the firmware of run 37012990402. That build is ZMK
+        // v0.3 from before the move to ZMK main. The board tests on a 5b51501
+        // build are not done yet. tests/tps43-scroll passes on 5b51501. Google
+        // Maps zooms at a usable speed, and a slow movement still scrolls. Keep
+        // the multiplier at 1, because the scaler multiplies in 16-bit math. A
+        // change here needs a flash of the right half only. See "The scroll
+        // speed" in NOTES.md.
+        //
+        // touch_stopper is first, so the code INPUT_BTN_TOUCH stops before
+        // any other processor and before the listener.
+        input-processors = <&touch_stopper>,
+                           <&zip_xy_scaler 100 100>,
+                           <&zip_scroll_scaler 1 8>,
+                           <&zip_zoom_mapper>,
+                           <&swipe_button_mapper>;
+    };
+};

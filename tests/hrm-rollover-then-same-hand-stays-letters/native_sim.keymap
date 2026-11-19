@@ -1,0 +1,28 @@
+/*
+ * A roll into F, then a tap of E inside F, stays three letters.
+ *
+ * Type P, and roll into F: P comes up while F is down. Then tap E while F is
+ * still down. P is on the right hand, and E is on the left hand, as F is.
+ * The keyboard must type "pfe" and give no Shift. The rolled P must not make
+ * F a hold.
+ *
+ * ZMK 5b51501 failed this test. With hold-trigger-on-release, it counted the
+ * release of P, which went down before F, as the first other key. P is on the
+ * other hand, thus F became a hold. Thus the keyboard typed "pE".
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_P, 40)
+        /* Roll into F. */
+        HRM_PRESS(POS_F, 30)
+        /* P comes up while F is down: the roll into F. */
+        HRM_RELEASE(POS_P, 30)
+        /* Tap E, on the same hand, while F is down. */
+        HRM_PRESS(POS_E, 30)
+        HRM_RELEASE(POS_E, 30)
+        HRM_RELEASE(POS_F, 300)
+    >;
+};

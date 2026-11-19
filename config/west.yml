@@ -1,0 +1,43 @@
+manifest:
+  remotes:
+    - name: timmattison
+      url-base: https://github.com/timmattison
+    - name: beekeeb
+      url-base: https://github.com/beekeeb
+    # Additional modules containing boards/shields/custom code can be listed here as well
+    # See https://docs.zephyrproject.org/3.2.0/develop/west/manifest.html#projects
+  projects:
+    # Pin ZMK to the commit 128d801 on main of the fork timmattison/zmk. That
+    # commit is 5b51501, the merge of zmkfirmware/zmk#3110 (the fix of the
+    # freeze of the right half), plus the fix of the hold-tap from
+    # timmattison/zmk#1: with hold-trigger-on-release, only the release of a key
+    # that went down after the home row key counts. A branch name lets a new ZMK
+    # commit change the firmware with no change in this repository, so the pin
+    # is a full hash. The workflow in .github/workflows/build.yml names the same
+    # hash. Keep the two the same.
+    #
+    # Zephyr comes from the import of app/west.yml at this pin. That file names
+    # the branch v4.1.0+zmk-fixes, not a commit, so NOTES.md records the tip of
+    # that branch on the day of each build. An override here must copy the
+    # import list of app/west.yml, and each move of this pin can make the copy
+    # stale.
+    - name: zmk
+      remote: timmattison
+      revision: 128d801693cd986eeb4b941b6fcf5177c88e41d7
+      import: app/west.yml
+    # Pin each driver module to the commit that the last green vendor build
+    # used (run 35932323567, 2026-09-23). With a branch name, a new commit
+    # of a module changes the firmware with no change in this repository.
+    # To move a pin, change the hash and get a green build. Then flash the
+    # right half. Both modules act on the right half, the central half since
+    # timmattison/keyboards#15. See NOTES.md.
+    - name: zmk_driver_azoteq
+      remote: beekeeb
+      # This commit is on main, the branch that the vendor config named.
+      # master, the default branch of the module, does not hold it.
+      revision: c329f309b7481e5723603550b15f48e24d0c8a6a
+    - name: zmk-input-zoom
+      remote: beekeeb
+      revision: 91bbe0c0e02145da50c9df798489479d28be1804
+  self:
+    path: config
