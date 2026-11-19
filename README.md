@@ -82,6 +82,12 @@ timmattison/keyboards#38 moved it here, with its history. The tags
   [The ZMK pin of both wireless keyboards](#the-zmk-pin-of-both-wireless-keyboards--scriptsbump-zmkts).
 - `scripts/get-firmware.ts corne` gets the newest green firmware into
   `firmware/corne/<date>-<short hash>/`, with a manifest that names the commit.
+- `scripts/flash.ts corne` flashes one half or both halves, and adds a row for
+  each half to `firmware/corne/flash-log.md`.
+  `./scripts/flash.ts corne both` flashes the right half, then the left half,
+  because the left half is the central half. The same script flashes the
+  Sofle, and each command names the keyboard. See
+  [The wireless Sofle](#the-wireless-sofle--configsoflekeymap).
 - The keymap is `config/corne.keymap`. The options are `config/corne.conf`.
   The home row mods are in `config/homerow-mods.dtsi`.
 
@@ -121,15 +127,20 @@ in from the vendor remote.
 - `scripts/get-firmware.ts sofle` gets the newest green firmware of a branch
   into `firmware/sofle/<date>-<short hash>/`, with a manifest that names the
   commit. With no `--branch` option, the branch is the branch of the checkout.
-- `scripts/flash.ts` flashes one half or both halves, and adds a row for each
-  half to `firmware/sofle/flash-log.md` (timmattison/keyboards#24).
-  `./scripts/flash.ts both` flashes the left half, then the right half, with
-  the files of one build. No key press is necessary between the two halves
-  (timmattison/keyboards#28).
-  `./scripts/flash.ts --status` shows the last row of each half in that log.
-  `./scripts/flash.ts --identify` reads the firmware back from a half in the
-  bootloader, and names the build in `firmware/sofle/` that the half runs
-  (timmattison/keyboards#27).
+- `scripts/flash.ts sofle` flashes one half or both halves, and adds a row for
+  each half to `firmware/sofle/flash-log.md` (timmattison/keyboards#24). Each
+  command names the keyboard, `sofle` or `corne`, and the script picks no
+  keyboard for me.
+  `./scripts/flash.ts sofle both` flashes the left half, then the right half,
+  with the files of one build. No key press is necessary between the two
+  halves (timmattison/keyboards#28).
+  `./scripts/flash.ts sofle --status` shows the last row of each half in that
+  log. `./scripts/flash.ts sofle --identify` reads the firmware back from a
+  half in the bootloader, and names the build in `firmware/` that the half
+  runs (timmattison/keyboards#27).
+- Each half of both wireless keyboards shows the same `NICENANO` drive. Before
+  each copy, `scripts/flash.ts` reads the firmware back from the half. It stops
+  when the half runs a build of the other keyboard in `firmware/`.
 - The keymap is `config/sofle.keymap`. The options are `config/sofle.conf`.
   The home row mods are in `config/homerow-mods.dtsi`.
 
@@ -144,8 +155,9 @@ IF YOU FLASH ONLY ONE HALF AT THAT TIME, THE HALVES DO NOT CONNECT.
 After the switch, flash these halves:
 
 - After a keymap change or a trackpad change, flash the right half only.
-- After a move of the ZMK pin, flash both halves with `./scripts/flash.ts both`.
-  It flashes the left half, then the right half, with the files of one build.
+- After a move of the ZMK pin, flash both halves with
+  `./scripts/flash.ts sofle both`. It flashes the left half, then the right
+  half, with the files of one build.
   The two halves must run the same ZMK.
 - After a change of the left half only, flash the left half.
 
@@ -566,7 +578,7 @@ words must name a file that stands in this repository. The slash keeps
 `nice_view` and `CorneWireless` out, because a shield and a Bluetooth name hold
 no slash. A backticked word that holds whitespace is a command. Its first word
 is the claim, and only when that word passes the same rules. So
-`./scripts/flash.ts --status` claims `./scripts/flash.ts`, and
+`./scripts/flash.ts sofle --status` claims `./scripts/flash.ts`, and
 `git -C vial-qmk status` claims nothing, because `git` holds no slash. A
 backticked word inside a relative link is a claim about this repository, because
 GitHub resolves that link against this repository. The claim is the path of the
@@ -630,8 +642,9 @@ pushes nothing, and changes no comment. After a bump:
 1. Commit and push the change.
 2. Get a green build. The `firmware-tests` job runs the real ZMK tests of the
    home row mods on the new pin, on both keyboards.
-3. Flash both halves of each keyboard from one build. For the wireless Sofle,
-   run `./scripts/flash.ts both`, which flashes the left half first.
+3. Flash both halves of each keyboard from one build. Run
+   `./scripts/flash.ts sofle both` and `./scripts/flash.ts corne both`. Each
+   command flashes the peripheral half first and the central half last.
 
 The script refuses each of these. It then changes no file:
 

@@ -247,7 +247,7 @@ of the move are in timmattison/keyboards#9. The table below records them.
 | Modules | Keep both pins | They build on Zephyr 4.1 (run 37015940433). |
 | Input stack | Keep `CONFIG_INPUT_THREAD_STACK_SIZE` at 2048 | zmkfirmware/zmk#3212. |
 | Encoder | Keep speed 94, `tap-ms` 24, `steps` 60, and 30 triggers each rotation | See [The encoders](#the-encoders). |
-| Flash | Flash both halves with `./scripts/flash.ts both`, with the files of one build. See [Procedure: flash both halves](#procedure-flash-both-halves). | The two halves must run the same ZMK. |
+| Flash | Flash both halves with `./scripts/flash.ts sofle both`, with the files of one build. See [Procedure: flash both halves](#procedure-flash-both-halves). | The two halves must run the same ZMK. |
 
 `config/west.yml` pins `zmk` to the full hash. It has no default revision.
 Zephyr comes from the import of `app/west.yml` at that pin. That file names the
@@ -1333,21 +1333,25 @@ procedure.
 5. Flash the right file, and record the flash:
 
    ```sh
-   ./scripts/flash.ts right
+   ./scripts/flash.ts sofle right
    ```
 
-   The tool waits for the `NICENANO` drive, copies
-   `firmware/sofle/latest/sofle_right.uf2` to it, and waits for the drive to close.
-   Then it adds a row to [the flash log](#the-flash-log). Each wait shows
-   what the tool waits for. See [What the tool shows](#what-the-tool-shows).
-   macOS can show a message that the disk did not eject correctly. Ignore it.
+   The tool waits for the `NICENANO` drive. It makes sure that the half is not
+   a half of the Corne (see
+   [The guard against a half of the other keyboard](#the-guard-against-a-half-of-the-other-keyboard)).
+   It then copies `firmware/sofle/latest/sofle_right.uf2` to the drive, and
+   waits for the drive to close. Then it adds a row to
+   [the flash log](#the-flash-log). Each wait shows what the tool waits for.
+   See [What the tool shows](#what-the-tool-shows). macOS can show a message
+   that the disk did not eject correctly. Ignore it.
 6. Wait for the right half to restart and to connect to the left half.
 7. Do [the tests after the flash](#the-tests-after-the-flash).
 
 The computer keeps its pairing.
 
-To flash a build other than `firmware/sofle/latest`, add `--firmware` and the name of
-its directory, for example `./scripts/flash.ts right --firmware last-known-good`.
+To flash a build other than `firmware/sofle/latest`, add `--firmware` and the
+name of its directory, for example
+`./scripts/flash.ts sofle right --firmware last-known-good`.
 
 ## Procedure: flash the left half
 
@@ -1372,7 +1376,7 @@ CONNECT ONE HALF AT A TIME, AND FLASH `sofle_left` TO THE LEFT HALF ONLY.
 5. Flash the left file, and record the flash:
 
    ```sh
-   ./scripts/flash.ts left
+   ./scripts/flash.ts sofle left
    ```
 
    The tool waits for the `NICENANO` drive, copies
@@ -1393,16 +1397,18 @@ Flash both halves in these cases:
   `CONFIG_BT_CTLR_PHY_2M`.
 - A change of the `steps` of an encoder.
 
-`./scripts/flash.ts both` flashes the left half, then the right half, with the
-files of one build. It finds the build directory one time, at the start. Thus a
-new `firmware/sofle/latest` during the run does not change the file of the right
-half. The tool never waits for a key press. The `NICENANO` drive of each half
-starts the flash of that half, so no key is necessary while a half is in its
-bootloader.
+`./scripts/flash.ts sofle both` flashes the left half, then the right half,
+with the files of one build. It finds the build directory one time, at the
+start. Thus a new `firmware/sofle/latest` during the run does not change the
+file of the right half. The tool never waits for a key press. The `NICENANO`
+drive of each half starts the flash of that half, so no key is necessary while
+a half is in its bootloader.
 
 The left half is first. The right half is the central half, so it still types
 during the flash of the left half. During the flash of the right half, the
-keyboard types nothing, and the tool needs no key.
+keyboard types nothing, and the tool needs no key. On the Corne, the left half
+is the central half, thus `./scripts/flash.ts corne both` flashes the right
+half first. The tool takes the order from the keyboard of the command.
 
 Before the copy to the left half, the tool does every check for both halves.
 Both files must agree with `MANIFEST.md`. The log must be writable. Neither
@@ -1417,18 +1423,19 @@ gives its steps. `--already-flashed` records one flash of one half.
 
 CAUTION: BOTH HALVES OPEN A DRIVE WITH THE SAME NAME, `NICENANO`. THE TOOL
 CANNOT TELL WHICH HALF OPENED THE DRIVE. CONNECT ONLY THE HALF THAT THE TOOL
-NAMES.
+NAMES. THE GUARD STOPS A HALF OF THE CORNE, BUT NOT THE OTHER HALF OF THE SOFLE.
 
 1. [Get the firmware](#procedure-get-the-firmware).
 2. Turn on both halves.
 3. Flash both halves, and record each flash:
 
    ```sh
-   ./scripts/flash.ts both
+   ./scripts/flash.ts sofle both
    ```
 
-   To flash a build other than `firmware/sofle/latest`, add `--firmware` and the name
-   of its directory, for example `./scripts/flash.ts both --firmware last-known-good`.
+   To flash a build other than `firmware/sofle/latest`, add `--firmware` and
+   the name of its directory, for example
+   `./scripts/flash.ts sofle both --firmware last-known-good`.
 4. When the tool tells you, connect the left half to the computer with a USB
    cable. Double-tap the reset button of the left half.
 
@@ -1454,11 +1461,11 @@ pairing.
 - If the message does not tell which half runs the build, no half changed and
   the log did not change. The tool stopped before the copy to the left half,
   or the drive of the left half did not close. Correct the cause, and run
-  `./scripts/flash.ts both` again.
+  `./scripts/flash.ts sofle both` again.
 - If the message tells which half runs the build, it gives the command that
   finishes the work, for example
-  `./scripts/flash.ts right --firmware 2026-10-12-0e6bfa6`. Do the work that
-  the message gives first, then run that command. It flashes the right half
+  `./scripts/flash.ts sofle right --firmware 2026-10-12-0e6bfa6`. Do the work
+  that the message gives first, then run that command. It flashes the right half
   from the same build. When the left half took its file and the tool wrote its
   row, the log keeps that row.
 
@@ -1473,11 +1480,14 @@ command. For a flash of the right half, the lines are these:
 ```text
 waiting up to 60 s for the NICENANO drive of the right half. Double-tap the reset button of the right half.
 still waiting for the NICENANO drive of the right half. 50 s remain.
+reading CURRENT.UF2 from /Volumes/NICENANO, to make sure that the half is not a half of the Corne.
 copied sofle_right.uf2 to /Volumes/NICENANO. Waiting up to 30 s for the drive to close.
 the drive closed. The right half took sofle_right.uf2.
 ```
 
 The tool shows a `still waiting` line each 10 seconds until the drive opens.
+The `reading` line comes from the guard (see
+[The guard against a half of the other keyboard](#the-guard-against-a-half-of-the-other-keyboard)).
 `both` shows the same lines for each half. Before the left half, it also shows
 the build and the line that tells you to connect the left half. After the left
 half, it shows the line that tells you to change the halves.
@@ -1504,7 +1514,7 @@ CONNECT ONE HALF AT A TIME. FLASH EACH FILE TO ITS OWN HALF ONLY.
 5. Flash the reset file to the right half, and record the flash:
 
    ```sh
-   ./scripts/flash.ts right --settings-reset
+   ./scripts/flash.ts sofle right --settings-reset
    ```
 
 6. When the tool shows the flash, disconnect the right half.
@@ -1513,7 +1523,7 @@ CONNECT ONE HALF AT A TIME. FLASH EACH FILE TO ITS OWN HALF ONLY.
 9. Flash the reset file to the left half, and record the flash:
 
    ```sh
-   ./scripts/flash.ts left --settings-reset
+   ./scripts/flash.ts sofle left --settings-reset
    ```
 
 10. When the tool shows the flash, disconnect the left half.
@@ -1521,7 +1531,7 @@ CONNECT ONE HALF AT A TIME. FLASH EACH FILE TO ITS OWN HALF ONLY.
 12. Flash the right file, and record the flash:
 
     ```sh
-    ./scripts/flash.ts right
+    ./scripts/flash.ts sofle right
     ```
 
 13. When the tool shows the flash, disconnect the right half.
@@ -1529,7 +1539,7 @@ CONNECT ONE HALF AT A TIME. FLASH EACH FILE TO ITS OWN HALF ONLY.
 15. Flash the left file, and record the flash:
 
     ```sh
-    ./scripts/flash.ts left
+    ./scripts/flash.ts sofle left
     ```
 
 16. When the tool shows the flash, disconnect the left half.
@@ -1546,9 +1556,9 @@ If the left keys do not type after step 18, the halves did not connect. Do steps
 To go back to a firmware from before timmattison/keyboards#15, do this procedure
 with the files of that build. Add `--firmware` and the name of its directory to
 each `./scripts/flash.ts` command, for example
-`./scripts/flash.ts right --firmware 6ff5669`. In those builds, the left half is
-the central half. Never run a half of each era together: the two halves then
-have the same role, and they never connect.
+`./scripts/flash.ts sofle right --firmware 6ff5669`. In those builds, the left
+half is the central half. Never run a half of each era together: the two
+halves then have the same role, and they never connect.
 
 | Build | Directory |
 | --- | --- |
@@ -1559,6 +1569,38 @@ have the same role, and they never connect.
 `firmware/sofle/6ff5669/` and `firmware/sofle/2d3502e-vendor/` have no `MANIFEST.md`. The
 tool finds the file of each half by the start of the name that ZMK wrote, and
 the row says `no manifest` in place of the commit.
+
+## The guard against a half of the other keyboard
+
+Each half of the Sofle and of the Corne shows the same `NICENANO` drive, with
+the same board ID in `INFO_UF2.TXT`. Thus the drive does not tell the keyboard,
+and `./scripts/flash.ts sofle right` can copy `sofle_right.uf2` to a half of
+the Corne. Only the bytes on the chip tell the keyboard of a half.
+
+Before each copy, the tool reads `CURRENT.UF2` from the drive, as
+[`--identify`](#procedure-find-the-firmware-on-a-half) does. It compares the
+bytes with the left and the right image of each build in `firmware/corne/`.
+When the half runs one of them, the tool stops before the copy, and the half
+does not change. A command of the Corne compares the half with
+`firmware/sofle/` in the same way.
+
+| What the tool finds | What the tool does |
+| --- | --- |
+| The half runs a left or a right image of a build of the other keyboard. | It stops with exit code 2, names the image and the build, and copies nothing. Connect a half of the keyboard of the command, or name the other keyboard in the command. The half stays in the bootloader until you press its reset button or disconnect it. |
+| The half runs no image of a build of the other keyboard. | It flashes. A half of the same keyboard, a half with a build that no directory holds, and a new controller all pass. |
+| The half runs `settings_reset`. | It flashes. Both keyboards use the same `settings_reset` file, thus it names no keyboard. |
+| `firmware/<other keyboard>/` holds no build. | It says that it cannot tell the keyboard, and it flashes. A stop blocks each flash until the other keyboard has a build. |
+| The drive has no `CURRENT.UF2`, or `CURRENT.UF2` does not cover an image of the other keyboard. | It stops with exit code 2 and copies nothing, because it cannot make sure. |
+| A file of `firmware/<other keyboard>/` does not agree with its manifest. | It stops before the wait for the drive, as for a file of its own keyboard. |
+
+The guard finds a half of the other keyboard only when `firmware/` holds the
+build that the half runs. Thus commit each build that a half runs. The guard
+does not find the other half of the same keyboard: `sofle_left.uf2` on the
+right half of the Sofle is not a fault that it sees.
+
+The read takes some seconds, and it has the bound of 30 seconds of
+`--identify`. The bytes stay in memory, because they can hold Bluetooth bond
+keys.
 
 ## The flash log
 
@@ -1589,7 +1631,7 @@ this case.
 
 ### Read the log
 
-Run `./scripts/flash.ts --status`. It shows the last row of each half:
+Run `./scripts/flash.ts sofle --status`. It shows the last row of each half:
 
 ```text
 left   2026-10-09  sofle_left  2026-10-09-8b50040  8b50040  by hand
@@ -1606,8 +1648,8 @@ It also gives a warning for each of these conditions:
 | The ZMK pin of a half is not known. A build with no manifest names no commit, and a commit that this checkout does not hold gives no `config/west.yml`. | Run `git fetch`, or make sure by hand that both halves run the same ZMK commit. |
 | `firmware/sofle/latest` is newer than the build on a half. | Flash that half if it needs the newer build. The left half often runs an older build, and that is correct when the change acts on the right half only. |
 | A half does not run `firmware/sofle/last-known-good`. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, move the link to that build. |
-| The flash log of a different worktree holds a newer row of a half. The warning names the worktree, its branch, and the row. | Merge that branch, or run `./scripts/flash.ts --status` in that worktree. |
-| The flash log of a different worktree holds a different row of a half, and the times do not tell which flash came last. A date only and a full time on the same day cause this. The warning names the worktree, its branch, and the row. | Find which flash came last. Then merge that branch, or run `./scripts/flash.ts --status` in that worktree. |
+| The flash log of a different worktree holds a newer row of a half. The warning names the worktree, its branch, and the row. | Merge that branch, or run `./scripts/flash.ts sofle --status` in that worktree. |
+| The flash log of a different worktree holds a different row of a half, and the times do not tell which flash came last. A date only and a full time on the same day cause this. The warning names the worktree, its branch, and the row. | Find which flash came last. Then merge that branch, or run `./scripts/flash.ts sofle --status` in that worktree. |
 | The flash log of a different worktree does not parse. | Fix that log in its own checkout. See "A flash log line does not parse" in [When the tool stops](#when-the-tool-stops-1). |
 | `--status` cannot list the worktrees of the repository. | Git failed. The message tells why. |
 
@@ -1632,7 +1674,7 @@ row with `--already-flashed`. The tool copies nothing, and the source of
 the row is `by hand`:
 
 ```sh
-./scripts/flash.ts right --already-flashed --firmware 2026-10-09-8b50040
+./scripts/flash.ts sofle right --already-flashed --firmware 2026-10-09-8b50040
 ```
 
 - Name the half, as for a flash. Add `--settings-reset` for a flash of
@@ -1667,16 +1709,19 @@ of the left half, the log keeps that row. Each stop exits with code 2.
 | More than one drive starts with `NICENANO` | Two halves are in the bootloader, or macOS kept an old mount point. macOS gives the second drive a name such as `NICENANO 1`. | Disconnect one half. Look in `/Volumes` for an old `NICENANO` directory. |
 | No drive that starts with `NICENANO` appeared | The half did not open its drive in 60 seconds. | Double-tap the reset button of the half, and run the tool again. |
 | The drive has no `INFO_UF2.TXT` | A directory named `NICENANO` is in `/Volumes`, but it is not an open bootloader drive. | Find the half, double-tap its reset button, and run the tool again. |
+| The half runs `<image>` of `firmware/corne/<directory>`, an image of the Corne, and the command names the Sofle | The half on the drive is a half of the Corne. The guard stopped before the copy, and the half did not change. See [The guard against a half of the other keyboard](#the-guard-against-a-half-of-the-other-keyboard). | Press the reset button of the half one time, or disconnect it. Connect the half of the Sofle, and run the tool again. To flash the Corne, run the command with `corne`. |
+| The drive has no `CURRENT.UF2`, or `CURRENT.UF2` does not cover an image of the Corne | The guard cannot make sure that the half is not a half of the Corne. The script copied nothing. | Disconnect the half, connect it again, and run the tool again. If the stop stays, open an issue. |
+| The command names no keyboard | Each command names `sofle` or `corne`, because the tool picks no keyboard. | Add the keyboard, for example `./scripts/flash.ts sofle right`. |
 | The drive did not close after the copy | The drive stayed open for 30 seconds after the copy. The half did not take the file. | Double-tap the reset button, and run the tool again. |
 | The copy failed | The write to the drive failed. The half can have taken part of the file. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, add a row with `--already-flashed`. Else flash again. |
 | The half took the file, but the script cannot write the row | The write to `firmware/sofle/flash-log.md` failed after the drive closed, for example because the disk is full. The half runs the new firmware. The log does not change, because the tool writes a temporary file and renames it over the log only when the write is complete. | Correct the cause, then run the command that the message gives. It adds the row with `--already-flashed`, the time of the flash, and the source `by hand`. |
 | A flash log line does not parse | A person changed `firmware/sofle/flash-log.md` by hand. A merge of two branches can also put the rows of a half out of time order. | Fix the line. Put the rows of each half in time order, or restore the file with git. The tool refuses to flash a half that it cannot record. |
 | The script cannot write the log | `firmware/sofle/` does not let the user write, or the log `firmware/sofle/flash-log.md` exists and does not let the user write. The tool writes a new log in `firmware/sofle/` and renames it over the old one, thus the rename needs a writable `firmware/sofle/`. The rename does not need a writable log, but the tool refuses a read-only log, because a read-only log tells that the log must not change. | Make them writable, for example `chmod u+w firmware/sofle firmware/sofle/flash-log.md`, and run the tool again. |
 | The clock time is earlier than a row of the half | The clock of the computer is wrong. Or a row came from a computer with a clock that was ahead. | If the clock of the computer is wrong, correct the clock. If the clock is correct, wait until the clock passes the time that the message names, and run the tool again. Do not change the row. A row of a half cannot stand before an earlier row. The last row of a half must show its newest flash. |
-| The left half runs `<directory>` now, and the right half does not | `both` stopped after the left half took its file. The right half did not open its drive in 60 seconds, its drive did not close, or the tool cannot write the row of the left half. The halves now run different builds. | If the message also gives an `--already-flashed` command for the left half, correct the cause and run that command first. Then run the command at the end of the message, for example `./scripts/flash.ts right --firmware 2026-10-12-0e6bfa6`. It flashes the right half from the same build. |
+| The left half runs `<directory>` now, and the right half does not | `both` stopped after the left half took its file. The right half did not open its drive in 60 seconds, its drive did not close, or the tool cannot write the row of the left half. The halves now run different builds. | If the message also gives an `--already-flashed` command for the left half, correct the cause and run that command first. Then run the command at the end of the message, for example `./scripts/flash.ts sofle right --firmware 2026-10-12-0e6bfa6`. It flashes the right half from the same build. |
 | The left half runs `<directory>` now. If the tests of the right half fail, flash the right half again | `both` stopped because the copy to the drive of the right half failed. The right half can have taken part of its file. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, add the row of the right half with `--already-flashed`. Else run the command at the end of the message. |
 | Both halves run `<directory>` now | `both` stopped because the tool cannot write the row of the right half. Both halves took their files. The log holds the row of the left half. | Correct the cause, then run the `--already-flashed` command that the message gives for the right half. |
-| The right half does not run `<directory>`. When the left half runs `<directory>`, flash the right half | `both` stopped because the copy to the drive of the left half failed. The left half can have taken part of its file. The tool did not flash the right half. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, add the row of the left half with `--already-flashed`. Else flash the left half again with `./scripts/flash.ts left --firmware <directory>`. Then run the command at the end of the message. |
+| The right half does not run `<directory>`. When the left half runs `<directory>`, flash the right half | `both` stopped because the copy to the drive of the left half failed. The left half can have taken part of its file. The tool did not flash the right half. | Do [the tests after the flash](#the-tests-after-the-flash). If they pass, add the row of the left half with `--already-flashed`. Else flash the left half again with `./scripts/flash.ts sofle left --firmware <directory>`. Then run the command at the end of the message. |
 | `--settings-reset` cannot stand with `both` | `settings_reset` erases every pairing. Its procedure flashes each half with its own command. | See [Procedure: switch the central half to the right half](#procedure-switch-the-central-half-to-the-right-half). |
 | `--already-flashed` cannot stand with `both` | A row by hand records one flash of one half. | Run `--already-flashed` one time for each half, with `left` or `right`. |
 
@@ -1688,16 +1733,20 @@ holds a `tool` row for each one. If an open drive of this board shows no
 an issue.
 
 Run `./scripts/flash.ts --self-test` to run the tests of the tool. They use a
-temporary directory for the drive and for `firmware/sofle/`. They never touch
-`/Volumes` or the `firmware/sofle/` of the checkout.
+temporary directory for the drive and for `firmware/`. They never touch
+`/Volumes` or the `firmware/` of the checkout.
 
 ## Procedure: find the firmware on a half
 
 The flash log records each flash, but it does not read the half.
-`./scripts/flash.ts --identify` reads the firmware back from a half in the
+`./scripts/flash.ts sofle --identify` reads the firmware back from a half in the
 bootloader. It compares the bytes with each image of each build in
 `firmware/sofle/`, and it names each build that the half holds. The bytes on the chip
-are the proof (timmattison/keyboards#27).
+are the proof (timmattison/keyboards#27). It also compares the bytes with the
+left and the right image of each build in `firmware/corne/`. When the half runs
+one of them, the tool names the build, warns that the half is a half of the
+Corne, gives the command `./scripts/flash.ts corne --identify`, and exits 1.
+`./scripts/flash.ts corne --identify` reads a half of the Corne in the same way.
 
 The procedure does not flash, and it does not change the log or the drive. Do
 it for one half at a time.
@@ -1709,8 +1758,8 @@ it for one half at a time.
    half, run the first command. For the right half, run the second command.
 
    ```sh
-   ./scripts/flash.ts left --identify
-   ./scripts/flash.ts right --identify
+   ./scripts/flash.ts sofle left --identify
+   ./scripts/flash.ts sofle right --identify
    ```
 
    The tool waits 60 seconds for the drive, thus you can also do step 3 before
@@ -1724,10 +1773,10 @@ it for one half at a time.
 When you name the half, the tool also finds a half that runs the image of the
 other half.
 
-With no half, `./scripts/flash.ts --identify` takes the half from the image.
-`sofle_left` gives the left half, and `sofle_right` gives the right half. Thus
-a left half that runs `sofle_right` reads as the right half, and the tool gives
-no warning. Use the form with no half only for a half whose side you do not
+With no half, `./scripts/flash.ts sofle --identify` takes the half from the
+image. `sofle_left` gives the left half, and `sofle_right` gives the right
+half. Thus a left half that runs `sofle_right` reads as the right half, and the
+tool gives no warning. Use the form with no half only for a half whose side you do not
 know. Its wait lines say "the half". The image `settings_reset` does not name
 a half. For that image, the tool tells you to run it again with `left` or
 `right`.
@@ -1745,7 +1794,8 @@ log    right  2026-10-12T22:23:56Z  sofle_right  2026-10-12-0e6bfa6  tool  (agre
 Press the reset button of the half one time, or disconnect the half. The half stays in the bootloader until then.
 ```
 
-This is the output of `./scripts/flash.ts left --identify` for the left half.
+This is the output of `./scripts/flash.ts sofle left --identify` for the left
+half.
 The read-back is the copy of the drive of the half in
 `backup/sofle-pre-2026-11-18/left/` of this repository. The log has no
 flash after 2026-10-12, thus the copy holds the bytes that the chip holds.
@@ -1859,7 +1909,8 @@ Each image in `firmware/sofle/` starts at `0x26000`, with the family ID
 An image matches when each of its blocks stands in `CURRENT.UF2` at the same
 address with the same 256 bytes. An image that `CURRENT.UF2` does not cover
 fully is never compared, and it never counts as "no match". The tool compares
-each `.uf2` file of each directory of `firmware/sofle/`. It resolves the links, thus
+each `.uf2` file of each directory of `firmware/sofle/`, and the left and the
+right file of each directory of `firmware/corne/`. It resolves the links, thus
 `latest` and `last-known-good` name a directory and never add one.
 
 ### The limits of `--identify`
@@ -1870,9 +1921,9 @@ each `.uf2` file of each directory of `firmware/sofle/`. It resolves the links, 
 | The tool never adds a row. When the match does not agree with the last row of the half, it gives the `--already-flashed` command, with `--firmware`, that adds the correct row. | A read is not a flash, and a read does not know the time of the flash. |
 | The tool never writes to the drive. | A write to the drive is a flash. |
 | The half must be in the bootloader. | In normal mode, the USB descriptors of ZMK give no build ID. The left half is the peripheral, thus it does not connect as a USB keyboard at all. A build ID in the firmware is a different change. |
-| The tool names only the builds that `firmware/sofle/` holds. | It compares bytes with files. A build that is not in `firmware/sofle/` gives no match. |
+| The tool names only the builds that `firmware/sofle/` and `firmware/corne/` hold. | It compares bytes with files. A build that is not in `firmware/` gives no match. |
 | The read has a bound of 30 seconds. The tool reads `CURRENT.UF2` through a child `cat` process, and it kills that process at the bound. | A read in the thread pool of Node also blocks the exit of the process. On 2026-10-12 a read of a FIFO with no writer showed this: `process.exit()` did not end the process. A child process does not hold the parent. |
-| The tool reads the wireless Sofle only. | The Corne has no `flash.ts`. |
+| A half that runs `settings_reset` matches the `settings_reset` of the keyboard of the command alone. | Both keyboards use the same `settings_reset` file, thus it names no keyboard. |
 
 Run `./scripts/flash.ts --self-test` to run the tests. Each test makes a fake
 `CURRENT.UF2` in a new temporary directory. The fake starts at `0x1000`, and it
@@ -2093,6 +2144,7 @@ The commit messages and the issues of timmattison/keyboards are the record.
 | The split home row mods, timmattison/keyboards#35 | A fast "smile" typed Alt+M, because `balanced` gave Alt when `M` went down and came up under `S`. Give Control, Alt, and GUI (`hml` and `hmr`) the `tap-preferred` flavor, so that they give their modifier only after the 200 ms tapping term. Move Shift to `hsl` and `hsr`, and keep them `balanced`, so that "why?" and a fast "!" still work. Add no idle rule. Make the same change on the wireless Corne, and give Permissive Hold to the Shift keys only on the wired Sofle. Flash the right half only. |
 | The flash of both halves, timmattison/keyboards#28 | Add `./scripts/flash.ts both`. It flashes the left half, then the right half, with the files of one build, and it never waits for a key press, because a person cannot type while a half is in its bootloader. The left half is first, because the right half is the central half and still types during the flash of the left half. Do every check for both halves before the first copy, so a fault in the right file cannot leave the halves on two builds. After a stop that follows the copy to the left half, keep the row of the left half when the tool wrote it. If the left half took its file, or part of it, tell which half runs the build, and give the command that finishes the work. If the drive of the left half does not close, no half changed, thus give only the message of the stop. Refuse `--settings-reset` and `--already-flashed` with `both`. Show each wait at the time of the wait: the drive, the half, the reset button, and the bound, then the seconds that remain each 10 seconds, then the wait for the drive to close. |
 | The read-back, timmattison/keyboards#27 | Prove the firmware of a half from the bytes on the chip, not from the log. `./scripts/flash.ts --identify` reads `CURRENT.UF2` from the bootloader drive, and it compares the payload of each image of each build in `firmware/sofle/` address by address, over the addresses that the image covers. It names every directory that matches, because different builds often hold the same bytes. It fails closed: a block that does not parse, or an image that the read-back does not cover when nothing matches, stops it. It keeps the read-back in memory only, because the read-back holds the first page of the settings. It never adds a row and never writes to the drive. It reads through a child `cat` with a bound of 30 seconds, because a read in the thread pool of Node also blocks the exit of the process. |
+| One `flash.ts` for both wireless keyboards, timmattison/keyboards#38 | Flash the Corne and the Sofle with one `scripts/flash.ts`. Each command names the keyboard, `corne` or `sofle`, and the tool picks no keyboard, because a default keyboard is how a half gets the firmware of the other keyboard. Each keyboard has its own `firmware/<keyboard>/`, flash log, and links, and git tracks both directories. `both` flashes the peripheral half first and the central half last: left, then right on the Sofle, and right, then left on the Corne. Each half of both keyboards shows the same `NICENANO` drive and board ID, thus the tool reads `CURRENT.UF2` before each copy, and it stops when the half runs a left or a right image of a build of the other keyboard. `--identify` compares the half with the builds of both keyboards. |
 
 Each change merges into `main` as one commit, so this table names the issue of
 each change and no commit of its branch. `git log --oneline 2d3502e..main`

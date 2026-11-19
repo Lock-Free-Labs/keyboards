@@ -355,20 +355,20 @@ instead. The procedure below gives the steps.
 This way needs no commit, and it is the fast way to compare the rules for a
 day.
 
-- For the rules of `hrm-original`: run `scripts/flash.ts both --firmware
-  firmware/sofle/2026-10-09-8b50040`. That build has another ZMK pin, so flash
-  both halves. See [Procedure: flash both halves](sofle.md#procedure-flash-both-halves).
-- For the rules of `hrm-before-split`: run `scripts/flash.ts right --firmware
-  firmware/sofle/2026-10-12-0e6bfa6`. That build has the same ZMK pin as the
-  split rules, so the right half is sufficient.
+- For the rules of `hrm-original`: run `scripts/flash.ts sofle both
+  --firmware firmware/sofle/2026-10-09-8b50040`. That build has another ZMK
+  pin, so flash both halves. See [Procedure: flash both halves](sofle.md#procedure-flash-both-halves).
+- For the rules of `hrm-before-split`: run `scripts/flash.ts sofle right
+  --firmware firmware/sofle/2026-10-12-0e6bfa6`. That build has the same ZMK
+  pin as the split rules, so the right half is sufficient.
 
 To go back to the current rules after a trial:
 
 1. Run `./scripts/get-firmware.ts sofle --branch main`. It gets the newest
    build of `main` and points `firmware/sofle/latest` at it.
-2. Run `./scripts/flash.ts both` after a trial of `hrm-original`, because the
-   ZMK pin moves back. Run `./scripts/flash.ts right` after a trial of
-   `hrm-before-split`.
+2. Run `./scripts/flash.ts sofle both` after a trial of `hrm-original`,
+   because the ZMK pin moves back. Run `./scripts/flash.ts sofle right` after
+   a trial of `hrm-before-split`.
 
 Do not skip step 1. Without a `--firmware` value, `flash.ts` flashes
 `firmware/sofle/latest`. On 2026-11-19, that link named `2026-10-12-0e6bfa6`,
@@ -453,10 +453,11 @@ keyboards. Thus one change moves both keyboards.
    before the merge. Merge the branch into `main` when the tests on the board
    pass.
 8. Flash each wireless keyboard.
-   - Sofle: run `./scripts/get-firmware.ts sofle`, then `./scripts/flash.ts
-     right`. A change of `config/homerow-mods.dtsi` alone needs no flash of the
-     left half. See [Procedure: flash the right half](sofle.md#procedure-flash-the-right-half).
-   - Corne: run `./scripts/get-firmware.ts corne`, then do steps 2 thru 7 of
-     [Procedure: flash the firmware](corne.md#procedure-flash-the-firmware). A
-     change of `config/homerow-mods.dtsi` alone needs no flash of the right
-     half.
+   - Sofle: run `./scripts/get-firmware.ts sofle`, then
+     `./scripts/flash.ts sofle right`. A change of `config/homerow-mods.dtsi`
+     alone needs no flash of the left half. See
+     [Procedure: flash the right half](sofle.md#procedure-flash-the-right-half).
+   - Corne: run `./scripts/get-firmware.ts corne`, then
+     `./scripts/flash.ts corne left`. A change of `config/homerow-mods.dtsi`
+     alone needs no flash of the right half. See
+     [Procedure: flash the firmware](corne.md#procedure-flash-the-firmware).

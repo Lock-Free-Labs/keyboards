@@ -266,9 +266,15 @@ A KEY THAT STUDIO CHANGED IGNORES `config/corne.keymap` UNTIL YOU DO
 EVERY STUDIO CHANGE.
 
 To keep a change, edit `config/corne.keymap` and commit it. Then do
-[Procedure: flash the firmware](#procedure-flash-the-firmware), step 7 included.
+[Procedure: flash the firmware](#procedure-flash-the-firmware), step 6 included.
 
 ## Procedure: flash the firmware
+
+`scripts/flash.ts` copies each file to the drive, and it records each flash in
+`firmware/corne/flash-log.md`. The same script flashes the Sofle, thus each
+command names the keyboard: `corne`. [The flash log](sofle.md#the-flash-log)
+in the notes of the Sofle gives the log, `--status`, and `--already-flashed`.
+They work the same for both keyboards.
 
 1. Push the change to GitHub. The Actions workflow builds the `.uf2` files.
 2. Run `./scripts/get-firmware.ts corne`. It writes the three files into
@@ -276,17 +282,24 @@ To keep a change, edit `config/corne.keymap` and commit it. Then do
    at them.
 3. Read the last line that the tool prints. It states whether this firmware
    holds the commit that the checkout stands on.
-4. Press the `bootloader` key on the `ADJ` layer, or double-tap the reset button.
-5. Wait for the `NICENANO` drive to appear.
-6. Copy `firmware/corne/latest/corne_left.uf2` to that drive.
-7. If ZMK Studio ever saved a change to this keyboard, do steps 1 thru 6 of
+4. Connect the left half with a USB cable, and run:
+
+   ```sh
+   ./scripts/flash.ts corne left
+   ```
+
+5. Press the `bootloader` key on the `ADJ` layer, or double-tap the reset
+   button of the left half. The tool waits up to 60 seconds for the
+   `NICENANO` drive. It then copies `corne_left.uf2`, and it adds a row to the
+   log.
+6. If ZMK Studio ever saved a change to this keyboard, do steps 1 thru 6 of
    [Procedure: change the keymap with ZMK Studio](#procedure-change-the-keymap-with-zmk-studio).
    Then do the "Restore Stock Settings" action of ZMK Studio.
-8. Do steps 4 and 5 for the right half.
-9. Copy `firmware/corne/latest/corne_right.uf2` to that drive.
+7. Connect the right half, run `./scripts/flash.ts corne right`, and do step 5
+   for the right half.
 
 If the change touches `config/corne.keymap`, `config/corne-homerow-mods.dtsi`,
-or `config/homerow-mods.dtsi` alone, steps 1 thru 7 are sufficient. The left
+or `config/homerow-mods.dtsi` alone, steps 1 thru 6 are sufficient. The left
 half is the central half, and ZMK processes the keymap on the central half. A
 change to `corne.conf` needs both halves.
 
@@ -294,15 +307,42 @@ A move of the ZMK pin changes the ZMK code of both halves. Thus it needs a flash
 of both halves, with files of the same build. Never run the two halves on
 different ZMK commits. See [The fork of ZMK](#the-fork-of-zmk).
 
+To flash both halves from one build, run `./scripts/flash.ts corne both` in
+place of steps 4, 5, and 7. It flashes the right half first and the left half
+last, because the left half is the central half. Thus the left half types
+during the flash of the right half. The tool tells when to connect each half,
+and it never waits for a key press.
+[Procedure: flash both halves](sofle.md#procedure-flash-both-halves) in the
+notes of the Sofle gives the stops of `both` and their messages.
+
 "Restore Stock Settings" erases only the keymap changes of ZMK Studio. The
 Bluetooth profiles stay.
 
-CAUTION: FLASH `corne_left.uf2` TO THE LEFT HALF ONLY.
-THE WRONG HALF MIRRORS ONE SIDE OF THE KEYBOARD.
+CAUTION: CONNECT ONLY THE HALF THAT THE COMMAND NAMES, ONE HALF AT A TIME.
+THE TOOL PICKS THE FILE FROM THE HALF THAT THE COMMAND NAMES. THE WRONG HALF
+MIRRORS ONE SIDE OF THE KEYBOARD.
 
 CAUTION: FLASH `settings_reset` TO BOTH HALVES BEFORE YOU DEBUG A PAIRING FAULT.
 `settings_reset` ERASES EVERY SAVED BLUETOOTH PROFILE AND EVERY STUDIO CHANGE.
 TO KEEP A STUDIO CHANGE, PUT IT IN `config/corne.keymap` FIRST.
+
+To flash `settings_reset`, run `./scripts/flash.ts corne left --settings-reset`
+and `./scripts/flash.ts corne right --settings-reset`, one half at a time.
+
+### A half of the Sofle on the drive
+
+Each half of both wireless keyboards shows the same `NICENANO` drive with the
+same board ID. Before each copy, `./scripts/flash.ts corne` reads `CURRENT.UF2`
+from the drive. When the half runs the left or the right image of a build in
+`firmware/sofle/`, the tool stops before the copy, and the half does not
+change. Connect a half of the Corne, or run the command with `sofle`. See
+[The guard against a half of the other keyboard](sofle.md#the-guard-against-a-half-of-the-other-keyboard).
+
+To find the build that a half of the Corne runs, run
+`./scripts/flash.ts corne --identify`, and put the half in the bootloader.
+[Procedure: find the firmware on a half](sofle.md#procedure-find-the-firmware-on-a-half)
+gives the output. The tool compares the half with the builds of both
+keyboards.
 
 ## Traps that the keymap file held
 
@@ -509,9 +549,13 @@ newest download. `MANIFEST.md` in each directory holds the whole hash, the commi
 subject, the run, the SHA-256 of each file, and the ZMK name that each short
 name came from. Thus no `.uf2` file here is a firmware of unknown age.
 
-Git tracks none of it. `.gitignore` keeps `firmware/corne/` out. The firmware of
-the Sofle in `firmware/sofle/` is tracked, because its flash log names each
-build that a half ran.
+Git tracks `firmware/corne/`, as it tracks `firmware/sofle/`, because the
+flash log names each build that a half ran. `--identify` and the guard of
+`scripts/flash.ts` also compare each half with the builds on the disk. Commit
+each build that a half of the Corne runs, with its rows in the log. Before
+issue timmattison/keyboards#38, `.gitignore` kept `firmware/corne/` out. The
+first tracked build is `2026-11-19-a328685`, which both halves got on
+2026-11-19.
 
 `firmware/corne/latest` is a link, and the tool replaces a link alone. A directory of
 that name stops the run, because a firmware directory that a person built by

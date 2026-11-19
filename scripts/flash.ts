@@ -1,80 +1,103 @@
 #!/usr/bin/env -S npx tsx
 /**
- * Flash one half or both halves of the wireless Sofle, and write down what each
- * half now runs.
+ * Flash one half or both halves of a wireless keyboard, the Corne or the
+ * Sofle, and write down what each half now runs.
  *
- * `scripts/get-firmware.ts sofle` puts a build in `firmware/sofle/<date>-<short hash>/`.
- * Before this script, a person copied a `.uf2` file to the `NICENANO` drive with
- * `cp`. Nothing on the disk recorded which file went to which half, and the
- * question "which firmware does each half run now?" had no answer.
+ * `scripts/get-firmware.ts <keyboard>` puts a build in
+ * `firmware/<keyboard>/<date>-<short hash>/`. Before this script, a person
+ * copied a `.uf2` file to the `NICENANO` drive with `cp`. Nothing on the disk
+ * recorded which file went to which half, and the question "which firmware
+ * does each half run now?" had no answer.
+ *
+ * Each command names the keyboard, `corne` or `sofle`, at any place on the
+ * command line. The script picks no keyboard for the person, because a default
+ * keyboard is how a half gets the firmware of the other keyboard. A command
+ * reads and writes `firmware/<keyboard>/` of its keyboard, and each command
+ * that the script prints names that keyboard too.
  *
  * This script copies one firmware file to the `NICENANO` drive of one half. It
- * then adds one row to `firmware/sofle/flash-log.md`. The row holds the time, the
- * half, the image, the build directory, the commit, and the SHA-256 of the
- * file. The last row of a half records the firmware that the half runs now.
- * A row is a record, not a proof. `--identify` gives the proof.
+ * then adds one row to `firmware/<keyboard>/flash-log.md`. The row holds the
+ * time, the half, the image, the build directory, the commit, and the SHA-256
+ * of the file. The last row of a half records the firmware that the half runs
+ * now. A row is a record, not a proof. `--identify` gives the proof.
  *
- * `both` flashes the left half, then the right half, with the files of one
- * build. It never waits for a key press, because a person cannot type while a
- * half is in its bootloader: the drive of each half starts the flash of that
- * half. It does every check for both halves before the copy to the left half.
- * When it stops after the left half took its file, or part of it, the message
- * tells which half runs the build, and it gives the command that finishes the
- * work. When the drive of the left half does not close, no half changed, and
- * the message tells only why the script stopped.
+ * Each half of both keyboards shows the same `NICENANO` drive with the same
+ * board ID, thus the drive does not tell the keyboard. Before each copy, a
+ * guard reads `CURRENT.UF2` from the drive, and it stops the flash when the
+ * half runs a left or a right image of a build of the other keyboard. When the
+ * other keyboard has no build in `firmware/`, the guard says that it cannot
+ * tell, and the flash continues.
+ *
+ * `both` flashes the peripheral half first and the central half last, with
+ * the files of one build: the left half, then the right half on the Sofle, and
+ * the right half, then the left half on the Corne. Thus the central half types
+ * during the first flash. It never waits for a key press, because a person
+ * cannot type while a half is in its bootloader: the drive of each half starts
+ * the flash of that half. It does every check for both halves before the first
+ * copy. When it stops after the first half took its file, or part of it, the
+ * message tells which half runs the build, and it gives the command that
+ * finishes the work. When the drive of the first half does not close, no half
+ * changed, and the message tells only why the script stopped.
  *
  * The script tells the person what it waits for, at the time it waits. Before
  * the wait for a drive, it names the half, the reset button, the drive, and the
  * bound. During the wait, it shows the seconds that remain each 10 seconds.
- * After the copy, it tells that it waits for the drive to close.
+ * Before the read of the guard, it tells that it reads the half. After the
+ * copy, it tells that it waits for the drive to close.
  *
- * Each checkout of the repository keeps its own log. A flash records its row
- * on the branch of its checkout. `--status` reads the logs of the other
- * worktrees. It warns when a different worktree holds a newer row of a half,
- * or a different row that the times cannot order with the last row here.
+ * Each checkout of the repository keeps its own logs. A flash records its row
+ * on the branch of its checkout. `--status` reads the log of the same keyboard
+ * in the other worktrees. It warns when a different worktree holds a newer row
+ * of a half, or a different row that the times cannot order with the last row
+ * here.
  *
  * The script fails closed. A person cannot select the left file for the right
  * half, because the half decides the image. A log that the script cannot read
  * or write stops the run before the copy, because a flash that the script
- * cannot record must not happen. When the write of the row fails after the
- * copy all the same, the message gives the row and the command that adds it.
- * Every wait has a bound.
+ * cannot record must not happen. A file of either keyboard that does not agree
+ * with its manifest stops the run before the wait. When the write of the row
+ * fails after the copy all the same, the message gives the row and the command
+ * that adds it. Every wait has a bound.
  *
  * `--identify` does not flash and does not add a row. It reads `CURRENT.UF2`
  * from the drive of a half in the bootloader, and it compares the bytes with
- * each image of each build in `firmware/sofle/`. The bytes on the chip are the proof.
- * It never writes a file, a row, or a byte to the drive. The bytes of
+ * each image of each build in `firmware/<keyboard>/`, and with each left and
+ * right image of the other keyboard. The bytes on the chip are the proof. It
+ * never writes a file, a row, or a byte to the drive. The bytes of
  * `CURRENT.UF2` stay in memory, because they can hold the first page of the
  * settings, and that page can hold Bluetooth bond keys. The read has a bound
  * of 30 seconds. When the match does not agree with the log, the output gives
  * the `--already-flashed` command that adds the correct row.
  *
- * Usage:
- *   scripts/flash.ts right                    Flash firmware/sofle/latest/sofle_right.uf2.
- *   scripts/flash.ts left                     Flash firmware/sofle/latest/sofle_left.uf2.
- *   scripts/flash.ts right --settings-reset   Flash settings_reset.uf2 to the right half.
- *   scripts/flash.ts left --settings-reset    Flash settings_reset.uf2 to the left half.
- *   scripts/flash.ts both                     Flash sofle_left.uf2 to the left half, then
- *                                             sofle_right.uf2 to the right half, from
- *                                             firmware/sofle/latest. No key press between them.
- *   scripts/flash.ts right --firmware DIR     Use a build other than firmware/sofle/latest.
- *   scripts/flash.ts both --firmware DIR      Flash both halves from that build.
- *   scripts/flash.ts right --already-flashed [--flashed-at TIME]
- *                                             Write a "by hand" row. Copy nothing.
- *   scripts/flash.ts --status                 Show the last row of each half.
- *   scripts/flash.ts [left|right] --identify  Read the half in the bootloader. Name the build it runs.
- *   scripts/flash.ts --self-test              Run the tests of this script.
+ * Usage (`<kb>` is `corne` or `sofle`):
+ *   scripts/flash.ts <kb> right                    Flash firmware/<kb>/latest/<kb>_right.uf2.
+ *   scripts/flash.ts <kb> left                     Flash firmware/<kb>/latest/<kb>_left.uf2.
+ *   scripts/flash.ts <kb> right --settings-reset   Flash settings_reset.uf2 to the right half.
+ *   scripts/flash.ts <kb> left --settings-reset    Flash settings_reset.uf2 to the left half.
+ *   scripts/flash.ts <kb> both                     Flash the peripheral half, then the central
+ *                                                  half, from firmware/<kb>/latest. No key
+ *                                                  press between them.
+ *   scripts/flash.ts <kb> right --firmware DIR     Use a build other than firmware/<kb>/latest.
+ *   scripts/flash.ts <kb> both --firmware DIR      Flash both halves from that build.
+ *   scripts/flash.ts <kb> right --already-flashed [--flashed-at TIME]
+ *                                                  Write a "by hand" row. Copy nothing.
+ *   scripts/flash.ts <kb> --status                 Show the last row of each half.
+ *   scripts/flash.ts <kb> [left|right] --identify  Read the half in the bootloader. Name the
+ *                                                  build it runs.
+ *   scripts/flash.ts --self-test                   Run the tests of this script.
  *
  * The exit code is the answer, and each code means one thing:
  *   0  The flash or the record is done. For --status: no warning. For
  *      --identify: a build matches, and it agrees with the last row of the half.
  *   1  --status: the status shows at least one warning. --identify: the bytes
  *      match no build, or the match does not agree with the log, or the half
- *      is not known, or the half runs the image of the other half.
+ *      is not known, or the half runs the image of the other half, or the half
+ *      runs an image of the other keyboard.
  *   2  The script stopped. It did not do the work, or it cannot answer.
- *      The message tells why. One stop comes after the copy: the half took the
+ *      The message tells why. The guard stops before the copy, and the half
+ *      does not change. One stop comes after the copy: the half took the
  *      file, and the log did not take the row. The message then gives the
- *      command that adds the row. A stop of `both` after the left half took
+ *      command that adds the row. A stop of `both` after the first half took
  *      its file, or part of it, also tells which half runs the build, and
  *      gives the command that finishes the work.
  */
@@ -156,7 +179,7 @@ export const SELF_TEST_OPTION = "--self-test";
 /** The option that selects `settings_reset.uf2` for either half. */
 export const SETTINGS_RESET_OPTION = "--settings-reset";
 
-/** The option that selects a build other than `firmware/sofle/latest`. */
+/** The option that selects a build other than `firmware/<keyboard>/latest`. */
 export const FIRMWARE_OPTION = "--firmware";
 
 /** The option that adds a row for a flash that has no row. */
@@ -168,7 +191,7 @@ export const FLASHED_AT_OPTION = "--flashed-at";
 /** The option that reads the bytes of a half in the bootloader and names the build that the half runs. */
 export const IDENTIFY_OPTION = "--identify";
 
-/** The name of the log, in the `firmware/sofle/` directory. */
+/** The name of the log, in the `firmware/<keyboard>/` directory. */
 export const FLASH_LOG_FILE = "flash-log.md";
 
 /** Where macOS mounts each drive. */
@@ -1815,7 +1838,7 @@ function branchText(checkout: OtherCheckout): string {
 }
 
 /**
- * Warn when a half does not run `firmware/sofle/last-known-good`.
+ * Warn when a half does not run `firmware/<keyboard>/last-known-good`.
  *
  * The SHA-256 of the file of the image in the link decides. A missing link
  * gives a warning too. The script cannot tell if a build works. The tests
@@ -1996,7 +2019,7 @@ interface Uf2Family {
   readonly owner: string;
 }
 
-/** Each image of `firmware/sofle/` carries the family ID of the nRF52840. */
+/** Each image of `firmware/<keyboard>/` carries the family ID of the nRF52840. */
 const IMAGE_FAMILY: Uf2Family = { id: 0xada52840, owner: "an image of the nRF52840 has" };
 
 /**
@@ -2625,7 +2648,7 @@ function writeFakeBuild(
   return { name, dir, commit, bytes };
 }
 
-/** Make a link in the `firmware/sofle/` directory, as `latest` is. */
+/** Make a link in a `firmware/<keyboard>/` directory, as `latest` is. */
 function writeLink(firmwareRoot: string, linkName: string, target: string): void {
   symlinkSync(target, join(firmwareRoot, linkName));
 }
@@ -2641,7 +2664,7 @@ const NO_MANIFEST_FILE_NAMES: Readonly<Record<FirmwareNamesOf<typeof SOFLE>, str
  * Write a build that has no `MANIFEST.md`: three small `.uf2` files with the
  * original file names of the artifact.
  *
- * @param firmwareRoot The `firmware/sofle/` directory of the test.
+ * @param firmwareRoot The `firmware/sofle/` directory of the test. The Sofle alone has builds with no manifest.
  * @param name The name of the build directory.
  * @param fileNames The file name of each image. The default is the set of `firmware/6ff5669/`.
  * @returns The facts of the build. Its commit is `no manifest`.

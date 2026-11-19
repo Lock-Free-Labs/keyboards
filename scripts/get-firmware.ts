@@ -43,8 +43,9 @@
  * the wrong half gets flashed. The files of the other keyboard can stand in the
  * archive or not stand there.
  *
- * `scripts/flash.ts` and `scripts/keymap-image.ts` act on the Sofle alone. They
- * import the parts of this script, and each of them names its keyboard.
+ * `scripts/flash.ts` serves both keyboards, and each of its commands names the
+ * keyboard. `scripts/keymap-image.ts` acts on the Sofle alone. Both import the
+ * parts of this script.
  *
  * Usage:
  *   scripts/get-firmware.ts <keyboard>                Get the firmware of the checkout's branch.

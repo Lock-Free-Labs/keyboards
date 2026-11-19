@@ -90,8 +90,9 @@ Done:
   `firmware/sofle/2026-11-19-829a4e4`. `firmware/sofle/flash-log.md` records
   both flashes.
 - On 2026-11-19, both halves of the wireless Corne got the build
-  `2026-11-19-a328685` of the old repository `zmk-config-corne`. No log records
-  the flashes of the Corne.
+  `2026-11-19-a328685` of the old repository `zmk-config-corne`. That build
+  is now `firmware/corne/2026-11-19-a328685`, and
+  `firmware/corne/flash-log.md` records both flashes with the source `by hand`.
 - The first push build of branch `issue-38` (run 44563036295) gives the same
   SHA-256 for each file as these two builds. Thus the move of issue #38
   changed no byte of the firmware, and neither keyboard needs a new flash for
