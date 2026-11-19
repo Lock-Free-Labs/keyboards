@@ -1218,80 +1218,124 @@ export async function flash(command: FlashCommand, place: Place): Promise<FlashR
 }
 
 /**
+ * The central half of each keyboard. It runs the keymap, and it talks to the
+ * computer. `both` flashes it last, thus it types during the flash of the
+ * other half. The right half of the Sofle holds the trackpad
+ * (timmattison/keyboards#15). The left half of the Corne talks to ZMK Studio.
+ */
+const CENTRAL_HALF: Readonly<Record<Keyboard, Half>> = { corne: LEFT_WORD, sofle: RIGHT_WORD };
+
+/** The order of the halves in a `both` run of one keyboard. */
+interface BothOrder {
+  readonly keyboard: Keyboard;
+  /** The peripheral half. The run flashes it first. */
+  readonly first: Half;
+  /** The central half. The run flashes it last. */
+  readonly second: Half;
+}
+
+/**
+ * Give the order of the halves in a `both` run: the peripheral half first,
+ * the central half last.
+ *
+ * @param keyboard The keyboard.
+ * @returns The order.
+ */
+function bothOrderOf(keyboard: Keyboard): BothOrder {
+  const second = CENTRAL_HALF[keyboard];
+  return { keyboard, first: second === LEFT_WORD ? RIGHT_WORD : LEFT_WORD, second };
+}
+
+/**
  * The line that tells the person what a `both` run does.
  *
+ * @param order The order of the halves.
  * @param dirName The name of the build directory.
  * @returns The line.
  */
-function bothPlanLine(dirName: string): string {
-  return `this run flashes the ${LEFT_WORD} half, then the ${RIGHT_WORD} half, with the files of ${dirName}.`;
+function bothPlanLine(order: BothOrder, dirName: string): string {
+  return `this run flashes the ${order.first} half, then the ${order.second} half, with the files of ${dirName}.`;
 }
 
-/** The line that tells the person to connect the left half. */
-const CONNECT_LEFT_LINE = `connect the ${LEFT_WORD} half with a USB cable, and double-tap its reset button.`;
-
-/** The line that tells the person to swap the halves. */
-const SWAP_HALVES_LINE = `disconnect the ${LEFT_WORD} half, connect the ${RIGHT_WORD} half, and double-tap its reset button.`;
+/**
+ * The line that tells the person to connect the first half.
+ *
+ * @param order The order of the halves.
+ * @returns The line.
+ */
+function connectFirstLine(order: BothOrder): string {
+  return `connect the ${order.first} half with a USB cable, and double-tap its reset button.`;
+}
 
 /**
- * The command that flashes the right half with the files of a build.
+ * The line that tells the person to swap the halves.
  *
- * @param keyboard The keyboard of the run.
+ * @param order The order of the halves.
+ * @returns The line.
+ */
+function swapHalvesLine(order: BothOrder): string {
+  return `disconnect the ${order.first} half, connect the ${order.second} half, and double-tap its reset button.`;
+}
+
+/**
+ * The command that flashes the second half with the files of a build.
+ *
+ * @param order The order of the halves.
  * @param dirName The name of the build directory.
  * @returns The command line.
  */
-function finishRightCommand(keyboard: Keyboard, dirName: string): string {
-  return `${commandOf(keyboard)} ${RIGHT_WORD} ${FIRMWARE_OPTION} ${dirName}`;
+function finishSecondCommand(order: BothOrder, dirName: string): string {
+  return `${commandOf(order.keyboard)} ${order.second} ${FIRMWARE_OPTION} ${dirName}`;
 }
 
 /**
- * The note for the case that the left half runs the build and the right half
- * does not.
+ * The note for the case that the first half runs the build and the second
+ * half does not.
  *
- * @param keyboard The keyboard of the run.
+ * @param order The order of the halves.
  * @param dirName The name of the build directory.
  * @returns The note.
  */
-function leftRunsNote(keyboard: Keyboard, dirName: string): string {
-  return `The ${LEFT_WORD} half runs ${dirName} now, and the ${RIGHT_WORD} half does not. To finish the work, flash the ${RIGHT_WORD} half:\n${finishRightCommand(keyboard, dirName)}`;
+function firstRunsNote(order: BothOrder, dirName: string): string {
+  return `The ${order.first} half runs ${dirName} now, and the ${order.second} half does not. To finish the work, flash the ${order.second} half:\n${finishSecondCommand(order, dirName)}`;
 }
 
 /**
- * The note that a stop of the left half adds to its message. It tells which
+ * The note that a stop of the first half adds to its message. It tells which
  * half runs the build, and how to finish the work.
  *
- * @param keyboard The keyboard of the run.
- * @param outcome What the left half did.
+ * @param order The order of the halves.
+ * @param outcome What the first half did.
  * @param dirName The name of the build directory.
  * @returns The note, or null when no half changed. The log did not change
  *   then, and the original message says all.
  */
-function leftStopNote(keyboard: Keyboard, outcome: HalfOutcome, dirName: string): string | null {
+function firstStopNote(order: BothOrder, outcome: HalfOutcome, dirName: string): string | null {
   switch (outcome) {
     case "did not take the file":
       return null;
     case "took the file":
-      return leftRunsNote(keyboard, dirName);
+      return firstRunsNote(order, dirName);
     case "can have taken part of the file":
-      return `The ${RIGHT_WORD} half does not run ${dirName}. When the ${LEFT_WORD} half runs ${dirName}, flash the ${RIGHT_WORD} half:\n${finishRightCommand(keyboard, dirName)}`;
+      return `The ${order.second} half does not run ${dirName}. When the ${order.first} half runs ${dirName}, flash the ${order.second} half:\n${finishSecondCommand(order, dirName)}`;
   }
 }
 
 /**
- * The note that a stop of the right half adds to its message. It tells which
+ * The note that a stop of the second half adds to its message. It tells which
  * half runs the build, and how to finish the work.
  *
- * @param keyboard The keyboard of the run.
- * @param outcome What the right half did.
+ * @param order The order of the halves.
+ * @param outcome What the second half did.
  * @param dirName The name of the build directory.
  * @returns The note.
  */
-function rightStopNote(keyboard: Keyboard, outcome: HalfOutcome, dirName: string): string {
+function secondStopNote(order: BothOrder, outcome: HalfOutcome, dirName: string): string {
   switch (outcome) {
     case "did not take the file":
-      return leftRunsNote(keyboard, dirName);
+      return firstRunsNote(order, dirName);
     case "can have taken part of the file":
-      return `The ${LEFT_WORD} half runs ${dirName} now. If the tests of the ${RIGHT_WORD} half fail, flash the ${RIGHT_WORD} half again:\n${finishRightCommand(keyboard, dirName)}`;
+      return `The ${order.first} half runs ${dirName} now. If the tests of the ${order.second} half fail, flash the ${order.second} half again:\n${finishSecondCommand(order, dirName)}`;
     case "took the file":
       return `Both halves run ${dirName} now.`;
   }
@@ -1310,72 +1354,73 @@ function withNote(error: unknown, note: string): Error {
 }
 
 /**
- * Flash the left half, then the right half, with the files of one build. The
- * function resolves the build directory one time, thus a new `latest` between
- * the two flashes cannot give the halves two builds. It does every check for
- * both halves before it says a line or copies a file (see `checkFlashes`),
- * thus a fault in the right file stops the run before the left half takes its
- * file. It never waits for a key press: the drive of each half opens when the
- * person double-taps the reset button, and the tool sees that.
+ * Flash both halves of one keyboard with the files of one build: the
+ * peripheral half first, then the central half (see `CENTRAL_HALF`). On the
+ * Sofle, that is the left half, then the right half. On the Corne, it is the
+ * right half, then the left half. The function resolves the build directory
+ * one time, thus a new `latest` between the two flashes cannot give the halves
+ * two builds. It does every check for both halves before it says a line or
+ * copies a file (see `checkFlashes`), thus a fault in the second file stops
+ * the run before the first half takes its file. It never waits for a key
+ * press: the drive of each half opens when the person double-taps the reset
+ * button, and the tool sees that.
  *
  * The function says three lines through `place.say`. The first two come
- * after the checks and before the wait for the left half: what the run does,
- * and how to connect the left half. The third comes after the left half took
+ * after the checks and before the wait for the first half: what the run does,
+ * and how to connect the first half. The third comes after the first half took
  * its file and its row stands in the log: how to swap the halves. Each copy
  * says its own lines (see `copyAndRecord`).
  *
  * @param command The flash of both halves.
  * @param place The world to act on.
- * @returns The row of the left half and the row of the right half, in that order.
+ * @returns The row of the first half and the row of the second half, in that order.
  * @throws Error When the script stops (see `flash`). A stop before the script
- *   wrote the row of the left half adds no row. A stop after that write leaves
- *   the row of the left half in the log. A stop of the right half has its
+ *   wrote the row of the first half adds no row. A stop after that write leaves
+ *   the row of the first half in the log. A stop of the second half has its
  *   original message, a newline, and a note. The note says which half runs
- *   the build, and gives the command that flashes the right half
- *   (`./scripts/flash.ts right --firmware <dir>`).
- *   When the right half did not take the file, the note says that the right
+ *   the build, and gives the command that flashes the second half
+ *   (`./scripts/flash.ts <keyboard> <second half> --firmware <dir>`).
+ *   When the second half did not take the file, the note says that the second
  *   half does not run the build. When the copy failed, the note says to flash
- *   the right half again if its tests fail. When the right half took the file
- *   and only its row failed, the note says that both halves run the build.
- *   A stop of the left half has a note too, except when the left half did not
- *   take the file (no half changed, and the original error stands). When only
- *   the row of the left half failed, the note says that the left half runs the
- *   build, and gives the command for the right half. When the copy to the left
- *   half failed, the note says that the right half does not run the build, and
- *   gives the command for the right half after the left half runs the build.
- *   The script never says the swap line and never waits for the right half
- *   after a stop of the left half.
+ *   the second half again if its tests fail. When the second half took the
+ *   file and only its row failed, the note says that both halves run the build.
+ *   A stop of the first half has a note too, except when the first half did
+ *   not take the file (no half changed, and the original error stands). When
+ *   only the row of the first half failed, the note says that the first half
+ *   runs the build, and gives the command for the second half. When the copy to
+ *   the first half failed, the note says that the second half does not run the
+ *   build, and gives the command for the second half after the first half runs
+ *   the build. The script never says the swap line and never waits for the
+ *   second half after a stop of the first half.
  */
 export async function flashBoth(command: BothCommand, place: Place): Promise<readonly [FlashRow, FlashRow]> {
   const { keyboard, firmware } = command;
+  const order = bothOrderOf(keyboard);
   const board = boardOf(keyboard, place);
   const dir = resolveFirmwareDir(firmware, board, place);
-  const [left, right] = checkFlashes(
-    [
-      { kind: "flash", keyboard, half: LEFT_WORD, image: imageOf(keyboard, LEFT_WORD), firmware },
-      { kind: "flash", keyboard, half: RIGHT_WORD, image: imageOf(keyboard, RIGHT_WORD), firmware },
-    ],
+  const [first, second] = checkFlashes(
+    [order.first, order.second].map((half) => ({ kind: "flash", keyboard, half, image: imageOf(keyboard, half), firmware })),
     dir,
     board,
     place,
   );
-  place.say(bothPlanLine(dir.name));
-  place.say(CONNECT_LEFT_LINE);
-  let leftRow: FlashRow;
+  place.say(bothPlanLine(order, dir.name));
+  place.say(connectFirstLine(order));
+  let firstRow: FlashRow;
   try {
-    leftRow = await copyAndRecord(left, place);
+    firstRow = await copyAndRecord(first, place);
   } catch (error) {
-    const note = leftStopNote(command.keyboard, outcomeOf(error), dir.name);
+    const note = firstStopNote(order, outcomeOf(error), dir.name);
     throw note === null ? error : withNote(error, note);
   }
-  place.say(SWAP_HALVES_LINE);
-  let rightRow: FlashRow;
+  place.say(swapHalvesLine(order));
+  let secondRow: FlashRow;
   try {
-    rightRow = await copyAndRecord(right, place);
+    secondRow = await copyAndRecord(second, place);
   } catch (error) {
-    throw withNote(error, rightStopNote(command.keyboard, outcomeOf(error), dir.name));
+    throw withNote(error, secondStopNote(order, outcomeOf(error), dir.name));
   }
-  return [leftRow, rightRow];
+  return [firstRow, secondRow];
 }
 
 /**
