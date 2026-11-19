@@ -2619,11 +2619,15 @@ interface SimulatedHalf {
  * is true, it then removes the drive directory, as a bootloader does after a
  * flash. It then calls `onClose`, if there is one, so that a test can change the
  * world at the moment the drive closes. It stops on its own after a bound, and
- * no timer keeps the process alive.
+ * no timer keeps the process alive. With `readBack`, the drive also shows
+ * `CURRENT.UF2` with those bytes, as the bootloader does. The file stands on
+ * the drive before `INFO_UF2.TXT`, thus the tool never sees an open drive
+ * without it.
  *
  * @param drive The path of the drive directory.
  * @param options When the drive opens, if it closes after a file arrives, what
- *   to do right after it opens, and what to do right after it closes.
+ *   to do right after it opens, what to do right after it closes, and the
+ *   bytes of `CURRENT.UF2`, if any.
  * @returns The handle of the simulated half.
  */
 function simulateHalf(
@@ -2633,6 +2637,7 @@ function simulateHalf(
     readonly closes: boolean;
     readonly onOpen?: () => void;
     readonly onClose?: () => void;
+    readonly readBack?: Buffer;
   },
 ): SimulatedHalf {
   let received: Received | null = null;
@@ -2658,6 +2663,7 @@ function simulateHalf(
 
   const opener = setTimeout(() => {
     mkdirSync(drive, { recursive: true });
+    if (options.readBack !== undefined) writeFileSync(join(drive, "CURRENT.UF2"), options.readBack);
     writeFileSync(join(drive, UF2_INFO_FILE), "UF2 Bootloader\n");
     options.onOpen?.();
     poller = setInterval(look, SIM_POLL_MS);
@@ -2709,6 +2715,8 @@ interface SimulatedBoth {
  *   the file arrives. It is true by default. `onRightClose` runs right after
  *   the right drive closed. `names` gives the words of the markers, first half
  *   first. It is `["left", "right"]` by default. The Corne gives `["right", "left"]`.
+ *   `readBacks` gives the bytes of `CURRENT.UF2` on the first and on the
+ *   second drive (see `simulateHalf`).
  * @returns The handle of both halves.
  */
 function simulateBoth(
@@ -2719,6 +2727,7 @@ function simulateBoth(
     readonly rightCloses?: boolean;
     readonly onRightClose?: () => void;
     readonly names?: readonly [Half, Half];
+    readonly readBacks?: readonly [Buffer | undefined, Buffer | undefined];
   } = {},
 ): SimulatedBoth {
   const drive = join(t.volumes, DRIVE_PREFIX);
@@ -2726,6 +2735,7 @@ function simulateBoth(
   let right: SimulatedHalf | null = null;
   const left = simulateHalf(drive, {
     openAfterMs: 10,
+    readBack: options.readBacks?.[0],
     closes: true,
     onOpen: () => t.events.push(`<the ${firstName} drive opened>`),
     onClose: () => {
@@ -2734,6 +2744,7 @@ function simulateBoth(
       if (options.startRight === false) return;
       right = simulateHalf(drive, {
         openAfterMs: SIM_RIGHT_DELAY_MS,
+        readBack: options.readBacks?.[1],
         closes: options.rightCloses ?? true,
         onOpen: () => t.events.push(`<the ${secondName} drive opened>`),
         onClose: () => {
@@ -3355,11 +3366,12 @@ async function selfTest(): Promise<void> {
   // --- flash: a half of the Corne uses the files and the log of the Corne -----
   await withRoot(async (t) => {
     const corneRoot = join(t.root, "firmware", "corne");
-    const sofleBuild = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    // The guard parses the builds of the Sofle, thus they are UF2 files.
+    const sofleBuild = writeFakeUf2Build(t.firmwareRoot, "2026-10-09-8b50040", COMMIT_A);
     pointLatest(t.firmwareRoot, sofleBuild.name);
     const build = writeFakeBuild(corneRoot, "2026-11-19-a328685", COMMIT_B, TEST_BUILT_AT, CORNE);
     pointLatest(corneRoot, build.name);
-    const half = simulateHalf(join(t.volumes, DRIVE_PREFIX), { openAfterMs: 20, closes: true });
+    const half = simulateHalf(join(t.volumes, DRIVE_PREFIX), { openAfterMs: 20, closes: true, readBack: makeReadBack(null, TEST_IMAGE_START, TEST_IMAGE_START + 8 * TEST_UF2_PAYLOAD) });
     try {
       const done = await run(["corne", "right"], t.place);
       assert.deepEqual(done.err, [], "a flash of the Corne prints nothing to standard error");
@@ -3597,6 +3609,7 @@ async function selfTest(): Promise<void> {
         [
           "waiting up to 0.5 s for the NICENANO drive of the right half. Double-tap the reset button of the right half.",
           "<the drive opened>",
+          "firmware/corne/ holds no build, thus the script cannot tell a half of the Corne from a half of the Sofle.",
           `copied sofle_right.uf2 to ${join(t.volumes, "NICENANO")}. Waiting up to 0.5 s for the drive to close.`,
           "<the drive closed>",
           "the drive closed. The right half took sofle_right.uf2.",
@@ -3629,6 +3642,181 @@ async function selfTest(): Promise<void> {
       );
     } finally {
       simulated.stop();
+    }
+  });
+
+  // --- flash: the guard against a half of the other keyboard -------------------
+  // Each half of both keyboards shows the same NICENANO drive with the same
+  // board ID. Before the copy, the tool reads CURRENT.UF2, and it stops when
+  // the half runs a left or a right image of the other keyboard. These
+  // read-backs cover the addresses of the fake images alone, thus they stay small.
+  const guardReadBack = (images: Buffer | readonly Buffer[] | null): Buffer =>
+    makeReadBack(images, TEST_IMAGE_START, TEST_IMAGE_START + 8 * TEST_UF2_PAYLOAD);
+  /** Run a test with a build of the Sofle behind latest, and a UF2 build of the Corne. */
+  const withGuard = async (body: (t: TestRoot, sofle: FakeBuild, corne: FakeBuild, drive: string) => Promise<void>): Promise<void> => {
+    await withRoot(async (t) => {
+      const sofle = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+      pointLatest(t.firmwareRoot, sofle.name);
+      const corne = writeFakeUf2Build(join(t.root, "firmware", "corne"), "2026-11-19-a328685", COMMIT_B, "one run", {}, CORNE);
+      await body(t, sofle, corne, join(t.volumes, DRIVE_PREFIX));
+    });
+  };
+  const readingLine = (drive: string, other: string): string =>
+    `reading CURRENT.UF2 from ${drive}, to make sure that the half is not a half of the ${other}.`;
+
+  // A half of the Corne under a command of the Sofle: the tool stops before the copy.
+  await withGuard(async (t, _sofle, corne, drive) => {
+    const half = simulateHalf(drive, { openAfterMs: 20, closes: true, readBack: guardReadBack(corne.bytes.corne_right) });
+    try {
+      const done = await run(["sofle", "right"], t.place);
+      const text = done.err.join("\n");
+      assert.equal(done.exitCode, 2, "guard: a half of the Corne stops a flash of the Sofle");
+      assert.ok(
+        text.includes("The half runs corne_right of firmware/corne/2026-11-19-a328685, an image of the Corne, and the command names the Sofle."),
+        `guard: the stop names the image, the build, and both keyboards: ${text}`,
+      );
+      assert.ok(text.includes("The script copied nothing, and the half did not change."), `guard: the stop says that the half did not change: ${text}`);
+      assert.ok(text.includes("Connect a half of the Sofle, or name corne in the command."), `guard: the stop gives the two ways out: ${text}`);
+      assert.ok(
+        text.endsWith("Press the reset button of the half one time, or disconnect the half. The half stays in the bootloader until then."),
+        `guard: the stop tells the person to take the half out of the bootloader: ${text}`,
+      );
+      assert.equal(half.received(), null, "guard: no file reached the drive of the half of the Corne");
+      assert.equal(existsSync(join(t.firmwareRoot, FLASH_LOG_FILE)), false, "guard: the stop adds no row");
+      assert.ok(t.events.includes(readingLine(drive, "Corne")), `guard: the tool says that it reads the half: ${JSON.stringify(t.events)}`);
+    } finally {
+      half.stop();
+    }
+  });
+
+  // A half of the Sofle passes the guard, and the lines stand in the order of the time.
+  await withGuard(async (t, sofle, _corne, drive) => {
+    const half = simulateHalf(drive, {
+      openAfterMs: 20,
+      closes: true,
+      readBack: guardReadBack(null),
+      onOpen: () => t.events.push("<the drive opened>"),
+      onClose: () => t.events.push("<the drive closed>"),
+    });
+    try {
+      const done = await run(["sofle", "right"], { ...t.place, tickMs: 60_000 });
+      assert.equal(done.exitCode, 0, `guard: a half that runs no image of the Corne takes its file: ${done.err.join("\n")}`);
+      assert.ok(half.received()?.bytes.equals(sofle.bytes.sofle_right), "guard: the half got the right file of the Sofle");
+      assert.deepEqual(
+        t.events,
+        [
+          "waiting up to 0.5 s for the NICENANO drive of the right half. Double-tap the reset button of the right half.",
+          "<the drive opened>",
+          readingLine(drive, "Corne"),
+          `copied sofle_right.uf2 to ${drive}. Waiting up to 0.5 s for the drive to close.`,
+          "<the drive closed>",
+          "the drive closed. The right half took sofle_right.uf2.",
+        ],
+        "guard: the tool reads the half after the drive opens and before the copy",
+      );
+    } finally {
+      half.stop();
+    }
+  });
+
+  // settings_reset is the same file for both keyboards, thus a half that runs it passes.
+  await withGuard(async (t, sofle, corne, drive) => {
+    const half = simulateHalf(drive, { openAfterMs: 20, closes: true, readBack: guardReadBack(corne.bytes.settings_reset) });
+    try {
+      const done = await run(["sofle", "left"], t.place);
+      assert.equal(done.exitCode, 0, `guard: a half that runs settings_reset takes its file: ${done.err.join("\n")}`);
+      assert.ok(half.received()?.bytes.equals(sofle.bytes.sofle_left), "guard: the half got the left file of the Sofle");
+    } finally {
+      half.stop();
+    }
+  });
+
+  // A drive with no CURRENT.UF2 cannot show the keyboard of the half: the tool stops.
+  await withGuard(async (t, _sofle, _corne, drive) => {
+    const half = simulateHalf(drive, { openAfterMs: 20, closes: true });
+    try {
+      const done = await run(["sofle", "right"], t.place);
+      assert.equal(done.exitCode, 2, "guard: a drive with no CURRENT.UF2 stops the flash");
+      assert.match(done.err.join("\n"), /has no CURRENT\.UF2/, "guard: the stop names the missing file");
+      assert.equal(half.received(), null, "guard: no file reached the drive");
+    } finally {
+      half.stop();
+    }
+  });
+
+  // A read-back that does not cover an image of the Corne cannot prove that the
+  // half runs no image of the Corne: the tool stops.
+  await withGuard(async (t, _sofle, _corne, drive) => {
+    const half = simulateHalf(drive, { openAfterMs: 20, closes: true, readBack: makeReadBack(null, TEST_READBACK_START, TEST_READBACK_START + 4 * TEST_UF2_PAYLOAD) });
+    try {
+      const done = await run(["sofle", "right"], t.place);
+      assert.equal(done.exitCode, 2, "guard: a read-back that does not cover the images of the Corne stops the flash");
+      assert.match(done.err.join("\n"), /does not cover firmware\/corne\/2026-11-19-a328685\/corne_left/, "guard: the stop names the image that it cannot compare");
+      assert.equal(half.received(), null, "guard: no file reached the drive");
+    } finally {
+      half.stop();
+    }
+  });
+
+  // A bad file of the Corne stops a flash of the Sofle before the wait.
+  await withGuard(async (t, sofle, corne, drive) => {
+    writeFileSync(join(corne.dir, "corne_right.uf2"), sofle.bytes.sofle_right);
+    const half = simulateHalf(drive, { openAfterMs: 5, closes: true, readBack: guardReadBack(null) });
+    try {
+      const done = await run(["sofle", "right"], t.place);
+      assert.equal(done.exitCode, 2, "guard: a bad file of firmware/corne/ stops a flash of the Sofle");
+      assert.match(done.err.join("\n"), /corne_right\.uf2 does not agree/, "guard: the stop names the file of the Corne");
+      assert.deepEqual(t.events, [], "guard: the stop comes before the wait, thus no line prints");
+      assert.equal(half.received(), null, "guard: no file reached the drive");
+    } finally {
+      half.stop();
+    }
+  });
+
+  // A half of the Sofle under a command of the Corne: the guard works both ways.
+  await withRoot(async (t) => {
+    const sofle = writeFakeUf2Build(t.firmwareRoot, "2026-10-09-8b50040", COMMIT_A);
+    const corneRoot = join(t.root, "firmware", "corne");
+    const corne = writeFakeBuild(corneRoot, "2026-11-19-a328685", COMMIT_B, TEST_BUILT_AT, CORNE);
+    pointLatest(corneRoot, corne.name);
+    const half = simulateHalf(join(t.volumes, DRIVE_PREFIX), { openAfterMs: 20, closes: true, readBack: guardReadBack(sofle.bytes.sofle_left) });
+    try {
+      const done = await run(["corne", "left"], t.place);
+      assert.equal(done.exitCode, 2, "guard: a half of the Sofle stops a flash of the Corne");
+      assert.ok(
+        done.err.join("\n").includes("The half runs sofle_left of firmware/sofle/2026-10-09-8b50040, an image of the Sofle, and the command names the Corne."),
+        `guard: the stop names the Sofle: ${done.err.join("\n")}`,
+      );
+      assert.equal(half.received(), null, "guard: no file reached the drive of the half of the Sofle");
+    } finally {
+      half.stop();
+    }
+  });
+
+  // both: the second half is a half of the Corne. The first half keeps the
+  // build, and the note gives the command that finishes the work.
+  await withGuard(async (t, sofle, corne) => {
+    const halves = simulateBoth(t, { readBacks: [guardReadBack(null), guardReadBack(corne.bytes.corne_right)] });
+    try {
+      const stopped = await run(["sofle", "both"], t.place);
+      const text = stopped.err.join("\n");
+      assert.equal(stopped.exitCode, 2, "guard: a half of the Corne in the second place stops both");
+      assert.ok(text.includes("an image of the Corne"), `guard: the stop of both names the Corne: ${text}`);
+      assert.ok(
+        text.endsWith(
+          "The left half runs 2026-10-09-8b50040 now, and the right half does not. To finish the work, flash the right half:\n./scripts/flash.ts sofle right --firmware 2026-10-09-8b50040",
+        ),
+        `guard: the note gives the command for the right half: ${text}`,
+      );
+      assert.ok(halves.left.received()?.bytes.equals(sofle.bytes.sofle_left), "guard: the first half took the left file");
+      assert.equal(halves.right()?.received() ?? null, null, "guard: the half of the Corne got no file");
+      assert.deepEqual(
+        parseFlashLog(SOFLE, readFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), "utf8")).map((row) => row.half),
+        ["left"],
+        "guard: the log holds the row of the left half alone",
+      );
+    } finally {
+      halves.stop();
     }
   });
 
@@ -3667,12 +3855,14 @@ async function selfTest(): Promise<void> {
           "connect the left half with a USB cable, and double-tap its reset button.",
           "waiting up to 0.5 s for the NICENANO drive of the left half. Double-tap the reset button of the left half.",
           "<the left drive opened>",
+          "firmware/corne/ holds no build, thus the script cannot tell a half of the Corne from a half of the Sofle.",
           `copied sofle_left.uf2 to ${drive}. Waiting up to 0.5 s for the drive to close.`,
           "<the left drive closed>",
           "the drive closed. The left half took sofle_left.uf2.",
           "disconnect the left half, connect the right half, and double-tap its reset button.",
           "waiting up to 0.5 s for the NICENANO drive of the right half. Double-tap the reset button of the right half.",
           "<the right drive opened>",
+          "firmware/corne/ holds no build, thus the script cannot tell a half of the Corne from a half of the Sofle.",
           `copied sofle_right.uf2 to ${drive}. Waiting up to 0.5 s for the drive to close.`,
           "<the right drive closed>",
           "the drive closed. The right half took sofle_right.uf2.",
@@ -3721,12 +3911,14 @@ async function selfTest(): Promise<void> {
           "connect the right half with a USB cable, and double-tap its reset button.",
           "waiting up to 0.5 s for the NICENANO drive of the right half. Double-tap the reset button of the right half.",
           "<the right drive opened>",
+          "firmware/sofle/ holds no build, thus the script cannot tell a half of the Sofle from a half of the Corne.",
           `copied corne_right.uf2 to ${drive}. Waiting up to 0.5 s for the drive to close.`,
           "<the right drive closed>",
           "the drive closed. The right half took corne_right.uf2.",
           "disconnect the right half, connect the left half, and double-tap its reset button.",
           "waiting up to 0.5 s for the NICENANO drive of the left half. Double-tap the reset button of the left half.",
           "<the left drive opened>",
+          "firmware/sofle/ holds no build, thus the script cannot tell a half of the Sofle from a half of the Corne.",
           `copied corne_left.uf2 to ${drive}. Waiting up to 0.5 s for the drive to close.`,
           "<the left drive closed>",
           "the drive closed. The left half took corne_left.uf2.",
