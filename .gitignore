@@ -2,13 +2,6 @@
 # builds the wired keyboards. This repository does not track it.
 /vial-qmk
 
-# The firmware of the wireless Corne that scripts/get-firmware.ts downloads.
-# GitHub Actions builds these files, and the MANIFEST.md of each directory
-# records the commit that each one came from. Git tracks none of it. The
-# firmware of the wireless Sofle in firmware/sofle/ is tracked, because its
-# flash log names each build that a half ran.
-/firmware/corne/
-
 # The vendor config of the wireless Sofle ignored this directory from its first
 # commit, f950d3a. No file of this repository writes it.
 .zmk/
