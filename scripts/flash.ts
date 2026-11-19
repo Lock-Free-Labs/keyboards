@@ -1051,14 +1051,17 @@ interface CheckedFlash {
   readonly board: Board;
   /** The file to copy, as `chooseFile` read it. */
   readonly file: ChosenFile;
+  /** The builds of the other keyboards, for the guard before the copy (see `assertSameKeyboard`). */
+  readonly others: readonly OtherBuilds[];
 }
 
 /**
  * Do every check that must pass before the first copy. The function chooses
- * the file of each flash, tests the clock against the log, and tests that the
- * script can write the log. It copies nothing, waits for no drive, and says no
- * line. A run of more than one flash calls it one time for all flashes, thus a
- * fault in a later file stops the run before the first half takes its file.
+ * the file of each flash, tests the clock against the log, tests that the
+ * script can write the log, and reads the builds of the other keyboards for
+ * the guard. It copies nothing, waits for no drive, and says no line. A run of
+ * more than one flash calls it one time for all flashes, thus a fault in a
+ * later file stops the run before the first half takes its file.
  *
  * The function reads the log one time. It tests each flash against the rows
  * of its own half.
@@ -1071,15 +1074,71 @@ interface CheckedFlash {
  * @returns The checked flashes, in the order of `commands`.
  * @throws Error When a file does not agree with its manifest or the manifest
  *   has no row for it, when the log does not parse, when the clock time is
- *   earlier than any row of the half of a flash, or when the script cannot
- *   write `firmware/<keyboard>/` or the log.
+ *   earlier than any row of the half of a flash, when the script cannot write
+ *   `firmware/<keyboard>/` or the log, or when a file of another keyboard does
+ *   not agree with its manifest or does not parse.
  */
 function checkFlashes(commands: readonly FlashCommand[], dir: BuildDir, board: Board, place: Place): CheckedFlash[] {
-  const checked = commands.map((command) => ({ command, dir, board, file: chooseFile(dir.path, command.image) }));
+  const files = commands.map((command) => chooseFile(dir.path, command.image));
   const rows = readLog(board);
-  for (const { command } of checked) assertNotBeforeAny(rows, command.half, place.now(), CLOCK_TIME_NAME);
+  for (const command of commands) assertNotBeforeAny(rows, command.half, place.now(), CLOCK_TIME_NAME);
   assertLogWritable(board);
-  return checked;
+  const others = otherBuildsOf(board.keyboard, place);
+  return commands.map((command, index) => ({ command, dir, board, file: files[index], others }));
+}
+
+/**
+ * Stop the flash when the half on the drive runs an image of another keyboard.
+ *
+ * Each half of both keyboards shows the same `NICENANO` drive with the same
+ * board ID. Only the bytes on the chip tell the keyboard of a half. Thus the
+ * guard reads `CURRENT.UF2` after the drive opens and before the copy, and it
+ * compares the bytes with the left and the right images of the other keyboard
+ * (see `otherBuildsOf`). It says a line before the read, because the read can
+ * take some seconds. The bytes stay in memory, as in `--identify`.
+ *
+ * The guard finds only a build that stands in `firmware/<other keyboard>/`.
+ * When that directory holds no build, the guard says so and lets the flash
+ * continue: it cannot tell the keyboard, and a stop would block every flash
+ * until the other keyboard has a build. A half that runs `settings_reset` or
+ * a build that no directory holds passes the guard.
+ *
+ * @param drive The path of the open drive.
+ * @param keyboard The keyboard that the command names.
+ * @param others The builds of the other keyboards.
+ * @param place The world to act on.
+ * @throws Error When the half runs an image of another keyboard, when the
+ *   drive has no `CURRENT.UF2`, when the read stops, or when the read-back
+ *   does not parse or does not cover an image of another keyboard. The script
+ *   copied nothing then.
+ */
+async function assertSameKeyboard(drive: string, keyboard: Keyboard, others: readonly OtherBuilds[], place: Place): Promise<void> {
+  const name = KEYBOARD_NAME[keyboard];
+  const compared: OtherBuilds[] = [];
+  for (const entry of others) {
+    if (entry.builds.some((build) => build.images.length > 0)) {
+      compared.push(entry);
+    } else {
+      place.say(
+        `${entry.board.label}/ holds no build, thus the script cannot tell a half of the ${KEYBOARD_NAME[entry.board.keyboard]} from a half of the ${name}.`,
+      );
+    }
+  }
+  if (compared.length === 0) return;
+  const otherNames = compared.map((entry) => KEYBOARD_NAME[entry.board.keyboard]).join(" or ");
+  place.say(`reading ${READBACK_FILE} from ${drive}, to make sure that the half is not a half of the ${otherNames}.`);
+  const found = matchOtherBuilds(await readBackOf(drive, place), compared);
+  if (found.matches.length > 0) {
+    const [first] = found.matches;
+    throw new Error(
+      `${otherKeyboardText(keyboard, first)} The script copied nothing, and the half did not change. Connect a half of the ${name}, or name ${first.board.keyboard} in the command. ${RESET_REMINDER}`,
+    );
+  }
+  if (found.uncovered.length > 0) {
+    throw new Error(
+      `${READBACK_FILE} does not cover ${found.uncovered.sort().join(", ")}, thus the script cannot make sure that the half is not a half of the ${otherNames}. The script copied nothing. ${RESET_REMINDER}`,
+    );
+  }
 }
 
 /**
@@ -1131,26 +1190,31 @@ function outcomeOf(error: unknown): HalfOutcome {
  * file again, thus a change of the file during the wait for the drive cannot
  * make the row record a SHA-256 that the copied bytes do not have.
  *
+ * After the drive opens and before the copy, the guard stops the flash when
+ * the half runs an image of another keyboard (see `assertSameKeyboard`).
+ *
  * The script says through `place.say`, at the time of each event, what it
  * waits for, and the time that remains during the wait for the drive to open.
- * It also says when the copy ends and the wait for the drive to close starts,
- * and when the drive closed. It does not say that the half took the file when
- * the drive does not close. These lines do not go into the result of `run`.
+ * It also says when it reads the half for the guard, when the copy ends and
+ * the wait for the drive to close starts, and when the drive closed. It does
+ * not say that the half took the file when the drive does not close. These
+ * lines do not go into the result of `run`.
  *
  * @param checked The flash, after `checkFlashes`.
  * @param place The world to act on.
  * @returns The row that the script added.
- * @throws FlashStop When the script stops after the wait for the drive. The
+ * @throws FlashStop When the script stops after the copy started. The
  *   `outcome` tells what the half did. The copy failed: `can have taken part of
  *   the file`. The drive did not close: `did not take the file`. The write of
  *   the row failed after the drive closed: `took the file`, and the message
  *   gives the row and the command that adds the row. No row is added in the
  *   first two cases.
- * @throws Error When the wait for the drive stops. The half did not take the
- *   file, and the script adds no row.
+ * @throws Error When the wait for the drive stops, or when the guard stops
+ *   the flash. The half did not take the file, and the script adds no row.
  */
-async function copyAndRecord({ command, dir, board, file }: CheckedFlash, place: Place): Promise<FlashRow> {
+async function copyAndRecord({ command, dir, board, file, others }: CheckedFlash, place: Place): Promise<FlashRow> {
   const drive = await waitForDrive(place, command.half);
+  await assertSameKeyboard(drive, board.keyboard, others, place);
   try {
     writeFileSync(join(drive, `${command.image}.uf2`), file.bytes);
   } catch (error) {
