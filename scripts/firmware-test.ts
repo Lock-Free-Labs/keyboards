@@ -7,7 +7,9 @@
  * keyboard. A flash takes minutes, and a human must read the result. A bug in
  * the listener chain or in the role of a half therefore had no fast test.
  *
- * A test case is a directory under `tests/`. It is one of three kinds:
+ * A test case is a directory under `tests/`. It is one of three kinds. A
+ * snapshot case whose name starts with `hrm-` is an **hrm case**, and it runs
+ * in another way (see below):
  *
  * - A **snapshot case** holds `native_sim.keymap`. That is the rule of
  *   `app/run-test.sh` in ZMK. ZMK builds the real firmware code for the
@@ -15,7 +17,7 @@
  *   mock input events to the code and compares the log of the run with a saved
  *   snapshot. Each snapshot case of this repository includes
  *   `config/tps43-listener.dtsi` or `config/homerow-mods.dtsi` (the home row
- *   cases through `tests/hrm-keymap.dtsi`), the same files that the firmware
+ *   cases through `tests/keyboards/<keyboard>/hrm-keymap.dtsi`), the same files that the firmware
  *   uses. Thus a test runs the real listener chain or the real home row mods,
  *   not a copy of them.
  * - A **devicetree case** holds `devicetree.json`. It names a board, a shield,
@@ -40,17 +42,36 @@
  * volume, so each run shares the download. A new manifest gives a new volume.
  * A volume runs `west update` only once, so the script stops when a project of
  * the manifest names a branch or a tag, and not a full commit hash. Old volumes
- * stay until you remove them. NOTES.md shows how.
+ * stay until you remove them. `notes/sofle.md` shows how.
  *
- * A run that finds no test case fails. A run that tests nothing must never
- * print a pass.
+ * Each hrm case exists once, and it runs once for each keyboard. The keyboards
+ * are the directories under `tests/keyboards/` that hold `hrm-keymap.dtsi`.
+ * That file holds the key positions, the mock key scan, and the keymap of one
+ * keyboard. One container for each keyboard runs all the selected hrm cases in
+ * parallel, because one container for each case is too slow. Each result
+ * prints as `PASS: tests/<case> on <keyboard>`, and each pair of case and
+ * keyboard counts as one case in the summary. The snapshots hold keycodes and
+ * no key positions, so one snapshot is right for each keyboard. With
+ * `--accept`, only the first keyboard in sorted order writes the snapshots.
+ * Each other keyboard runs the same cases with no accept, so a case whose log
+ * differs between the keyboards fails.
+ *
+ * A snapshot case that holds a file named `pending` stops the run. The
+ * `run-test.sh` of ZMK reports a failed pending case as a pass.
+ *
+ * A run that finds no test case fails. A run that finds hrm cases and no
+ * keyboard also fails. A run that tests nothing must never print a pass.
  *
  * Usage:
  *   scripts/firmware-test.ts                    Run every test case.
- *   scripts/firmware-test.ts tests/<name> ...   Run only the named cases.
+ *   scripts/firmware-test.ts tests/<name> ...   Run only the named cases. An
+ *                                               hrm case runs on each keyboard.
  *   scripts/firmware-test.ts --accept [cases]   Write the new log over the
  *                                               snapshot of each snapshot case.
- *                                               Use it only to write a new
+ *                                               Only the first keyboard writes
+ *                                               the snapshot of an hrm case.
+ *                                               Each other keyboard must match
+ *                                               it. Use it only to write a new
  *                                               snapshot case. A devicetree
  *                                               case or a build case has no
  *                                               snapshot, and runs as usual.
@@ -326,7 +347,7 @@ export function workspaceVolume(manifestBytes: Buffer, manifest: unknown): strin
     `${MANIFEST_PATH} must pin each project to a full commit hash. ` +
       `A volume runs west update only once, so a branch or a tag keeps the commit of the first run, ` +
       `and the tests then pass on old code. These projects do not: ${names}. ` +
-      `NOTES.md gives the rule in "ZMK and Zephyr versions".`,
+      `notes/sofle.md gives the rule in "ZMK and Zephyr versions".`,
   );
 }
 
@@ -381,6 +402,12 @@ export function discoverCases(testsDir: string): TestCase[] {
     ];
     if (markers.length > 1) {
       throw new Error(`${TESTS_DIR}/${name} holds ${markers.join(" and ")}: a case is one kind only`);
+    }
+    if (isSnapshot && existsSync(join(testsDir, name, PENDING_FILE))) {
+      throw new Error(
+        `${TESTS_DIR}/${name} holds a file named ${PENDING_FILE}: run-test.sh reports a failed pending case as a pass, ` +
+          "so remove the file",
+      );
     }
     if (isSnapshot) found.push({ name, kind: "snapshot" });
     else if (isDevicetree) {
@@ -651,7 +678,7 @@ const HRM_PREFIX = "hrm-";
 /** The directory of the keyboards, relative to `tests/`. */
 const KEYBOARDS_DIR = "keyboards";
 
-/** The file of one keyboard that holds its key positions. */
+/** The file of one keyboard that holds its key positions. Each hrm case includes `../hrm-keymap.dtsi`. */
 const HRM_KEYMAP_NAME = "hrm-keymap.dtsi";
 
 /** The file that marks a snapshot case as pending. run-test.sh reports a failed pending case as a pass. */
@@ -663,6 +690,21 @@ const PASS_FAIL_BEGIN = "=== BEGIN pass-fail ===";
 /** The line after the `pass-fail.log` text in the output of an hrm batch. */
 const PASS_FAIL_END = "=== END pass-fail ===";
 
+/** The form of the name of a keyboard. The name goes into a shell script and into a path. */
+const KEYBOARD_NAME = /^[a-z0-9_-]+$/;
+
+/** The form of the name of an hrm case. The name goes into a shell script. */
+const HRM_CASE_NAME = /^[A-Za-z0-9_-]+$/;
+
+/** The directory in the container that holds the copies of the hrm cases and the shim. */
+const HRM_DIR = "/hrm/tests";
+
+/** The most bytes that the standard output of an hrm batch can hold. */
+const MAX_HRM_OUTPUT_BYTES = 64 * 1024 * 1024;
+
+/** The form of one line of `pass-fail.log`: the verdict word, and the rest of the line. */
+const VERDICT_LINE = /^(PASS|FAILED|PENDING): (.*)$/;
+
 /** The result of one hrm case on one keyboard. */
 export interface HrmResult {
   readonly name: string;
@@ -671,32 +713,142 @@ export interface HrmResult {
   readonly reason: string;
 }
 
-/** Tell if a case name is an hrm case. */
+/**
+ * Tell if a case name is an hrm case.
+ *
+ * @param name The name of a case directory under `tests/`.
+ * @returns True if the name starts with `hrm-`.
+ */
 export function isHrmCase(name: string): boolean {
-  return false;
+  return name.startsWith(HRM_PREFIX);
 }
 
-/** Find the keyboards that hold an hrm keymap. */
+/**
+ * Find the keyboards that hold the key positions for the hrm cases.
+ *
+ * @param testsDir The absolute path of the `tests` directory.
+ * @returns The sorted names of the directories under `tests/keyboards/` that
+ *   hold `hrm-keymap.dtsi`. The list is empty when the directory is missing.
+ * @throws If the name of such a directory is not lower case letters, digits,
+ *   `_`, and `-`, because the name goes into a shell script.
+ */
 export function discoverKeyboards(testsDir: string): string[] {
-  return [];
+  const dir = join(testsDir, KEYBOARDS_DIR);
+  const names = existsSync(dir) ? readdirSync(dir).sort() : [];
+  const keyboards = names.filter((name) => existsSync(join(dir, name, HRM_KEYMAP_NAME)));
+  for (const name of keyboards) {
+    if (!KEYBOARD_NAME.test(name)) {
+      throw new Error(`the keyboard name ${JSON.stringify(name)} must match ${KEYBOARD_NAME}`);
+    }
+  }
+  return keyboards;
 }
 
-/** Find the keyboards for the selected cases. */
+/**
+ * Find the keyboards that a run needs.
+ *
+ * @param testsDir The absolute path of the `tests` directory.
+ * @param cases The selected cases.
+ * @returns The keyboards, or an empty list when no selected case is an hrm case.
+ * @throws If a selected case is an hrm case and no keyboard exists. A run that
+ *   tests nothing must never pass.
+ */
 export function keyboardsFor(testsDir: string, cases: readonly TestCase[]): string[] {
-  return [];
+  if (!cases.some((testCase) => isHrmCase(testCase.name))) return [];
+  const keyboards = discoverKeyboards(testsDir);
+  if (keyboards.length === 0) {
+    throw new Error(
+      `no keyboard in ${join(testsDir, KEYBOARDS_DIR)}: a keyboard is a directory that holds ${HRM_KEYMAP_NAME}, ` +
+        "and the hrm cases need at least one",
+    );
+  }
+  return keyboards;
 }
 
-/** Find the one keyboard that accepts. */
+/**
+ * Find the one keyboard that writes the new snapshots.
+ *
+ * Each other keyboard runs the same cases with no accept. A case whose log
+ * differs between the keyboards then fails.
+ *
+ * @param keyboards The sorted keyboard names.
+ * @param accept True if the run has the accept flag.
+ * @returns The first keyboard, or null when the run does not accept.
+ */
 export function acceptingKeyboard(keyboards: readonly string[], accept: boolean): string | null {
-  return "";
+  return accept ? (keyboards[0] ?? null) : null;
 }
 
-/** Build the script of one hrm batch. */
+/**
+ * Build the shell script that the container runs for one hrm batch.
+ *
+ * One container runs all the selected hrm cases for one keyboard, in parallel,
+ * with the `run-test.sh` of ZMK. One container for each case is too slow.
+ *
+ * Each case includes `../hrm-keymap.dtsi`. The script copies each case to
+ * `/hrm/tests/<case>`, and it writes a shim at `/hrm/tests/hrm-keymap.dtsi`.
+ * The shim includes the file of the keyboard by its absolute path in the
+ * mount. That file includes `../../../config/homerow-mods.dtsi`, which
+ * resolves to the real file in `/ws/config`. Thus each include path in the
+ * repository stays true. A bind mount over a file inside the read-only `tests`
+ * mount cannot work. A symbolic link makes `..` resolve to the wrong place.
+ *
+ * The logs go to standard error. Only the verdict block goes to standard
+ * output, between two marker lines.
+ *
+ * @param keyboard The keyboard name.
+ * @param caseNames The names of the hrm case directories under `tests/`.
+ * @param accept True to copy each new snapshot back to the mounted `tests/`.
+ * @returns The script text for `bash -c`.
+ * @throws If a name holds a character that the shell can read.
+ */
 export function hrmBatchScript(keyboard: string, caseNames: readonly string[], accept: boolean): string {
-  return "";
+  if (!KEYBOARD_NAME.test(keyboard)) throw new Error(`the keyboard name ${JSON.stringify(keyboard)} must match ${KEYBOARD_NAME}`);
+  for (const name of caseNames) {
+    if (!HRM_CASE_NAME.test(name)) throw new Error(`the case name ${JSON.stringify(name)} must match ${HRM_CASE_NAME}`);
+  }
+  const shim = `#include "${WORKSPACE}/${TESTS_DIR}/${KEYBOARDS_DIR}/${keyboard}/${HRM_KEYMAP_NAME}"`;
+  const buildTests = `${BUILD_DIR}/${TESTS_DIR}`;
+  return [
+    "set -u",
+    "exec 3>&1 1>&2",
+    ...workspaceLines(),
+    `mkdir -p ${HRM_DIR} || exit 1`,
+    ...caseNames.map((name) => `cp -R ${WORKSPACE}/${TESTS_DIR}/${name} ${HRM_DIR}/${name} || exit 1`),
+    `printf '%s\\n' '${shim}' > ${HRM_DIR}/${HRM_KEYMAP_NAME} || exit 1`,
+    `ZMK_SRC_DIR=${ZMK_APP_DIR} ZMK_BUILD_DIR=${BUILD_DIR} J=$(nproc) ${ZMK_APP_DIR}/run-test.sh ${HRM_DIR}`,
+    "status=$?",
+    `for c in ${caseNames.join(" ")}; do`,
+    `  if [ ! -x "${buildTests}/$c/zephyr/zmk.exe" ] && [ -f "${buildTests}/$c/${BUILD_LOG_NAME}" ]; then`,
+    `    echo "--- last ${FAILURE_TAIL_LINES} lines of the build log of $c ---"; tail -n ${FAILURE_TAIL_LINES} "${buildTests}/$c/${BUILD_LOG_NAME}"`,
+    "  fi",
+    "done",
+    ...(accept
+      ? caseNames.map(
+          (name) =>
+            `cp ${HRM_DIR}/${name}/${SNAPSHOT_NAME} ${WORKSPACE}/${TESTS_DIR}/${name}/${SNAPSHOT_NAME} || status=1`,
+        )
+      : []),
+    `echo "${PASS_FAIL_BEGIN}" >&3`,
+    `cat ${buildTests}/pass-fail.log >&3 || true`,
+    `echo "${PASS_FAIL_END}" >&3`,
+    "exit $status",
+  ].join("\n");
 }
 
-/** Build the `docker run` arguments of one hrm batch. */
+/**
+ * Build the `docker run` arguments for one hrm batch.
+ *
+ * The call passes no host environment variable. Only a batch that accepts
+ * mounts `tests/` read-write and sets `ZMK_TESTS_AUTO_ACCEPT`.
+ *
+ * @param root The absolute path of the repository root.
+ * @param volume The name of the workspace volume.
+ * @param keyboard The keyboard name.
+ * @param caseNames The names of the hrm cases.
+ * @param accept True if this keyboard accepts.
+ * @returns The arguments after `docker`.
+ */
 export function hrmDockerArgs(
   root: string,
   volume: string,
@@ -704,12 +856,61 @@ export function hrmDockerArgs(
   caseNames: readonly string[],
   accept: boolean,
 ): string[] {
-  return [];
+  const args = [
+    "run",
+    "--rm",
+    "-v", `${volume}:${WORKSPACE}`,
+    "-v", `${join(root, "config")}:${WORKSPACE}/config:ro`,
+    "-v", `${join(root, TESTS_DIR)}:${WORKSPACE}/${TESTS_DIR}:${accept ? "rw" : "ro"}`,
+  ];
+  if (accept) args.push("-e", "ZMK_TESTS_AUTO_ACCEPT=1");
+  args.push(IMAGE, "bash", "-c", hrmBatchScript(keyboard, caseNames, accept));
+  return args;
 }
 
-/** Read the verdicts of one hrm batch. */
+/**
+ * Read the verdicts of one hrm batch.
+ *
+ * A case passes only when the verdict block holds exactly one line for it, and
+ * that line is `PASS: <case>`. Each other state fails the case: a `FAILED`
+ * line, no line, two lines, and a `PENDING` line. A line for a case that the
+ * run did not select fails each case, because the run is not what it must be.
+ * With no complete marker block, each case fails. A non-zero status with no
+ * `FAILED` line also fails each case, because the container then stopped for a
+ * reason that no case shows.
+ *
+ * @param stdout The standard output of the container.
+ * @param caseNames The names of the selected cases.
+ * @param status The exit status of the container.
+ * @returns One result for each name, in the order of the names.
+ */
 export function hrmVerdicts(stdout: string, caseNames: readonly string[], status: number): HrmResult[] {
-  return [];
+  const failAll = (reason: string): HrmResult[] => caseNames.map((name) => ({ name, passed: false, reason }));
+  const lines = stdout.split("\n").map((line) => line.trimEnd());
+  const begin = lines.indexOf(PASS_FAIL_BEGIN);
+  const end = begin === -1 ? -1 : lines.indexOf(PASS_FAIL_END, begin + 1);
+  if (begin === -1 || end === -1) return failAll("the container printed no verdicts");
+  const verdicts = new Map<string, string[]>();
+  for (const line of lines.slice(begin + 1, end).filter((text) => text.trim() !== "")) {
+    const match = VERDICT_LINE.exec(line);
+    const token = match?.[2]?.split(" ")[0] ?? "";
+    if (match === null || !caseNames.includes(token)) {
+      return failAll(`the container printed a line for no selected case: ${line}`);
+    }
+    verdicts.set(token, [...(verdicts.get(token) ?? []), line]);
+  }
+  const results = caseNames.map((name): HrmResult => {
+    const own = verdicts.get(name) ?? [];
+    const [only] = own;
+    if (only === undefined) return { name, passed: false, reason: "no verdict line for the case" };
+    if (own.length > 1) return { name, passed: false, reason: `more than one verdict line: ${own.join(" | ")}` };
+    if (only === `PASS: ${name}`) return { name, passed: true, reason: "" };
+    if (only.startsWith("PENDING:")) return { name, passed: false, reason: `the case is pending: ${only}` };
+    return { name, passed: false, reason: only };
+  });
+  const anyFailedLine = [...verdicts.values()].some((own) => own.some((line) => line.startsWith("FAILED:")));
+  if (status !== 0 && !anyFailedLine) return failAll(`the container exited ${status} and no case failed`);
+  return results;
 }
 
 /**
@@ -1144,6 +1345,56 @@ function runCase(root: string, volume: string, testCase: TestCase, accept: boole
 }
 
 /**
+ * Run the hrm cases for one keyboard in one container, and print each result.
+ *
+ * @param root The absolute path of the repository root.
+ * @param volume The name of the workspace volume.
+ * @param keyboard The keyboard name.
+ * @param caseNames The names of the hrm cases.
+ * @param accept True to write the new log over the snapshot of each case.
+ * @returns The number of cases that failed.
+ */
+function runHrmBatch(
+  root: string,
+  volume: string,
+  keyboard: string,
+  caseNames: readonly string[],
+  accept: boolean,
+): number {
+  const label = (name: string): string => `${TESTS_DIR}/${name} on ${keyboard}`;
+  const results = new Map<string, HrmResult>();
+  const runnable: string[] = [];
+  for (const name of caseNames) {
+    const problem = accept ? null : snapshotProblem(join(root, TESTS_DIR, name, SNAPSHOT_NAME));
+    if (problem === null) runnable.push(name);
+    else results.set(name, { name, passed: false, reason: problem });
+  }
+  console.log(`== ${keyboard}: ${runnable.length} hrm cases in one container`);
+  if (runnable.length > 0) {
+    const result = spawnSync("docker", hrmDockerArgs(root, volume, keyboard, runnable, accept), {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"],
+      maxBuffer: MAX_HRM_OUTPUT_BYTES,
+    });
+    if (result.error) throw result.error;
+    for (const verdict of hrmVerdicts(result.stdout, runnable, result.status ?? 1)) {
+      const problem = accept && verdict.passed ? snapshotProblem(join(root, TESTS_DIR, verdict.name, SNAPSHOT_NAME)) : null;
+      results.set(verdict.name, problem === null ? verdict : { name: verdict.name, passed: false, reason: problem });
+    }
+  }
+  let failed = 0;
+  for (const name of caseNames) {
+    const result = results.get(name) ?? { name, passed: false, reason: "no result" };
+    if (result.passed) console.log(`PASS: ${label(name)}`);
+    else {
+      failed += 1;
+      console.log(`FAILED: ${label(name)}: ${result.reason}`);
+    }
+  }
+  return failed;
+}
+
+/**
  * Run the selected cases and print a summary.
  *
  * @param options The parsed command line.
@@ -1158,11 +1409,20 @@ function runAll(options: Options): number {
   const matrix = cases.some((testCase) => testCase.kind === "build")
     ? parseYaml(readFileSync(join(root, BUILD_YAML_PATH)), BUILD_YAML_PATH)
     : undefined;
+  const keyboards = keyboardsFor(join(root, TESTS_DIR), cases);
+  const accepting = acceptingKeyboard(keyboards, options.accept);
+  const hrmNames = cases.filter((testCase) => isHrmCase(testCase.name)).map((testCase) => testCase.name);
+  let total = 0;
   let failed = 0;
-  for (const testCase of cases) {
+  for (const testCase of cases.filter((candidate) => !isHrmCase(candidate.name))) {
+    total += 1;
     if (!runCase(root, volume, testCase, options.accept, matrix)) failed += 1;
   }
-  console.log(`${cases.length - failed} of ${cases.length} cases passed`);
+  for (const keyboard of keyboards) {
+    total += hrmNames.length;
+    failed += runHrmBatch(root, volume, keyboard, hrmNames, keyboard === accepting);
+  }
+  console.log(`${total - failed} of ${total} cases passed`);
   return failed === 0 ? 0 : 1;
 }
 
