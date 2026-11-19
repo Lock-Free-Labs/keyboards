@@ -7,16 +7,20 @@
  * The trigger positions failed this test until hold-trigger-on-release. Without
  * it, ZMK reads the trigger position at the first press after D. That press is
  * F, on the same hand, so D became the letter d. With it, ZMK reads the
- * position at the first release after D. That release is P, on the other hand.
+ * position at the first release after D. No key comes up before the 200 ms
+ * tapping term, so ZMK has no position to read, and D becomes GUI.
+ *
+ * GUI gives its modifier only when D stays down for the 200 ms tapping term,
+ * so P comes 280 ms after the D press.
  */
 
 #include "../hrm-keymap.dtsi"
 
 &kscan {
     events = <
-        /* Hold D, then F. */
+        /* Hold D, then F. Hold both for the tapping term. */
         HRM_PRESS(POS_D, 30)
-        HRM_PRESS(POS_F, 30)
+        HRM_PRESS(POS_F, 250)
         /* Tap P, on the other hand, while D and F are down. */
         HRM_PRESS(POS_P, 30)
         HRM_RELEASE(POS_P, 30)

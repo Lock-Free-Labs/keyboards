@@ -129,6 +129,8 @@ export function bindingLabel(binding: string): string {
       return keycodeLabel(args[0]);
     case "hml":
     case "hmr":
+    case "hsl":
+    case "hsr":
       return `${MOD_LABELS[args[0]] ?? args[0]}/${keycodeLabel(args[1])}`;
     case "mo":
       return `MO ${LAYER_SHORT_NAMES[Number(args[0])] ?? args[0]}`;
@@ -321,7 +323,8 @@ function selfTest(): void {
   assert.equal(bindingLabel("kp LBKT"), "[", "symbol keycode");
   assert.equal(bindingLabel("trans"), "▽", "transparent");
   assert.equal(bindingLabel("hml LCTRL A"), "CTL/A", "left home row mod with two arguments");
-  assert.equal(bindingLabel("hml LEFT_SHIFT F"), "SFT/F", "left home row Shift");
+  assert.equal(bindingLabel("hsl LEFT_SHIFT F"), "SFT/F", "left home row Shift, on its own node");
+  assert.equal(bindingLabel("hsr RIGHT_SHIFT J"), "SFT/J", "right home row Shift, on its own node");
   assert.equal(bindingLabel("hmr RCTRL SEMI"), "CTL/;", "right home row mod onto a symbol");
   assert.equal(bindingLabel("mo 2"), "MO SYM", "momentary layer by number");
   assert.equal(bindingLabel("bt BT_SEL 0"), "BT 0", "bluetooth select");

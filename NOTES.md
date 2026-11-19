@@ -142,54 +142,77 @@ A conditional layer also turns on `ADJ` when `NAV` and `SYM` are both on.
 
 ### Home row mods
 
-Two hold-tap behaviors give a modifier on hold and a letter on tap. They live
+Four hold-tap behaviors give a modifier on hold and a letter on tap. They live
 in `config/homerow-mods.dtsi`. `corne.keymap` includes that file, and each
 `tests/hrm-*` case includes it too.
 
-| Hand | Node | Keys |
-| --- | --- | --- |
-| Left | `hml` | `A` = Control, `S` = Alt, `D` = GUI, `F` = Shift |
-| Right | `hmr` | `J` = Shift, `K` = GUI, `L` = Alt, `;` = Control |
+| Hand | Node | Keys | Flavor |
+| --- | --- | --- | --- |
+| Left | `hml` | `A` = Control, `S` = Alt, `D` = GUI | `tap-preferred` |
+| Left | `hsl` | `F` = Shift | `balanced` |
+| Right | `hsr` | `J` = Shift | `balanced` |
+| Right | `hmr` | `K` = GUI, `L` = Alt, `;` = Control | `tap-preferred` |
 
-The two nodes have the same values. Only their trigger positions differ.
+The four nodes have the same values, except the flavor and the trigger
+positions.
 
 | Property | Value | Reason |
 | --- | --- | --- |
-| `flavor` | `balanced` | A key that goes down and comes up while a home row key is down makes a hold. Thus `F` held over a tap of `/` gives `?`, even when `F` is down for less than the tapping term. A roll, where the home row key comes up first, stays two letters. |
-| `hold-trigger-key-positions` | `hml`: each key of the right hand and each thumb key. `hmr`: each key of the left hand and each thumb key. | Only a key of the other hand or a thumb key makes a hold. A fast sequence on one hand stays letters. A thumb key gives the modifier, so Alt+Backspace deletes a word. ZMK takes one list for each node, so each hand has its own node. |
+| `flavor` of `hsl` and `hsr` | `balanced` | A key that goes down and comes up while `F` or `J` is down makes Shift. Thus `F` held over a tap of `/` gives `?`, even when `F` is down for less than the tapping term. A roll, where the home row key comes up first, stays two letters. |
+| `flavor` of `hml` and `hmr` | `tap-preferred` | Control, Alt, and GUI give their modifier only when the key stays down for the tapping term. A key that goes down and comes up under them does not make a hold. Thus a fast "smile" types "smile", not Alt+M. The next section gives the reason. |
+| `hold-trigger-key-positions` | `hml` and `hsl`: each key of the right hand and each thumb key. `hmr` and `hsr`: each key of the left hand and each thumb key. | Only a key of the other hand or a thumb key makes a hold. A fast sequence on one hand stays letters. A thumb key gives the modifier, so Shift+Space works, and Alt+Backspace works after the tapping term. ZMK takes one list for each node, so each hand has its own nodes. |
 | `hold-trigger-on-release` | On | ZMK reads the trigger position at the first release after the home row key, not at the first press. A second home row key of the same hand is still down at that time, so it does not count. Thus `D`+`F`+`P` gives GUI+Shift+P, and `L`+`;` gives Control+Alt. Only the release of a key that went down after the home row key counts. ZMK `main` also counted a key that went down before it (a roll into the home row key). The fork fixes this: see [The fork of ZMK](#the-fork-of-zmk). Thus "use?" types "use?". |
 | `tapping-term-ms` | 200 | A home row key that stays down for 200 ms gives the modifier, with no other key. |
 | `quick-tap-ms` | 180 | A second press of the same key less than 180 ms after the first press is a tap at once. A hold of it repeats the letter. |
-| Idle rule | None | No `global-quick-tap` and no `require-prior-idle-ms`. The next section gives the reason. |
+| Idle rule | None | No `global-quick-tap` and no `require-prior-idle-ms`. [Why the home row mods have no idle rule](#why-the-home-row-mods-have-no-idle-rule) gives the reason. |
 
 The positions of the trigger lists are the Corne positions: the left hand is
 0–5, 12–17, and 24–29, the right hand is 6–11, 18–23, and 30–35, and the
 thumbs are 36–41.
 
-`config/homerow-mods.dtsi` of `zmk-config-sofle` holds the same two nodes, with
-the Sofle positions. Keep the two files the same, except the positions.
+`config/homerow-mods.dtsi` of `zmk-config-sofle` holds the same four nodes,
+with the Sofle positions. Keep the two files the same, except the positions.
 
-The wired Sofle is the target of these rules, not a copy of them yet. After the
-Vial steps of timmattison/keyboards#19, the wired Sofle gets the same rules from
-Permissive Hold and Chordal Hold, and no Flow Tap (timmattison/keyboards#11).
-Before those steps, the export `vial/2026-08-14-wired.vil` of
-timmattison/keyboards has Permissive Hold (Vial setting 22) and Chordal Hold
-(setting 26) off. timmattison/keyboards#19 also changes
-`scripts/keymap-parity.ts`, so that it compares these values with the Vial
-settings of the wired Sofle.
+The wired Sofle has the same rules after its Vial steps in `TODO.md` of
+timmattison/keyboards. It needs new firmware with PR timmattison/vial-qmk#10 (branch
+`issue-35`), Permissive Hold and Chordal Hold on, and no Flow Tap. Vial holds
+one Permissive Hold switch for the whole keyboard. The `bertotrackpad` keymap,
+which the wired Sofle builds, defines `PERMISSIVE_HOLD_SHIFT_ONLY` in its
+`config.h`. Then `get_permissive_hold` gives the switch to the Shift mod-taps
+only (`is_permissive_hold_key` in `quantum/permissive_hold_shift_only.h`). So Shift acts like `hsl` and `hsr`, and Control, Alt,
+and GUI act like `hml` and `hmr`. The same firmware gives each thumb the hand
+`*` in `vial-qmk/keyboards/sofle/rev1/keyboard.json`, so each thumb is a
+trigger of both hands. The parity check of timmattison/keyboards reads both
+rules.
 
-The wired Sofle also needs the firmware of timmattison/vial-qmk#9. That
-firmware gives each thumb the hand `*`, so each thumb is a trigger of both
-hands. The parity check reads the hands from
-`vial-qmk/keyboards/sofle/rev1/keyboard.json`. When Chordal Hold is on, the
-check exits 1 until that file has the hands of timmattison/vial-qmk#9. Merge
-timmattison/keyboards#19 and timmattison/vial-qmk#9 together. Then flash the
-wired Sofle with that firmware.
+#### Why Shift and the other modifiers have different flavors
+
+Issue timmattison/keyboards#11 gave each home row key the `balanced` flavor, so
+that a fast `J`+`1` types "!". It left one decision open: what to do when a
+roll across the hands gives a modifier too often. On 2026-11-17, a fast "smile"
+typed Alt+M on the wireless Sofle, which had the `balanced` rules. This Corne
+still ran the old `tap-preferred` rules at that time, and it never typed Alt+M.
+
+Each fault that issue timmattison/keyboards#11 and issue
+timmattison/keyboards#10 fixed came from Shift or from the idle rule. The Alt+M
+fault came from Control, Alt, and GUI. So each group got the flavor that suits
+it:
+
+- Shift stays `balanced`. "what?", "use?", and a fast "!" still give Shift.
+- Control, Alt, and GUI went back to `tap-preferred`, with no idle rule. They
+  give their modifier only after the 200 ms tapping term, as this Corne did
+  before.
+
+The tests `hrm-alt-over-a-fast-tap-stays-letters` and
+`hrm-right-gui-over-a-fast-tap-stays-letters` hold the new rule.
+`hrm-alt-held-over-a-tap` proves that Alt still works after the tapping term.
+`hrm-right-gui-held-over-a-tap` proves the same for GUI.
+`hrm-shift-over-a-tap` holds the Shift rule.
 
 #### Why the home row mods have no idle rule
 
-Until timmattison/keyboards#10, the `hm` node held `global-quick-tap` with
-`quick-tap-ms = <180>`. ZMK reads that deprecated property as
+Until issue timmattison/keyboards#10, the `hm` node held `global-quick-tap`
+with `quick-tap-ms = <180>`. ZMK reads that deprecated property as
 `require-prior-idle-ms` with the same value. Thus a home row key was a tap at
 once when it came less than 180 ms after the press of another key.
 
@@ -203,25 +226,39 @@ Two things broke on that rule:
 The wired Sofle has no idle rule either. Its Flow Tap term, Vial setting 27,
 is 0.
 
-The cost: when a key of the other hand goes down and comes up while a home
-row key is down, the keyboard gives the modifier, also in a fast word. For
-example, "je" with `J` still down when `E` comes up gives "E". A small
-`require-prior-idle-ms` can decrease this, but it brings back "whatf/" and
-"l;" for a key that comes sooner than its value. timmattison/keyboards#11 gives
-that decision.
+#### The costs of these rules
 
-The second cost: NAV and SYM put the arrows, Home, End, and the numbers 1 thru
+The first cost: Control, Alt, and GUI need the full 200 ms. A fast Alt+Backspace
+types "s" and Backspace, and a fast Cmd+C with `K` types "kc". Hold the key for
+200 ms before the other key comes up. The test
+`hrm-alt-over-a-fast-thumb-stays-letters` pins this cost.
+
+The second cost: Shift still gives Shift when a key of the other hand goes down
+and comes up while `F` or `J` is down, also in a fast word. For example, "je"
+with `J` still down when `E` comes up gives "E". A small
+`require-prior-idle-ms` can decrease this, but it brings back "whatf/" for a
+key that comes sooner than its value.
+
+The third cost: NAV and SYM put the arrows, Home, End, and the numbers 1 thru
 5 on left-hand positions. When such a key comes up less than 200 ms after a
 left-hand home row key goes down, the keyboard types the letter and then the
 key. This is also true with a layer key down. For example, `S`, then NAV, then
 a fast tap of the left arrow gives "s" and the left arrow, not Alt and the left
-arrow. The same occurs for `hmr` with the right-hand numbers of NAV. To get the
-modifier, hold the home row key for 200 ms before the arrow comes up. For Shift
-and an arrow, use the LEFT_SHIFT of the SYM layer on the `F` position
-(`config/corne.keymap`), which has no timing. If the arrows move to the right
-hand, `hml` no longer has this cost, but `hmr` then has it with the arrows.
-The keymap then also no longer matches the wired Sofle. The test
+arrow. The same occurs for `hmr` and `hsr` with the right-hand numbers of NAV.
+To get the modifier, hold the home row key for 200 ms before the arrow comes
+up. For Shift and an arrow, use the LEFT_SHIFT of the SYM layer on the `F`
+position (`config/corne.keymap`), which has no timing. If the arrows move to
+the right hand, `hml` no longer has this cost, but `hmr` then has it with the
+arrows. The keymap then also no longer matches the wired Sofle. The test
 `hrm-same-hand-arrow-types-the-letter` pins this cost.
+
+The fourth cost: each thumb key is in both trigger lists, so a thumb key of the
+same half can make a hold. With Shift, this occurs at once: Space with `J`
+gives Shift+Space. With Control, Alt, and GUI, it occurs only after the 200 ms
+tapping term. Thus a fast Space with `K` types "k" and a space, and Spotlight
+does not open. The tests `hrm-thumb-gives-the-mod`,
+`hrm-right-thumb-gives-the-mod`, `hrm-shift-thumb-gives-the-mod`, and
+`hrm-right-gui-thumb-gives-the-mod` pin this rule.
 
 [The tests that run the real ZMK](#the-tests-that-run-the-real-zmk) names the
 test of each rule.
@@ -235,6 +272,13 @@ check fails.
 Do these checks in a text editor, with Karabiner-EventViewer open to see the
 modifiers. Stop the dictation software first.
 
+- [ ] Type "smile", "dump", "sun", "keep", and "lever" at normal speed, 20 times
+      each. The count of words that give a modifier is 0. On macOS, Option+M
+      types "µ".
+- [ ] Hold `D` for one second and tap `C`. Cmd+C shows.
+- [ ] Hold `D`, then `F`, and tap `P`. Hold both keys for one second.
+      GUI+Shift+P shows.
+- [ ] Hold `S` for one second, then tap Backspace. Alt+Backspace shows.
 - [ ] Type "why?" fast, 20 times. The count of "whyf/" is 0.
 - [ ] Type "use?" fast, 20 times. The count of "usef/" is 0.
 - [ ] Type "!mosh" at normal speed, 20 times. Type each `!` this way: hold `J`,
@@ -635,10 +679,18 @@ cases of the two repositories the same.
 | `hrm-chord-soon-after-a-letter` | `L`+`;` 80 ms after a letter gives Control+Alt, not "l;" |
 | `hrm-same-hand-stays-letters` | `F` held over a tap of `E`, on the same hand, gives "fe" |
 | `hrm-right-same-hand-stays-letters` | `J` held over a tap of `/`, on the same hand, gives "j/" |
-| `hrm-thumb-gives-the-mod` | `S` held over a tap of Backspace gives Alt+Backspace |
+| `hrm-right-gui-same-hand-stays-letters` | `K` held for 300 ms over a tap of `/`, on the same hand, gives "k/", not GUI+`/` |
+| `hrm-thumb-gives-the-mod` | `S` held for 270 ms over a tap of Backspace gives Alt+Backspace |
 | `hrm-right-thumb-gives-the-mod` | `J` held over a tap of Space gives Shift+Space |
-| `hrm-two-mods-on-one-hand` | `D` and `F` held over a tap of `P` give GUI+Shift+P |
-| `hrm-right-two-mods-on-one-hand` | `K` and `J` held over a tap of `E` give GUI+Shift+E |
+| `hrm-shift-thumb-gives-the-mod` | `F` held for 100 ms over a tap of Backspace gives Shift+Backspace |
+| `hrm-right-gui-thumb-gives-the-mod` | `K` held for 270 ms over a tap of Space gives GUI+Space |
+| `hrm-two-mods-on-one-hand` | `D` and `F` held for the tapping term over a tap of `P` give GUI+Shift+P |
+| `hrm-right-two-mods-on-one-hand` | `K` and `J` held for the tapping term over a tap of `E` give GUI+Shift+E |
+| `hrm-alt-over-a-fast-tap-stays-letters` | `S` held for 100 ms over a tap of `M` gives "sm", not Alt+M |
+| `hrm-right-gui-over-a-fast-tap-stays-letters` | `K` held for 100 ms over a tap of `E` gives "ke", not GUI+E |
+| `hrm-alt-held-over-a-tap` | `S` held for 250 ms over a tap of `M` that comes before the tapping term gives Alt+M. It is a guard |
+| `hrm-right-gui-held-over-a-tap` | `K` held for 250 ms over a tap of `E` that comes before the tapping term gives GUI+E. It is a guard |
+| `hrm-alt-over-a-fast-thumb-stays-letters` | `S` held for 100 ms over a tap of Backspace gives "s" and Backspace. It pins a known cost |
 | `hrm-rollover-then-shift` | A roll from `E` into `F`, then a tap of `/` inside `F`, gives "e?". The release of `E` does not count as a key tapped inside `F` |
 | `hrm-right-rollover-then-shift` | The same rule on `J`: a roll from `P` into `J`, then a tap of `E`, gives "pE" |
 | `hrm-rollover-then-same-hand-stays-letters` | A roll from `P` into `F`, then a tap of `E` on the same hand, gives "pfe". The rolled `P` does not make `F` a hold |
@@ -654,10 +706,21 @@ four cases, `hrm-thumb-gives-the-mod`, and both two-mod cases failed.
 `hrm-roll-stays-letters`, and `hrm-tap-again-to-repeat` are guards, and they
 passed on both sides of that fix. The five rollover cases failed on ZMK `main`,
 before the [fork of ZMK](#the-fork-of-zmk). `hrm-right-thumb-gives-the-mod`
-passed at once. A mutation that removed the thumbs from the trigger list of
-`hmr` made it fail.
+passed at once. Before the split, `J` was on `hmr`, and a mutation that
+removed the thumbs from the trigger list of `hmr` made it fail. The split
+moved `J` to `hsr`, so the case now guards the thumbs of `hsr`.
+`hrm-right-gui-thumb-gives-the-mod` guards the thumbs of `hmr`.
 The case `hrm-same-hand-arrow-types-the-letter` came after the fix. It pins a
 cost, not a rule.
+
+On 2026-11-17, Control, Alt, and GUI went back to `tap-preferred`
+(issue timmattison/keyboards#35). The cases `hrm-alt-over-a-fast-tap-stays-letters` and
+`hrm-alt-over-a-fast-thumb-stays-letters` failed on the `balanced` flavor of
+`hml`: "sm" gave Alt+M. A mutation that gave `hmr` the `balanced` flavor made
+`hrm-right-gui-over-a-fast-tap-stays-letters` fail with GUI+E.
+`hrm-alt-held-over-a-tap` is a guard: it passes on both flavors.
+`hrm-thumb-gives-the-mod` and both two-mod cases now hold the key past the
+tapping term, so they pass on both flavors.
 
 | Command | Result |
 | --- | --- |
@@ -749,6 +812,8 @@ The commit messages are the record. The important ones:
 | `58dec5b` | Turn off the 2M PHY, to get better range |
 | `05b389d` | Remove the upstream files I do not use |
 | `7a5cf04` | Match the wired Sofle keymap at every shared key position |
+| `1f1cdb3` | Give each home row key the `balanced` flavor and no idle rule, so that "what?" and a fast "!" give Shift (issues timmattison/keyboards#10 and #11) |
+| issue timmattison/keyboards#35 | Give Control, Alt, and GUI the `tap-preferred` flavor again, and move Shift to `hsl` and `hsr` with `balanced`, because a fast "smile" typed Alt+M on the wireless Sofle |
 
 ## Related repositories
 

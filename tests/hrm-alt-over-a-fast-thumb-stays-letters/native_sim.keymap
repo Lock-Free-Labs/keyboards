@@ -1,0 +1,24 @@
+/*
+ * A fast thumb key under Alt stays a letter and the thumb key.
+ *
+ * Press S, tap Backspace while S is down, then release S, 100 ms after its
+ * press. The keyboard must type "s" and Backspace, not Alt+Backspace.
+ *
+ * This case pins a cost of the time rule of Control, Alt, and GUI. Alt gives
+ * its modifier only when S stays down for the 200 ms tapping term, also with a
+ * thumb key. hrm-thumb-gives-the-mod holds S for that time and gets
+ * Alt+Backspace.
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_S, 40)
+        /* Tap Backspace, a left thumb key, while S is down. */
+        HRM_PRESS(POS_BSPC, 30)
+        HRM_RELEASE(POS_BSPC, 30)
+        /* Release S, 100 ms after its press. */
+        HRM_RELEASE(POS_S, 300)
+    >;
+};

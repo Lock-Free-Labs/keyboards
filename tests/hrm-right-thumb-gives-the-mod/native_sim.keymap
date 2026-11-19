@@ -4,10 +4,12 @@
  * Hold J, tap Space while J is down, then release J. Space is a right thumb
  * key, on the same half as J. The keyboard must send Shift+Space.
  *
- * This is hrm-thumb-gives-the-mod on the other hand. Each hand has its own
- * list of trigger positions, so each list needs its own test. It proves that
- * the trigger list of hmr includes a right thumb key. A mutation that removed
- * HRM_THUMBS from the trigger list of hmr made this case fail.
+ * This is hrm-shift-thumb-gives-the-mod on the other hand. Each Shift key has
+ * its own list of trigger positions, so each list needs its own test. It
+ * proves that the trigger list of hsr includes a right thumb key. Before the
+ * split, J was on hmr, and a mutation that removed HRM_THUMBS from the trigger
+ * list of hmr made this case fail. hrm-right-gui-thumb-gives-the-mod now
+ * guards the thumbs of hmr.
  */
 
 #include "../hrm-keymap.dtsi"
