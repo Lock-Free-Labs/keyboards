@@ -1,8 +1,8 @@
 # TODO
 
-Tasks for this map and for the keyboards below it. A task that belongs to one
-child repository alone still lives here, because the child repositories are
-gitignored and a reader starts at this file.
+Tasks for this repository and for the keyboards. A task that belongs to
+`vial-qmk` alone still lives here, because `vial-qmk` is a separate repository
+and a reader starts at this file.
 
 ## Turn on Permissive Hold and Chordal Hold on the wired Sofle
 
@@ -58,12 +58,12 @@ FAST "SMILE" THEN TYPES ALT+M.
 13. Export the layout as `vial/<ISO date>-wired.vil`, for example
     `vial/2026-11-20-wired.vil`. The parity check reads the newest dated export.
 14. Change the name of the export in the header comment of
-    `zmk-config-sofle/config/sofle.keymap`, and in the "The wired Sofle sets
-    this keymap" section of `zmk-config-corne/NOTES.md`.
+    `config/sofle.keymap`, and in the "The wired Sofle sets this keymap"
+    section of `notes/corne.md`.
 15. Commit the export in `vial/`, and push it.
 16. Run `./check-parity.sh`. It must exit 0.
 17. Do the board test on the wired Sofle. The checklist is in "The board test
-    after a flash" in `zmk-config-corne/NOTES.md`. Record the counts in issue
+    after a flash" in `notes/home-row-mods.md`. Record the counts in issue
     timmattison/keyboards#11.
 
 ## Flash the split home row mods, and do the board tests
@@ -78,11 +78,11 @@ decision of issue timmattison/keyboards#11. The decision: Shift keeps
 `balanced`, and Control, Alt, and GUI go back to `tap-preferred`, with no idle
 rule. Issue timmattison/keyboards#35 gives the decisions. Four branches named
 `issue-35` make that change: in
-`zmk-config-sofle`, `zmk-config-corne`, `vial-qmk`, and this map. A keyboard
+`zmk-config-sofle`, `zmk-config-corne`, `vial-qmk`, and this repository. A keyboard
 keeps its old rules until its flash.
 
 1. Merge the four `issue-35` branches together. The parity check of
-   this map needs both wireless keymaps to have the four nodes.
+   this repository needs both wireless keymaps to have the four nodes.
 2. Flash the right half of the wireless Sofle. It is the central half, and the
    ZMK pin does not move.
 3. Flash the left half of the wireless Corne. The Corne gets the `balanced`
@@ -91,8 +91,8 @@ keeps its old rules until its flash.
 4. Do the steps of "Turn on Permissive Hold and Chordal Hold on the wired
    Sofle" above.
 5. Do the board checks of each keyboard: "The tests after the flash" in
-   `zmk-config-sofle/NOTES.md`, and "The board test after a flash" in
-   `zmk-config-corne/NOTES.md`. Record the counts there.
+   `notes/sofle.md`, and "The board test after a flash" in
+   `notes/home-row-mods.md`. Record the counts there.
 6. Use the keyboards for one week. Note each wrong modifier, each "whyf/", and
    each "l;". A Shift roll such as "je" to "E" is a known cost of the
    `balanced` Shift. If it occurs too often, a small `require-prior-idle-ms`
