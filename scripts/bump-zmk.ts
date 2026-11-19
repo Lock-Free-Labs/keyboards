@@ -1,12 +1,11 @@
 #!/usr/bin/env -S npx tsx
 /**
- * Move the ZMK pin of both wireless keyboards to one commit of the fork.
+ * Move the ZMK pin of this repository to one commit of the fork.
  *
- * The wireless Corne (`zmk-config-corne`) and the wireless Sofle
- * (`zmk-config-sofle`) build ZMK from the fork
+ * The wireless Corne and the wireless Sofle build ZMK from the fork
  * https://github.com/timmattison/zmk.
- * Each repository pins ZMK at two places, and the two places must name the
- * same full hash:
+ * This repository builds both keyboards, and it pins ZMK at two places. The
+ * two places must name the same full hash:
  *
  * - `config/west.yml`: the `revision` of the project `zmk`. West gets the ZMK
  *   source from it.
@@ -18,9 +17,9 @@
  * A full hash holds the firmware still: a new commit of the fork changes no
  * build until a person moves the pin. This script makes that move one command.
  * It reads the head of a branch of the fork, `main` by default, and it writes
- * that full hash into all four places. Both keyboards then build the same ZMK.
+ * that full hash into both places. Both keyboards then build the same ZMK.
  *
- * The script changes the four values and nothing else. Each file keeps every
+ * The script changes the two values and nothing else. Each file keeps every
  * other byte, the comments too. A YAML parser finds each value, and the script
  * replaces the source text of that value alone. Then it parses the result
  * again, and it stops if the new value does not read back as the hash. A hash
@@ -28,11 +27,10 @@
  * quotes.
  *
  * The script commits nothing and pushes nothing. After a bump, commit and push
- * each repository, and get a green build of each one. The script changes no
- * comment. A comment that names the old pin is the job of a person.
+ * this repository, and get a green build. The script changes no comment. A
+ * comment that names the old pin is the job of a person.
  *
- * The script refuses each of these. It then writes no file, in either
- * repository:
+ * The script refuses each of these. It then writes no file:
  *
  * - A pin that does not come from the fork, such as one of `zmkfirmware/zmk`.
  *   A bump moves a pin inside the fork. A move to the fork is a decision, so a
@@ -45,8 +43,9 @@
  * A new commit that is not a descendant of an old pin is no refusal, because a
  * squash merge of the branch of an old pin gives that result. The script prints
  * a note, and a person makes sure that the new commit holds the changes of the
- * old pin. The `zmk-tests` job of `zmk-config-corne` runs the real ZMK tests of
- * the home row mods on the new pin, and it fails when the fix is absent.
+ * old pin. The `firmware-tests` job of `.github/workflows/build.yml` runs
+ * `scripts/firmware-test.ts`, which runs each home row mod case on both
+ * keyboards on the new pin, and it fails when the fix is absent.
  * An old pin that the fork does not give, such as a deleted branch, also gives
  * a note and no refusal, because the script cannot find its order. Each other
  * failure to fetch an old pin, such as a failure of the network, stops the run.
@@ -59,28 +58,26 @@
  * that holds `package.json`, before the first run.
  *
  * Usage:
- *   scripts/bump-zmk.ts               Move each pin to the head of main.
- *   scripts/bump-zmk.ts --check       Say whether each pin is at the head of
- *                                     main, and change nothing.
+ *   scripts/bump-zmk.ts               Move the pin to the head of main.
+ *   scripts/bump-zmk.ts --check       Say whether each place of the pin is at
+ *                                     the head of main, and change nothing.
  *   scripts/bump-zmk.ts --self-test   Run the tests for this script.
  *
- * Four options change what the script reads. Each one takes the value that
+ * Two options change what the script reads. Each one takes the value that
  * follows it:
  *
  *   --branch NAME   The branch of the fork whose head is the new pin. It
  *                   defaults to `main`.
- *   --root DIR      The directory that holds `zmk-config-corne/` and
- *                   `zmk-config-sofle/`. It defaults to the parent directory
- *                   of this script.
- *   --corne DIR     The checkout of `zmk-config-corne` to change, for example
- *                   a worktree. It replaces the one below `--root`.
- *   --sofle DIR     The checkout of `zmk-config-sofle` to change. It replaces
- *                   the one below `--root`.
+ *   --root DIR      The checkout to change, for example a worktree. It
+ *                   defaults to the parent directory of this script.
+ *
+ * The old options `--corne` and `--sofle` are gone. Each one stops the run
+ * with exit code 2, as an unknown option does.
  *
  * The exit code is the answer, and each code means one thing:
  *
- *   0   Each pin names the hash now. For --check: each pin is at the head.
- *   1   For --check only: a pin is not at the head. Each one is on stdout.
+ *   0   Each place names the hash now. For --check: each place is at the head.
+ *   1   For --check only: a place is not at the head. Each one is on stdout.
  *   2   The script could not do it. The reason is on stderr as one line. The
  *       script wrote no file, unless the line names the files that it wrote.
  *
@@ -91,7 +88,7 @@
  * Each argument that the script does not read stops the run with exit code 2:
  * an unknown option, a second mode, a word that follows no option, and an
  * option that stands twice. A skipped argument is a request that nobody
- * carries out. A skipped `--brnach fix` moves each pin to `main`.
+ * carries out. A skipped `--brnach fix` moves the pin to `main`.
  */
 
 import { spawnSync } from "node:child_process";
@@ -107,13 +104,10 @@ import type { Document, Scalar, YAMLMap } from "yaml";
 // The names
 // ---------------------------------------------------------------------------
 
-const ZMK_CORNE_DIR = "zmk-config-corne";
-const ZMK_SOFLE_DIR = "zmk-config-sofle";
-
-/** The file of each checkout that gives West the ZMK source. */
+/** The file of the checkout that gives West the ZMK source. */
 const WEST_FILE = "config/west.yml";
 
-/** The file of each checkout that gives GitHub Actions the build workflow. */
+/** The file of the checkout that gives GitHub Actions the build workflow. */
 const WORKFLOW_FILE = ".github/workflows/build.yml";
 
 /** The owner of the fork, as GitHub names it. */
@@ -253,16 +247,6 @@ export interface PinKind {
   readonly value: (hash: CommitHash) => string;
 }
 
-/** One checkout of one wireless keyboard. */
-export interface Keyboard {
-  /** The name of the repository, such as `zmk-config-corne`. */
-  readonly name: string;
-  /** The directory of the checkout. */
-  readonly dir: string;
-  /** The option of the command line that names this checkout, such as `--corne`. */
-  readonly option: string;
-}
-
 /** The change that a bump makes to one file. */
 export interface FilePlan {
   /** The path of the file, relative to the checkout. */
@@ -275,13 +259,6 @@ export interface FilePlan {
   readonly source: string;
   /** The text of the file after the bump. It equals `source` when the pin is at the hash. */
   readonly result: string;
-}
-
-/** The changes that a bump makes to one checkout. */
-export interface KeyboardPlan {
-  readonly keyboard: Keyboard;
-  /** One plan for each place of the pin, in the order of `PIN_KINDS`. */
-  readonly files: readonly FilePlan[];
 }
 
 /** How a new pin stands to an old pin, in the history of the fork. */
@@ -780,35 +757,31 @@ export function uncommittedFiles(dir: string, files: readonly string[]): string[
 // ---------------------------------------------------------------------------
 
 /**
- * Read each checkout, and find the change that a bump to a hash makes.
+ * Read the checkout, and find the change that a bump to a hash makes.
  *
- * @param keyboard The checkout.
+ * @param dir The directory of the checkout.
  * @param hash The new pin.
- * @returns The plan of each file. It reads files and writes none.
+ * @returns The plan of each place of the pin. It reads files and writes none.
  * @throws If a file is absent, or a `find` throws. The message names the file.
  */
-export function planKeyboard(keyboard: Keyboard, hash: CommitHash): KeyboardPlan {
-  const files = PIN_KINDS.map((kind): FilePlan => {
-    const path = join(keyboard.dir, kind.file);
+export function planCheckout(dir: string, hash: CommitHash): FilePlan[] {
+  return PIN_KINDS.map((kind): FilePlan => {
+    const path = join(dir, kind.file);
     let source: string;
     try {
       source = readFileSync(path, "utf8");
     } catch (cause) {
       if (isAbsent(cause)) {
-        throw new Error(
-          `${keyboard.name}: ${path} is absent — name the checkout of ${keyboard.name} with ${keyboard.option} DIR, or name ${ROOT_OPTION} DIR`,
-          { cause },
-        );
+        throw new Error(`${path} is absent — name the checkout with ${ROOT_OPTION} DIR`, { cause });
       }
-      throw new Error(`${keyboard.name}: ${path} cannot be read: ${messageOf(cause)}`, { cause });
+      throw new Error(`${path} cannot be read: ${messageOf(cause)}`, { cause });
     }
     try {
       return { file: kind.file, path, from: kind.find(source).ref, source, result: repin(source, kind, hash) };
     } catch (cause) {
-      throw new Error(`${keyboard.name}: ${messageOf(cause)}`, { cause });
+      throw new Error(messageOf(cause), { cause });
     }
   });
-  return { keyboard, files };
 }
 
 /** The error codes of a file that is not there. */
@@ -835,21 +808,19 @@ function counted(count: number, noun: string): string {
 }
 
 /**
- * Say whether each pin is at the head of the branch, and change nothing.
+ * Say whether each place of the pin is at the head of the branch, and change
+ * nothing.
  *
  * @param options What the run reads.
- * @returns Code 0 and one line when each pin is at the head. Code 1 and one
- *   line for each pin that is not, and a last line that names the command.
+ * @returns Code 0 and one line when each place is at the head. Code 1 and one
+ *   line for each place that is not, and a last line that names the command.
  * @throws If the script cannot answer.
  */
 export function check(options: RunOptions): Report {
   const hash = resolveBranch(options.forkUrl, options.branch);
-  const plans: KeyboardPlan[] = [];
-  const stale = plans.flatMap((plan) =>
-    plan.files
-      .filter(changes)
-      .map((file) => `${file.path} pins ${shortRef(file.from)}, not ${shortRef(hash)}, the head of ${options.branch}`),
-  );
+  const stale = planCheckout(options.checkout, hash)
+    .filter(changes)
+    .map((file) => `${file.path} pins ${shortRef(file.from)}, not ${shortRef(hash)}, the head of ${options.branch}`);
   if (stale.length === 0) {
     return { code: EXIT_DONE, lines: [`Each pin is at ${hash}, the head of ${options.branch} of ${options.forkUrl}.`] };
   }
@@ -915,10 +886,10 @@ function writeAtomically(path: string, text: string): void {
 }
 
 /**
- * Move each pin of each checkout to the head of the branch.
+ * Move each place of the pin in the checkout to the head of the branch.
  *
  * The run reads everything and decides everything before it writes the first
- * file. Thus a refusal leaves each file of each checkout as it was.
+ * file. Thus a refusal leaves each file of the checkout as it was.
  *
  * @param options What the run reads and changes.
  * @returns Code 0, a line for each change, a note for each move that does not
@@ -928,15 +899,13 @@ function writeAtomically(path: string, text: string): void {
 export function bump(options: RunOptions): Report {
   const hash = resolveBranch(options.forkUrl, options.branch);
   const head = `${hash}, the head of ${options.branch} of ${options.forkUrl}`;
-  const plans: KeyboardPlan[] = [];
-  const changed = plans.flatMap((plan) => plan.files.filter(changes));
+  const changed = planCheckout(options.checkout, hash).filter(changes);
   if (changed.length === 0) return { code: EXIT_DONE, lines: [`Each pin is at ${head}. Nothing changed.`] };
 
-  const dirty = plans.flatMap((plan) => {
-    const files = plan.files.filter(changes).map((file) => file.file);
-    if (files.length === 0) return [];
-    return uncommittedFiles(plan.keyboard.dir, files).map((file) => join(plan.keyboard.dir, file));
-  });
+  const dirty = uncommittedFiles(
+    options.checkout,
+    changed.map((file) => file.file),
+  ).map((file) => join(options.checkout, file));
   if (dirty.length > 0) {
     throw new Error(
       `these files hold changes that are not committed: ${dirty.join(", ")}. ` +
@@ -963,9 +932,9 @@ export function bump(options: RunOptions): Report {
       ...changed.map((file) => `${file.path}: ${shortRef(file.from)} → ${shortRef(hash)}`),
       ...moves.flatMap((move) => noteOf(move, hash)),
       `Each pin is at ${head} now.`,
-      "Next: commit and push each repository that changed, and get a green build of each one.",
+      "Next: commit and push this repository, and get a green build.",
       "Then flash both halves of each keyboard from one build. " +
-        `For the wireless Sofle, run ./scripts/flash.ts both in ${ZMK_SOFLE_DIR}, which flashes the left half first. ` +
+        "For the wireless Sofle, run ./scripts/flash.ts both, which flashes the left half first. " +
         "The two halves must run the same ZMK.",
     ],
   };
@@ -982,11 +951,9 @@ const CHECK_MODE = "--check";
 const SELF_TEST_MODE = "--self-test";
 const BRANCH_OPTION = "--branch";
 const ROOT_OPTION = "--root";
-const CORNE_OPTION = "--corne";
-const SOFLE_OPTION = "--sofle";
 
 /** The options that take a value, so the mode is never one of them. */
-const VALUE_OPTIONS = [BRANCH_OPTION, ROOT_OPTION, CORNE_OPTION, SOFLE_OPTION];
+const VALUE_OPTIONS = [BRANCH_OPTION, ROOT_OPTION];
 
 /** The modes, so a second one gets a message of its own. */
 const MODES = [BUMP_MODE, CHECK_MODE, SELF_TEST_MODE];
@@ -1008,9 +975,9 @@ const NOT_AN_ERROR = "the run threw a value that is not an Error:";
 /** The lines that name the whole command line, for each usage error. */
 const USAGE = [
   `use ${BUMP_MODE} (the default), ${CHECK_MODE}, or ${SELF_TEST_MODE}, ` +
-    `with ${BRANCH_OPTION} NAME, ${ROOT_OPTION} DIR, ${CORNE_OPTION} DIR, or ${SOFLE_OPTION} DIR`,
-  `exit ${EXIT_DONE}: each pin names the hash. ` +
-    `exit ${EXIT_STALE}: ${CHECK_MODE} found a pin that is not at the head. ` +
+    `with ${BRANCH_OPTION} NAME or ${ROOT_OPTION} DIR (the checkout to change)`,
+  `exit ${EXIT_DONE}: each place names the hash. ` +
+    `exit ${EXIT_STALE}: ${CHECK_MODE} found a place that is not at the head. ` +
     `exit ${EXIT_BROKEN}: the script could not do it.`,
   `set ${STACK_VARIABLE} to see the stack of a failure.`,
 ].join("\n");
@@ -1021,8 +988,6 @@ export interface Arguments {
   readonly mode: string;
   readonly branch: string | undefined;
   readonly root: string | undefined;
-  readonly corne: string | undefined;
-  readonly sofle: string | undefined;
 }
 
 /**
@@ -1074,8 +1039,6 @@ export function parseArguments(args: readonly string[]): Arguments {
     mode: mode ?? BUMP_MODE,
     branch: values.get(BRANCH_OPTION),
     root: values.get(ROOT_OPTION),
-    corne: values.get(CORNE_OPTION),
-    sofle: values.get(SOFLE_OPTION),
   };
 }
 
@@ -1114,21 +1077,6 @@ export function runsAsEntryPoint(
   } catch {
     return true;
   }
-}
-
-/**
- * Find the checkouts of a run.
- *
- * @param root The directory that holds both checkouts.
- * @param corne The checkout of the Corne, when the command line names one.
- * @param sofle The checkout of the Sofle, when the command line names one.
- * @returns The Corne first, then the Sofle.
- */
-export function keyboardsOf(root: string, corne: string | undefined, sofle: string | undefined): Keyboard[] {
-  return [
-    { name: ZMK_CORNE_DIR, dir: corne !== undefined ? resolve(corne) : join(root, ZMK_CORNE_DIR), option: CORNE_OPTION },
-    { name: ZMK_SOFLE_DIR, dir: sofle !== undefined ? resolve(sofle) : join(root, ZMK_SOFLE_DIR), option: SOFLE_OPTION },
-  ];
 }
 
 // ---------------------------------------------------------------------------
@@ -1807,8 +1755,8 @@ function selfTest(): void {
     ["an option stands twice", /--root stands twice/, [ROOT_OPTION, "/a", ROOT_OPTION, "/b"]],
     ["--corne is no option", /--corne is no option of this script/, [CHECK_MODE, "--corne", "/c"]],
     ["--sofle is no option", /--sofle is no option of this script/, [CHECK_MODE, "--sofle", "/s"]],
-    ["--corne first is no mode", /--corne is no mode and no option/, ["--corne", "/c", CHECK_MODE]],
-    ["--sofle first is no mode", /--sofle is no mode and no option/, ["--sofle", "/s", CHECK_MODE]],
+    ["--corne first is no mode", /--corne is no mode and no option/, ["--corne", CHECK_MODE]],
+    ["--sofle first is no mode", /--sofle is no mode and no option/, ["--sofle", CHECK_MODE]],
     ["a word follows no option", /stray follows no option/, ["stray"]],
     ["a second mode", /--check is a second mode, and --bump is the mode already/, [BUMP_MODE, CHECK_MODE]],
     ["an unknown option after the mode", /--brnach is no option of this script/, [CHECK_MODE, "--brnach"]],
