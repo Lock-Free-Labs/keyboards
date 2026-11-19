@@ -5,9 +5,9 @@
  * The wired Sofle keymap lives in `vial/` as a Vial `.vil` export. It is the
  * source of truth. Two wireless keyboards must carry the same keymap:
  *
- * - The wireless Corne, in `zmk-config-corne/config/corne.keymap`. It must
+ * - The wireless Corne, in `config/corne.keymap`. It must
  *   match at every key position that the two keyboards share.
- * - The wireless Sofle, in `zmk-config-sofle/config/sofle.keymap`. It has the
+ * - The wireless Sofle, in `config/sofle.keymap`. It has the
  *   same positions as the wired Sofle, so it must match at every position.
  *
  * Nothing else holds the keymaps together, so an edit to one of them can part
@@ -56,7 +56,7 @@
  * on, a key that is held cannot be pressed again, and the conditional layers
  * settle after each change. The layer state of ZMK `main` holds a lock for
  * each layer, because zmkfirmware/zmk#2717 added it. This model follows ZMK
- * commit `5b51501` on ZMK `main`. `zmk-config-sofle` pins `128d801` of the fork
+ * commit `5b51501` on ZMK `main`. This repository pins `128d801` of the fork
  * in `config/west.yml`, which adds only a fix of the hold-tap to `5b51501`. The
  * layer keys are `&mo`, `&lt`, `&tog`, `&to`, and `&sl`. `&tog` and `&to` lock
  * their layer, and `&mo` does not. The wireless Sofle has no `&mo 3` key. A
@@ -154,14 +154,13 @@
  * Three options change where the script looks. Each one takes the value that
  * follows it:
  *
- *   --root DIR            The directory that holds `vial/`,
- *                         `zmk-config-corne/`, `zmk-config-sofle/`, and
- *                         `vial-qmk/`. It defaults to the parent directory
- *                         of this script.
- *   --keymap FILE         One `corne.keymap` file, instead of the one under
- *                         `--root`.
+ *   --root DIR            The directory that holds `vial-qmk/`. It defaults
+ *                         to the parent directory of this script.
+ *   --keymap FILE         One `corne.keymap` file, instead of the one in
+ *                         the repository that holds this script.
  *   --sofle-keymap FILE   One `sofle.keymap` file of the wireless Sofle,
- *                         instead of the one under `--root`.
+ *                         instead of the one in the repository that holds
+ *                         this script.
  *
  * The exit code is the answer, and each code means one thing:
  *
@@ -208,10 +207,10 @@
  * check of something that nobody compared. Before this script knew the wireless
  * Sofle, `--check --sofle-keymap FILE` compared the Corne alone and exited 0.
  *
- * The child repositories are gitignored, so a worktree of this repository holds
- * no `vial/` directory. A run from a worktree needs `--root ~/code/keyboards`.
- * Give `--keymap` or `--sofle-keymap` the path in a worktree to check a keymap
- * before it merges.
+ * The keymaps and the Vial exports come from the checkout that holds this
+ * script, so a worktree checks its own files. `vial-qmk/` is a separate
+ * repository, and a worktree does not hold it. A run from a worktree needs
+ * `--root ~/code/keyboards` for `vial-qmk/`.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -222,8 +221,8 @@ import { inspect } from "node:util";
 import assert from "node:assert/strict";
 
 const VIAL_DIR = "vial";
-const KEYMAP_PATH = join("zmk-config-corne", "config", "corne.keymap");
-const SOFLE_KEYMAP_PATH = join("zmk-config-sofle", "config", "sofle.keymap");
+const KEYMAP_PATH = join("config", "corne.keymap");
+const SOFLE_KEYMAP_PATH = join("config", "sofle.keymap");
 const WIRED_KEYBOARD_JSON_PATH = join("vial-qmk", "keyboards", "sofle", "rev1", "keyboard.json");
 // The keymap that `vial-qmk/build-my-keyboard.sh sofle` builds is bertotrackpad.
 const WIRED_KEYMAP_CONFIG_PATH = join("vial-qmk", "keyboards", "sofle", "keymaps", "bertotrackpad", "config.h");
@@ -246,15 +245,16 @@ export interface Locations {
 /**
  * Give the path of each input of the run.
  *
- * @param repository The directory that holds the script.
+ * @param repository The directory that holds the script. The keymaps and the
+ *   Vial exports stand in it.
  * @param root The directory that holds `vial-qmk/`.
  * @returns The path of each input.
  */
 export function locations(repository: string, root: string): Locations {
   return {
-    vialDir: join(root, VIAL_DIR),
-    keymapPath: join(root, KEYMAP_PATH),
-    sofleKeymapPath: join(root, SOFLE_KEYMAP_PATH),
+    vialDir: join(repository, VIAL_DIR),
+    keymapPath: join(repository, KEYMAP_PATH),
+    sofleKeymapPath: join(repository, SOFLE_KEYMAP_PATH),
     wiredKeyboardJsonPath: join(root, WIRED_KEYBOARD_JSON_PATH),
     wiredKeymapConfigPath: join(root, WIRED_KEYMAP_CONFIG_PATH),
   };
@@ -8663,15 +8663,14 @@ function reportHomeRow(exportPath: string, firmware: WiredFirmware, check: HomeR
  * Then compare the Sofle `ADJ` layer with the Corne `ADJ` layer, and look for
  * a route to the Sofle `ADJ`. Last, check the home row mods of both wireless
  * keyboards against the tap-hold settings of the export, and the hand of each
- * key in the `keyboard.json` of the wired Sofle firmware under `root`.
+ * key in the `keyboard.json` of the wired Sofle firmware.
  *
  * The run reads and compares everything before it prints a line. So a keymap
  * that it cannot read or understand stops the run with one line and no half
  * report.
  *
- * @param root The directory that holds `vial/` and `vial-qmk/`.
- * @param keymapPath The `corne.keymap` file to compare against.
- * @param sofleKeymapPath The `sofle.keymap` file of the wireless Sofle.
+ * @param where The path of each input: the Vial exports, the two wireless
+ *   keymaps, and the two files of the wired firmware.
  * @param print True to name every wireless-only binding that the comparison
  *   keeps.
  * @returns `EXIT_MATCH` when both wireless keymaps agree with the wired keymap
@@ -8689,9 +8688,10 @@ function reportHomeRow(exportPath: string, firmware: WiredFirmware, check: HomeR
  *   which is never `EXIT_DIFFER`: a broken script must not read as parted
  *   keymaps.
  */
-function run(root: string, keymapPath: string, sofleKeymapPath: string, print: boolean): number {
+function run(where: Locations, print: boolean): number {
+  const { keymapPath, sofleKeymapPath } = where;
   const read = (path: string): string => readFileSync(path, "utf8");
-  const exportPath = sofleExport(join(root, VIAL_DIR), read);
+  const exportPath = sofleExport(where.vialDir, read);
   const exported = readJson(exportPath, read, VIAL_EXPORT_WORDS);
   const layout = vialBlock(exported, LAYOUT_BLOCK);
   const encoderLayout = vialBlock(exported, ENCODER_LAYOUT_BLOCK);
@@ -8724,8 +8724,8 @@ function run(root: string, keymapPath: string, sofleKeymapPath: string, print: b
     ),
   }));
   const adj = compareAdj(keymap[ADJ_LAYER], sofle.layers[ADJ_LAYER]);
-  const wiredFirmwarePath = join(root, WIRED_KEYBOARD_JSON_PATH);
-  const wiredConfigPath = join(root, WIRED_KEYMAP_CONFIG_PATH);
+  const wiredFirmwarePath = where.wiredKeyboardJsonPath;
+  const wiredConfigPath = where.wiredKeymapConfigPath;
   const wiredFirmware: WiredFirmware = {
     path: wiredFirmwarePath,
     json: readJson(wiredFirmwarePath, read, WIRED_FIRMWARE_WORDS),
@@ -8771,13 +8771,14 @@ function main(): void {
   }
 
   try {
-    const root =
-      given.root !== undefined
-        ? resolve(given.root)
-        : resolve(dirname(fileURLToPath(import.meta.url)), "..");
-    const keymapPath = given.keymap !== undefined ? resolve(given.keymap) : join(root, KEYMAP_PATH);
-    const sofleKeymapPath =
-      given.sofleKeymap !== undefined ? resolve(given.sofleKeymap) : join(root, SOFLE_KEYMAP_PATH);
+    const repository = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const root = given.root !== undefined ? resolve(given.root) : repository;
+    const found = locations(repository, root);
+    const where: Locations = {
+      ...found,
+      keymapPath: given.keymap !== undefined ? resolve(given.keymap) : found.keymapPath,
+      sofleKeymapPath: given.sofleKeymap !== undefined ? resolve(given.sofleKeymap) : found.sofleKeymapPath,
+    };
 
     switch (given.mode) {
       case SELF_TEST_MODE:
@@ -8785,10 +8786,10 @@ function main(): void {
         process.exitCode = EXIT_MATCH;
         return;
       case CHECK_MODE:
-        process.exitCode = run(root, keymapPath, sofleKeymapPath, false);
+        process.exitCode = run(where, false);
         return;
       case PRINT_MODE:
-        process.exitCode = run(root, keymapPath, sofleKeymapPath, true);
+        process.exitCode = run(where, true);
         return;
       default:
         console.error(`unknown mode ${given.mode}`);
