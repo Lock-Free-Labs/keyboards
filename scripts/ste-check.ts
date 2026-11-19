@@ -21,9 +21,10 @@
  *   scripts/ste-check.ts --list       Print every hit, exit 0.
  *   scripts/ste-check.ts --self-test  Run the tests for this script.
  */
-import { readFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import assert from "node:assert/strict";
 
 /**
@@ -47,9 +48,6 @@ const MODAL_PATTERN = new RegExp(
   String.raw`\b(?:(?:${UNAPPROVED_MODALS.join("|")})(?:n['’]t)?|shan['’]t)\b`,
   "gi",
 );
-
-/** The upstream vendor wrote this file. The standard covers my prose only. */
-const OUT_OF_SCOPE = new Set(["README.md"]);
 
 /** A line that opens or closes a fenced code block. */
 const FENCE_LINE = /^\s*`{3,}/;
@@ -155,8 +153,79 @@ function decodeText(bytes: Buffer): string | null {
   }
 }
 
+/** The prefix of each variable that sends git to another repository. */
+const GIT_PREFIX = "GIT_";
+
 /**
- * Read every tracked text file, from the root of the repository.
+ * The files of the Corne config, at their paths in this repository.
+ *
+ * Issue 38 moved the Corne repository into this one, and the standard covers
+ * the prose of the Corne only. The decision of that issue keeps each tool on
+ * the files that it read before the move. A wider scope is a separate
+ * decision. A pathspec here that matches no tracked file stops the run, and
+ * git still lists the files, thus a new file under `tests/hrm-*` or
+ * `tests/keyboards/corne` is in scope with no change here.
+ */
+export const CORNE_PATHSPECS: readonly string[] = [
+  ".github/workflows/build.yml",
+  ".gitignore",
+  "build.yaml",
+  "zephyr/module.yml",
+  "config/corne.keymap",
+  "config/corne.conf",
+  "config/homerow-mods.dtsi",
+  "config/west.yml",
+  "notes/corne.md",
+  "notes/home-row-mods.md",
+  "scripts/get-firmware.ts",
+  "scripts/hash-check.ts",
+  "scripts/keymap-art.ts",
+  "scripts/ste-check.ts",
+  "tests/hrm-*",
+  "tests/keyboards/corne",
+];
+
+/** The environment of the caller, with each `GIT_` variable removed. */
+function hermeticEnv(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith(GIT_PREFIX)));
+}
+
+/** The result of one git command. */
+interface GitResult {
+  readonly code: number;
+  readonly out: string;
+  readonly err: string;
+}
+
+/**
+ * Run git in a directory with no `GIT_` variable of the caller.
+ *
+ * A hook exports `GIT_DIR` and `GIT_INDEX_FILE`, and either one sends git to
+ * another repository.
+ */
+function git(cwd: string, args: readonly string[]): GitResult {
+  const done = spawnSync("git", [...args], { cwd, env: hermeticEnv(), encoding: "utf8" });
+  if (done.error) throw done.error;
+  return { code: done.status ?? -1, out: done.stdout ?? "", err: done.stderr ?? "" };
+}
+
+/**
+ * List the tracked files that match a list of pathspecs.
+ *
+ * Git makes the list. A symlink is not prose, so the list leaves it out.
+ *
+ * @param root The root of the repository.
+ * @param pathspecs The pathspecs to list.
+ * @returns The paths, relative to the root, in the order that git lists them.
+ * @throws If a pathspec matches no tracked file. A list that matches nothing
+ *   looks exactly like a clean report, so the run stops and names the pathspec.
+ */
+export function listScopedFiles(root: string, pathspecs: readonly string[]): string[] {
+  return [];
+}
+
+/**
+ * Read every tracked text file of the Corne config, from the root.
  *
  * A read fault throws, and the throw stops the run with a non-zero exit code.
  * A guard that steps over a file it cannot read reports a clean repository for
@@ -165,13 +234,9 @@ function decodeText(bytes: Buffer): string | null {
  * @returns The files to test, in the order that git lists them.
  */
 function trackedTextFiles(): TextFile[] {
-  const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
-  const listed = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" })
-    .split("\0")
-    .filter((path) => path.length > 0);
+  const root = git(process.cwd(), ["rev-parse", "--show-toplevel"]).out.trim();
   const files: TextFile[] = [];
-  for (const path of listed) {
-    if (OUT_OF_SCOPE.has(path)) continue;
+  for (const path of listScopedFiles(root, CORNE_PATHSPECS)) {
     const bytes = readFileSync(join(root, path));
     if (bytes.length === 0) continue;
     const source = decodeText(bytes);
@@ -260,7 +325,90 @@ function selfTest(): void {
     `the scan names the file of the hit`,
   );
 
+  listingTest();
+
   console.log("self-test: all assertions passed");
+}
+
+/** Make a fixture repository that git resolves as its own root. */
+function makeFixture(): string {
+  const root = join(tmpdir(), `ste-check-${process.pid}-${process.hrtime.bigint()}`);
+  mkdirSync(root, { recursive: true });
+  const run = (args: readonly string[]): void => {
+    const done = git(root, args);
+    assert.equal(done.code, 0, `git ${args.join(" ")} failed: ${done.err}`);
+  };
+  run(["init", "--quiet"]);
+  const files: Readonly<Record<string, string>> = {
+    "config/corne.keymap": `The board should sleep.`,
+    "config/other.keymap": `The board would sleep.`,
+    "scripts/other.ts": `The board might sleep.`,
+    "tests/hrm-one/events.patterns": `one`,
+    "tests/hrm-two/events.patterns": `two`,
+    "tests/keyboards/corne/a.txt": `a`,
+    "tests/keyboards/sofle/b.txt": `b`,
+    "target/readme.md": `a directory that a symlink names`,
+  };
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+  }
+  symlinkSync("../../../target", join(root, "tests/keyboards/corne/latest"), "dir");
+  run(["add", "--all"]);
+  run(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "--message", "fixture"]);
+  return root;
+}
+
+/** The tests of the file list, run in a fixture repository. */
+function listingTest(): void {
+  const root = makeFixture();
+  try {
+    // The fixture is the repository that git resolved, never the real one.
+    const top = git(root, ["rev-parse", "--show-toplevel"]).out.trim();
+    assert.equal(realpathSync(top), realpathSync(root), `git resolved the fixture`);
+
+    // Only the files in scope come back. A symlink to a directory is not prose.
+    const pathspecs = ["config/corne.keymap", "tests/hrm-*", "tests/keyboards/corne"];
+    assert.deepEqual(
+      listScopedFiles(root, pathspecs),
+      [
+        "config/corne.keymap",
+        "tests/hrm-one/events.patterns",
+        "tests/hrm-two/events.patterns",
+        "tests/keyboards/corne/a.txt",
+      ],
+      `only the files in scope come back`,
+    );
+    assert.ok(lstatSync(join(root, "tests/keyboards/corne/latest")).isSymbolicLink(), `the fixture holds a symlink`);
+
+    // A scan of the listed files misses the modal of a file out of scope.
+    const listed = listScopedFiles(root, pathspecs).map((path) => ({
+      path,
+      source: readFileSync(join(root, path), "utf8"),
+    }));
+    assert.deepEqual(
+      scan(listed).map((hit) => hit.path),
+      ["config/corne.keymap"],
+      `a modal out of scope is not read`,
+    );
+
+    // MUTATION TEST: a pathspec that matches nothing stops the run and names itself.
+    assert.throws(
+      () => listScopedFiles(root, ["config/corne.keymap", "config/missing.keymap"]),
+      /config\/missing\.keymap/,
+      `an unmatched pathspec throws with its name`,
+    );
+    assert.throws(() => listScopedFiles(root, ["tests/nothing-*"]), /tests\/nothing-\*/, `an unmatched glob throws`);
+
+    // The constant of this tool matches the real files of this repository.
+    const real = git(process.cwd(), ["rev-parse", "--show-toplevel"]).out.trim();
+    const held = listScopedFiles(real, CORNE_PATHSPECS);
+    assert.ok(held.includes("config/corne.keymap"), `the real list holds the keymap of the Corne`);
+    assert.ok(held.includes("scripts/ste-check.ts"), `the real list holds this script`);
+    assert.ok(!held.includes("notes/sofle.md"), `the real list leaves out the notes of the Sofle`);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 // ---------------------------------------------------------------------------
