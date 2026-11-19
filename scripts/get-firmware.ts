@@ -1811,6 +1811,13 @@ function selfTest(): void {
   assert.ok(text.includes("2026-08-18T00:05:28Z"), "the manifest holds the build time");
   assert.ok(text.includes("feat: get the firmware"), "the manifest holds the commit subject");
   assert.ok(text.includes("working tree is clean"), "the manifest holds the state of the checkout");
+  // Git tracks firmware/corne/ and firmware/sofle/, because the flash log of
+  // each keyboard names each build that a half ran.
+  assert.ok(!text.includes("Git tracks none of it."), "the manifest does not say that git ignores the build");
+  assert.ok(
+    text.includes("Git tracks this directory, because the flash log names each\nbuild that a half ran."),
+    "the manifest says why git tracks the build",
+  );
   for (const file of files) {
     assert.ok(text.includes(`${file.name}.uf2`), `the manifest names ${file.name}.uf2`);
     assert.ok(text.includes(file.original), `the manifest keeps the ZMK name of ${file.name}`);
