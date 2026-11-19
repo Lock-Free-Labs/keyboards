@@ -271,7 +271,7 @@ export interface OtherCheckout {
 
 /** The world that the commands act on. Only `main` builds the real one. */
 export interface Place {
-  /** The firmware/ directory. */
+  /** The firmware/sofle/ directory. */
   readonly firmwareRoot: string;
   /** The working directory, to resolve a --firmware path. */
   readonly cwd: string;
@@ -2021,7 +2021,7 @@ function readWithLimits(path: string, timeoutMs: number): Promise<Buffer> {
  */
 export async function identify(command: IdentifyCommand, place: Place): Promise<IdentifyReport> {
   const rows = readLog(place);
-  // Read and check every file of firmware/ before the wait. A person must not
+  // Read and check every file of firmware/sofle/ before the wait. A person must not
   // put the half in the bootloader to learn that a file is bad.
   const builds = listBuilds(place);
   const drive = await waitForDrive(place, command.half);
