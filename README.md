@@ -104,8 +104,12 @@ remote points to the vendor. Thus a vendor fix can merge in.
 - `scripts/get-firmware.ts` in that repository gets the newest green firmware
   of a branch into `firmware/<date>-<short hash>/`, with a manifest that names
   the commit. With no option, the branch is the branch of the checkout.
-- `scripts/flash.ts` in that repository flashes one half and adds a row to
-  `firmware/flash-log.md` (timmattison/keyboards#24).
+- `scripts/flash.ts` in that repository flashes one half or both halves, and
+  adds a row for each half to `firmware/flash-log.md`
+  (timmattison/keyboards#24).
+  `./scripts/flash.ts both` flashes the left half, then the right half, with
+  the files of one build. No key press is necessary between the two halves
+  (timmattison/keyboards#28).
   `./scripts/flash.ts --status` shows the last row of each half in that log.
   `./scripts/flash.ts --identify` reads the firmware back from a half in the
   bootloader, and names the build in `firmware/` that the half runs
@@ -123,8 +127,9 @@ IF YOU FLASH ONLY ONE HALF AT THAT TIME, THE HALVES DO NOT CONNECT.
 After the switch, flash these halves:
 
 - After a keymap change or a trackpad change, flash the right half only.
-- After a move of the ZMK pin, flash both halves with files of the same build,
-  the right half first. The two halves must run the same ZMK.
+- After a move of the ZMK pin, flash both halves with `./scripts/flash.ts both`.
+  It flashes the left half, then the right half, with the files of one build.
+  The two halves must run the same ZMK.
 - After a change of the left half only, flash the left half.
 
 CAUTION: AFTER THE SWITCH, DO NOT FLASH `settings_reset` FOR A KEYMAP CHANGE.
@@ -600,8 +605,9 @@ pushes nothing, and changes no comment. After a bump:
 1. Commit and push each repository that changed.
 2. Get a green build of each one. The `zmk-tests` job of `zmk-config-corne`
    runs the real ZMK tests of the home row mods on the new pin.
-3. Flash both halves of each keyboard from one build, the right half of the
-   Sofle first.
+3. Flash both halves of each keyboard from one build. For the wireless Sofle,
+   run `./scripts/flash.ts both` in `zmk-config-sofle`, which flashes the left
+   half first.
 
 The script refuses each of these. It then changes no file in either
 repository:

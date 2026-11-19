@@ -964,7 +964,8 @@ export function bump(options: RunOptions): Report {
       ...moves.flatMap((move) => noteOf(move, hash)),
       `Each pin is at ${head} now.`,
       "Next: commit and push each repository that changed, and get a green build of each one.",
-      "Then flash both halves of each keyboard from one build, the right half of the Sofle first. " +
+      "Then flash both halves of each keyboard from one build. " +
+        `For the wireless Sofle, run ./scripts/flash.ts both in ${ZMK_SOFLE_DIR}, which flashes the left half first. ` +
         "The two halves must run the same ZMK.",
     ],
   };
@@ -1644,6 +1645,11 @@ function selfTest(): void {
       assert.equal(done.lines.filter((line) => line.includes(`→ ${shortRef(fork.third)}`)).length, 4, "a line for each change");
       assert.ok(done.lines.some((line) => line.includes(fork.third)), "the summary names the full hash");
       assert.ok(done.lines.some((line) => /flash both halves/i.test(line)), "the next steps name the flash of both halves");
+      assert.ok(
+        done.lines.some((line) => line.includes("./scripts/flash.ts both") && /left half first/.test(line)),
+        "the next steps name the command that flashes both halves of the Sofle, and its order",
+      );
+      assert.ok(!done.lines.some((line) => /right half[^.]*first/i.test(line)), "the next steps give no right-first order");
       assert.notDeepEqual([filesOf(ahead.corneDir), filesOf(ahead.sofleDir)], before, "the files changed");
       assert.equal(check(ahead.options).code, EXIT_DONE, "the check passes after the bump");
       fixtureGit(ahead.corneDir, ["commit", "-q", "-a", "-m", "bump"]);
