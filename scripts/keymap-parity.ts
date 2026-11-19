@@ -7458,6 +7458,65 @@ function selfTest(): void {
     "an include of an include, beside the file that includes it",
   );
 
+  // The keymap can hold the `#define` lines of the positions, and the file of
+  // nodes can use them. The C preprocessor gives an included file each
+  // `#define` that stands before the `#include` line. It gives none that
+  // stands after the line.
+  const DEFINE_LINES = "#define LEFT_HAND 0 1 2\n#define RIGHT_HAND 3 4 5\n#define THUMBS 6 7\n";
+  const nodesWithoutDefines = nodesFile().replace(DEFINE_LINES, "");
+  assert.notEqual(nodesWithoutDefines, nodesFile(), "the fixture file of nodes held the define lines");
+  const keymapAround = (before: string, after: string): string =>
+    `${before}#include "nodes.dtsi"\n${after}/ {\n    keymap {\n        compatible = "zmk,keymap";\n    };\n};\n`;
+  assert.deepEqual(
+    readNodes({ [KEYMAP_FIXTURE]: keymapAround(DEFINE_LINES, ""), [NODES_FIXTURE]: nodesWithoutDefines }).map(
+      (node) => node.triggers,
+    ),
+    [[3, 4, 5, 6, 7], [0, 1, 2, 6, 7], [3, 4, 5, 6, 7], [0, 1, 2, 6, 7]],
+    "the defines of the keymap give the positions of a node in the included file",
+  );
+  assert.deepEqual(
+    readNodes({
+      [KEYMAP_FIXTURE]: '#include "outer.dtsi"\n/ {\n    keymap {\n        compatible = "zmk,keymap";\n    };\n};\n',
+      "/kb/config/outer.dtsi": keymapAround(DEFINE_LINES, ""),
+      [NODES_FIXTURE]: nodesWithoutDefines,
+    }).length,
+    4,
+    "a define that the chain gives before each include reaches the file at the end of the chain",
+  );
+  // MUTATION: a define that stands after the include line is not visible to the
+  // included file, and cpp does not see it either.
+  assert.throws(
+    () => readNodes({ [KEYMAP_FIXTURE]: keymapAround("", DEFINE_LINES), [NODES_FIXTURE]: nodesWithoutDefines }),
+    /the cell RIGHT_HAND is not a number, and no #define of its file gives it one/,
+    "a define after the include line gives the included file no position",
+  );
+  // MUTATION: one name with two values along the chain stops the run.
+  assert.throws(
+    () =>
+      readNodes({
+        [KEYMAP_FIXTURE]: keymapAround(DEFINE_LINES, ""),
+        [NODES_FIXTURE]: nodesFile().replace("#define THUMBS 6 7", "#define THUMBS 6 8"),
+      }),
+    /#define THUMBS has the value "6 7" before the #include of .*nodes\.dtsi, and the value "6 8" in that file/,
+    "an included file that gives a name a second value stops the run",
+  );
+  assert.equal(
+    readNodes({
+      [KEYMAP_FIXTURE]: keymapAround(DEFINE_LINES, ""),
+      [NODES_FIXTURE]: nodesFile(),
+    }).length,
+    4,
+    "an included file that gives a name the same value is no conflict",
+  );
+  assert.equal(
+    readNodes({
+      [KEYMAP_FIXTURE]: keymapAround("", "#define THUMBS 1 2\n"),
+      [NODES_FIXTURE]: nodesFile(),
+    }).length,
+    4,
+    "a define after the include line is no conflict, because the included file does not see it",
+  );
+
   // MUTATION: each node that the script cannot read in full stops the run. A
   // node that nobody read is a comparison that nobody made.
   const badNodes: readonly (readonly [string, Readonly<Record<string, string>>, RegExp])[] = [
