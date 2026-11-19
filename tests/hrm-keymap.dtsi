@@ -14,11 +14,11 @@
  * because this keymap has no pointing support. When one of these bindings
  * changes in sofle.keymap, change it here too.
  *
- * The keycodes in the snapshots: E is 0x08, F is 0x09, J is 0x0D, P is 0x13, S
- * is 0x16, T is 0x17, Y is 0x1C, Backspace is 0x2A, Space is 0x2C, / is 0x38,
- * the left arrow is 0x50, left Shift is 0xE1, left Alt is 0xE2, left GUI is
- * 0xE3, right Control is 0xE4, right Shift is 0xE5, right Alt is 0xE6, and
- * right GUI is 0xE7.
+ * The keycodes in the snapshots: E is 0x08, F is 0x09, J is 0x0D, K is 0x0E, L
+ * is 0x0F, M is 0x10, P is 0x13, S is 0x16, T is 0x17, Y is 0x1C, Backspace is
+ * 0x2A, Space is 0x2C, / is 0x38, the left arrow is 0x50, left Shift is 0xE1,
+ * left Alt is 0xE2, left GUI is 0xE3, right Control is 0xE4, right Shift is
+ * 0xE5, right Alt is 0xE6, and right GUI is 0xE7.
  */
 
 #include <behaviors.dtsi>
@@ -38,6 +38,7 @@
 #define POS_K 32
 #define POS_L 33
 #define POS_SEMI 34
+#define POS_M 45
 #define POS_FSLH 48
 #define POS_BSPC 53
 #define POS_SPC 56
@@ -67,7 +68,7 @@
             bindings = <
 &none       &kp N1       &kp N2          &kp N3          &kp N4            &kp N5                         &kp N6     &kp N7             &kp N8           &kp N9           &kp N0          &none
 &kp TAB     &kp Q        &kp W           &kp E           &kp R             &kp T                          &kp Y      &kp U              &kp I            &kp O            &kp P           &kp BSLH
-&kp ESCAPE  &hml LCTRL A &hml LEFT_ALT S &hml LEFT_GUI D &hml LEFT_SHIFT F &kp G                          &kp H      &hmr RIGHT_SHIFT J &hmr RIGHT_GUI K &hmr RIGHT_ALT L &hmr RCTRL SEMI &kp SQT
+&kp ESCAPE  &hml LCTRL A &hml LEFT_ALT S &hml LEFT_GUI D &hsl LEFT_SHIFT F &kp G                          &kp H      &hsr RIGHT_SHIFT J &hmr RIGHT_GUI K &hmr RIGHT_ALT L &hmr RCTRL SEMI &kp SQT
 &kp GRAVE   &kp Z        &kp X           &kp C           &kp V             &kp B          &none   &none   &kp N      &kp M              &kp COMMA        &kp DOT          &kp FSLH        &kp ENTER
                          &kp LCTRL       &kp LALT        &kp LCMD          &kp BACKSPACE  &mo 1   &none   &kp SPACE  &kp RIGHT_GUI      &kp RALT         &kp RCTRL
             >;
