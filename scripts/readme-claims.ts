@@ -985,7 +985,7 @@ function namesPath(token: string): boolean {
  * A code span that holds whitespace is a command, such as
  * `./scripts/flash.ts --status`. Its first word is the claim, and only when that
  * word passes `namesPath`. So the program that a command runs gets a check. The
- * command `git -C zmk-config-sofle status` gives no claim, because `git` holds
+ * command `git -C notes status` gives no claim, because `git` holds
  * no slash. The template `firmware/<date>-<short hash>/` gives no claim, because
  * its first word holds a `<`. Whitespace at the start or the end of the span is
  * no word, because CommonMark keeps it in some spans.
@@ -2074,27 +2074,27 @@ function zmkKeyboardFixture(name: string): ZmkKeyboard {
 }
 
 /**
- * Run one test against a root of its own, and remove the root after the test.
+ * Run one test against a repository of its own, and remove it after the test.
  *
- * The name of the root holds the process ID and a clock reading in
+ * The name of the repository holds the process ID and a clock reading in
  * nanoseconds. So two runs of the self-test at the same time never share a
- * root.
+ * repository.
  *
- * @param files The text of each `build.yaml`, by the name of its repository.
- * @param action The test. It gets the path of the root.
+ * @param files The text of each file, by its path below the repository.
+ * @param action The test. It gets the path of the repository.
  * @returns What the test returns.
  */
-function withZmkRoot<T>(files: Readonly<Record<string, string>>, action: (root: string) => T): T {
-  const root = join(tmpdir(), `readme-claims-test-${process.pid}-${process.hrtime.bigint()}`);
-  mkdirSync(root, { recursive: true });
+function withRepository<T>(files: Readonly<Record<string, string>>, action: (repository: string) => T): T {
+  const repository = join(tmpdir(), `readme-claims-test-${process.pid}-${process.hrtime.bigint()}`);
+  mkdirSync(repository, { recursive: true });
   try {
-    for (const [repository, source] of Object.entries(files)) {
-      mkdirSync(join(root, repository), { recursive: true });
-      writeFileSync(join(root, repository, BUILD_YAML), source);
+    for (const [path, source] of Object.entries(files)) {
+      mkdirSync(dirname(join(repository, path)), { recursive: true });
+      writeFileSync(join(repository, path), source);
     }
-    return action(root);
+    return action(repository);
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    rmSync(repository, { recursive: true, force: true });
   }
 }
 
@@ -2136,20 +2136,20 @@ function runWithoutParser(): SpawnSyncReturns<string> {
  * The wireless section of one keyboard, with the lines that a test gives.
  *
  * The prose above the lines names the remote of the repository, which holds a
- * slash and is no file. The line below them names `NOTES.md` through a
- * Markdown link. Both stand outside every list, so neither is a claim.
+ * slash and is no file. The line below them names a note through a Markdown
+ * link. Both stand outside every list, so neither is a claim.
  */
 function wirelessFixture(bullets: readonly string[], keyboard: ZmkKeyboard = WIRELESS_CORNE): string {
   return [
     "# Keyboards",
     "",
-    `## The ${keyboard.title} — \`${keyboard.repository}/\``,
+    `## The ${keyboard.title}`,
     "",
-    `ZMK, not QMK. Remote is \`git@github.com:timmattison/${keyboard.repository}.git\`.`,
+    "ZMK, not QMK. Remote is `git@github.com:timmattison/keyboards.git`.",
     "",
     ...bullets,
     "",
-    `[\`NOTES.md\`](${keyboard.repository}/NOTES.md) in that repository gives the layers.`,
+    "[`notes/layers.md`](notes/layers.md) gives the layers.",
   ].join("\n");
 }
 
@@ -2330,15 +2330,14 @@ function selfTest(): void {
     '  - board: "nice_nano@2.0.0//zmk"',
     "    shield: settings_reset",
   ].join("\n");
-  const corneYaml = join(ZMK_CORNE_DIR, BUILD_YAML);
   const corneKeyboard = zmkKeyboardFixture(ZMK_CORNE);
   assert.deepEqual(
-    shieldNames(matrix, corneYaml).sort(),
+    shieldNames(matrix, BUILD_YAML).sort(),
     ["corne_left", "corne_right", "nice_view", "nice_view_adapter", "settings_reset"],
     "every shield of the matrix",
   );
   assert.equal(
-    zmkGivesTwoFiles({ keyboard: corneKeyboard, shields: shieldNames(matrix, corneYaml) }),
+    zmkGivesTwoFiles({ keyboard: corneKeyboard, shields: shieldNames(matrix, BUILD_YAML) }),
     true,
     "both halves have a shield",
   );
@@ -2349,112 +2348,100 @@ function selfTest(): void {
   );
 
   // MUTATION: a build matrix that nobody read must stop the run.
-  assert.throws(() => shieldNames("include:\n", corneYaml), /zmk-config-corne\/build\.yaml names no shield/);
+  assert.throws(() => shieldNames("include:\n", BUILD_YAML), /build\.yaml names no shield/);
 
-  // The wireless Sofle runs ZMK too, and the build.yaml of its own repository
-  // gives it a file for each half. The run reads each build.yaml from the root,
-  // so these fixtures do the same. One fixture for each form that a matrix of
-  // the Sofle arrives in.
-  const corneBoth = buildYamlFixture([
-    "corne_left nice_view_adapter nice_view",
-    "corne_right nice_view_adapter nice_view",
-    "settings_reset",
-  ]);
-  const twoFilesUnder = (files: Readonly<Record<string, string>>): string[] =>
-    withZmkRoot(files, (root) => keyboardsWithTwoFiles(readZmkMatrices(root), []));
+  // One build.yaml at the root of the repository holds the shields of both
+  // wireless keyboards. The run reads that one file, so these fixtures write
+  // that one file. One fixture for each form that a matrix arrives in.
+  const twoFilesUnder = (source: string): string[] =>
+    withRepository({ [BUILD_YAML]: source }, (repository) => keyboardsWithTwoFiles(readZmkMatrices(repository), []));
   assert.deepEqual(
-    twoFilesUnder({
-      [ZMK_CORNE_DIR]: corneBoth,
-      [ZMK_SOFLE_DIR]: buildYamlFixture(["sofle_left", "sofle_right", "settings_reset"]),
-    }),
+    twoFilesUnder(
+      buildYamlFixture([
+        "corne_left nice_view_adapter nice_view",
+        "corne_right nice_view_adapter nice_view",
+        "sofle_left",
+        "sofle_right",
+        "settings_reset",
+      ]),
+    ),
     [ZMK_CORNE, ZMK_SOFLE],
-    "a Sofle build matrix with both shields gives the wireless Sofle two files",
+    "one build.yaml with the shields of both keyboards gives both keyboards two files",
   );
   assert.deepEqual(
-    twoFilesUnder({
-      [ZMK_CORNE_DIR]: corneBoth,
-      [ZMK_SOFLE_DIR]: buildYamlFixture(["sofle_left nice_view_adapter nice_view", "sofle_right", "settings_reset"]),
-    }),
+    twoFilesUnder(buildYamlFixture(["corne_left", "corne_right", "sofle_left nice_view_adapter nice_view", "sofle_right"])),
     [ZMK_CORNE, ZMK_SOFLE],
     "a left shield that carries the display shields of the vendor still counts",
   );
-  assert.deepEqual(
-    twoFilesUnder({
-      [ZMK_CORNE_DIR]: buildYamlFixture(["corne_left", "settings_reset"]),
-      [ZMK_SOFLE_DIR]: buildYamlFixture(["sofle_left", "sofle_right"]),
-    }),
-    [ZMK_SOFLE],
-    "the matrix of the Sofle counts when the matrix of the Corne does not",
-  );
 
-  // MUTATION: one half alone gives one file. So a Sofle matrix with the left
-  // shield alone gives the wireless Sofle no place in the count.
+  // MUTATION: one half alone gives one file. So a keyboard with the left
+  // shield alone gives the keyboard no place in the count, and the keyboard
+  // that holds both shields keeps its place.
   assert.deepEqual(
-    twoFilesUnder({
-      [ZMK_CORNE_DIR]: corneBoth,
-      [ZMK_SOFLE_DIR]: buildYamlFixture(["sofle_left", "settings_reset"]),
-    }),
+    twoFilesUnder(buildYamlFixture(["corne_left", "corne_right", "sofle_left", "settings_reset"])),
     [ZMK_CORNE],
-    "a Sofle build matrix with sofle_left alone gives the wireless Sofle one file",
+    "a Sofle with sofle_left alone gives the wireless Sofle one file",
   );
-
-  // MUTATION: a shield counts only in the repository of its own keyboard. A
-  // count over the shields of both repositories together would give each
-  // keyboard the files of the other one.
   assert.deepEqual(
-    twoFilesUnder({
-      [ZMK_CORNE_DIR]: buildYamlFixture(["sofle_left", "sofle_right"]),
-      [ZMK_SOFLE_DIR]: buildYamlFixture(["corne_left", "corne_right"]),
-    }),
-    [],
-    "each build matrix answers for its own keyboard alone",
+    twoFilesUnder(buildYamlFixture(["corne_right", "sofle_left", "sofle_right"])),
+    [ZMK_SOFLE],
+    "a Corne with corne_right alone gives the wireless Corne one file",
   );
 
-  // MUTATION: a Sofle matrix that the script cannot read must stop the run, and
-  // the message must name --root. A matrix that nobody read gives the wireless
-  // Sofle no place in the count, and the check then reports clean for the wrong
-  // reason. One fixture for each form that an unreadable matrix arrives in.
-  const absent =
-    /zmk-config-sofle\/build\.yaml is absent — give the directory that holds zmk-config-sofle with --root/;
-  const unreadable =
-    /zmk-config-sofle\/build\.yaml cannot be read \(E[A-Z]+\) — give the directory that holds a readable zmk-config-sofle with --root/;
-  const unreadableSofle: [string, (repository: string) => void, RegExp][] = [
-    ["the repository is absent", () => undefined, absent],
-    ["the repository holds no build.yaml", (repository) => mkdirSync(repository), absent],
-    ["the repository is a file", (repository) => writeFileSync(repository, ""), absent],
+  // MUTATION: a shield counts only for its own keyboard. A count that gives
+  // the shields of one keyboard to the other would give each one two files.
+  assert.deepEqual(
+    twoFilesUnder(buildYamlFixture(["corne_left", "corne_right", "settings_reset", "sofle_left"])),
+    [ZMK_CORNE],
+    "the shields of the Corne give the Sofle nothing",
+  );
+
+  // MUTATION: a ZMK keyboard with no shield in the build.yaml stops the run.
+  // The README then names a keyboard that the build does not build.
+  assert.throws(
+    () => twoFilesUnder(buildYamlFixture(["corne_left", "corne_right", "settings_reset"])),
+    /build\.yaml names no shield of the wireless Sofle/,
+    "a build.yaml with no shield of the Sofle stops the run",
+  );
+  assert.throws(
+    () => twoFilesUnder(buildYamlFixture(["sofle_left", "sofle_right"])),
+    /build\.yaml names no shield of the wireless Corne/,
+    "a build.yaml with no shield of the Corne stops the run",
+  );
+
+  // MUTATION: a build.yaml that the script cannot read must stop the run. A
+  // matrix that nobody read gives the keyboards no place in the count, and the
+  // check then reports clean for the wrong reason. One fixture for each form
+  // that an unreadable matrix arrives in.
+  const absent = /build\.yaml is absent/;
+  const unreadable = /build\.yaml cannot be read \(E[A-Z]+\)/;
+  const unreadableMatrix: [string, (repository: string) => void, RegExp][] = [
+    ["the repository holds no build.yaml", () => undefined, absent],
     [
       "the build.yaml is a directory",
       (repository) => mkdirSync(join(repository, BUILD_YAML), { recursive: true }),
       unreadable,
     ],
-    [
-      "the build.yaml names no shield",
-      (repository) => {
-        mkdirSync(repository);
-        writeFileSync(join(repository, BUILD_YAML), "include:\n");
-      },
-      /zmk-config-sofle\/build\.yaml names no shield/,
-    ],
+    ["the build.yaml names no shield", (repository) => writeFileSync(join(repository, BUILD_YAML), "include:\n"), /build\.yaml names no shield/],
   ];
   // The owner of a file can read it after a chmod to 000 when the owner is
   // root, so this fixture proves nothing for root.
   if (process.getuid?.() !== 0) {
-    unreadableSofle.push([
+    unreadableMatrix.push([
       "nobody may read the build.yaml",
       (repository) => {
-        mkdirSync(repository);
         writeFileSync(join(repository, BUILD_YAML), buildYamlFixture(["sofle_left", "sofle_right"]));
         chmodSync(join(repository, BUILD_YAML), 0o000);
       },
       unreadable,
     ]);
   }
-  for (const [what, prepare, message] of unreadableSofle) {
+  for (const [what, prepare, message] of unreadableMatrix) {
     assert.throws(
       () =>
-        withZmkRoot({ [ZMK_CORNE_DIR]: corneBoth }, (root) => {
-          prepare(join(root, ZMK_SOFLE_DIR));
-          return readZmkMatrices(root);
+        withRepository({}, (repository) => {
+          prepare(repository);
+          return readZmkMatrices(repository);
         }),
       message,
       `${what}, so the run stops`,
@@ -2609,6 +2596,23 @@ function selfTest(): void {
     "a blank line between two bullets ends no list",
   );
 
+  // The heading of a section can carry words after a dash, such as the name of
+  // a folder. A heading that holds more words of the keyboard is another
+  // heading, and it is no section.
+  const dashedSection = wirelessFixture(WIRELESS_BULLETS).replace(
+    "## The wireless Corne",
+    "## The wireless Corne — `config/`",
+  );
+  assert.deepEqual(
+    parseWirelessPaths(dashedSection, WIRELESS_CORNE).map((claim) => claim.path),
+    ["scripts/get-firmware.ts", "config/corne.keymap", "config/corne.conf"],
+    "a heading with words after a dash is a section",
+  );
+  assert.throws(
+    () => parseWirelessPaths(dashedSection.replace("## The wireless Corne —", "## The wireless Corne keys —"), WIRELESS_CORNE),
+    /holds no wireless Corne section/,
+  );
+
   // MUTATION: a section that nobody could read must stop the run. One fixture
   // for each form that an unreadable section arrives in. Each one of these
   // checks no path at all, and it reports clean for that reason.
@@ -2623,7 +2627,7 @@ function selfTest(): void {
   );
   assert.throws(
     () => parseWirelessPaths(wirelessFixture(["- The Bluetooth name is `CorneWireless`."]), WIRELESS_CORNE),
-    /names no file of zmk-config-corne/,
+    /names no path outside a link/,
   );
 
   // MUTATION: a break in the list must not hide a path. The parser reads the
@@ -2892,7 +2896,7 @@ function selfTest(): void {
   );
   assert.deepEqual(
     parseWirelessPaths(
-      wirelessFixture(["- Run `git -C zmk-config-sofle status` now.", "- The keymap is `config/sofle.keymap`."], WIRELESS_SOFLE),
+      wirelessFixture(["- Run `git -C notes status` now.", "- The keymap is `config/sofle.keymap`."], WIRELESS_SOFLE),
       WIRELESS_SOFLE,
     ).map((claim) => claim.path),
     ["config/sofle.keymap"],
@@ -2995,7 +2999,7 @@ function selfTest(): void {
   const mismatchedDifferences = compareWirelessPaths(
     mismatchedLinks,
     WIRELESS_SOFLE,
-    (path, repository) => repository === CHILD_REPOSITORY || path === "scripts/bump-zmk.ts",
+    (path) => path === "scripts/bump-zmk.ts" || path === "config/sofle.keymap",
   );
   assert.equal(mismatchedDifferences.length, 1, "caught the link that opens a file the repository does not hold");
   assert.equal(mismatchedDifferences[0].line, 7, "the difference stands on the line of the link");
@@ -3042,7 +3046,7 @@ function selfTest(): void {
     parseWirelessPaths(
       wirelessFixture(
         [
-          "- [`config/sofle.keymap`](https://github.com/timmattison/zmk-config-sofle) is the keymap.",
+          "- [`config/sofle.keymap`](https://github.com/timmattison/keyboards) is the keymap.",
           "- [`config/sofle.conf`](//github.com/timmattison/zmk-config-sofle) holds the options.",
           "- [`scripts/flash.ts`](#the-wireless-sofle) flashes one half.",
           "- [`scripts/get-firmware.ts`]() gets the firmware.",
@@ -3070,8 +3074,8 @@ function selfTest(): void {
           "- [`config/sofle.keymap`][keymap] is the keymap.",
           "",
           "[bump]: scripts/bump-zmk.ts",
-          "[bump]: https://github.com/timmattison/zmk-config-sofle",
-          "[keymap]: https://github.com/timmattison/zmk-config-sofle",
+          "[bump]: https://github.com/timmattison/keyboards",
+          "[keymap]: https://github.com/timmattison/keyboards",
           "[keymap]: config/sofle.keymap",
         ],
         WIRELESS_SOFLE,
@@ -3094,7 +3098,7 @@ function selfTest(): void {
         wirelessFixture(["- [`scripts/bump-zmk.ts`](scripts/bump-zmk.ts) moves a pin."], WIRELESS_SOFLE),
         WIRELESS_SOFLE,
       ),
-    /the wireless Sofle list names no file of zmk-config-sofle/,
+    /the wireless Sofle list names no path outside a link/,
   );
 
   // The summary line counts each path under the repository that must hold it.
@@ -3108,7 +3112,7 @@ function selfTest(): void {
         )}`,
       ),
     ),
-    "1 path(s) of zmk-config-corne, 1 path(s) of zmk-config-sofle, 1 path(s) of this repository",
+    "1 path(s) of the wireless Corne section, 1 path(s) of the wireless Sofle section, 1 path(s) of a link",
     "the summary counts a path of a relative link under this repository",
   );
 
@@ -3120,7 +3124,7 @@ function selfTest(): void {
     (path) => path === "config/sofle.keymap",
   );
   assert.equal(absentProgram.length, 1, "caught the program that the repository does not hold");
-  assert.match(absentProgram[0].message, /the README names \.\/scripts\/flash\.ts in zmk-config-sofle/);
+  assert.match(absentProgram[0].message, /the README names \.\/scripts\/flash\.ts in this repository, and the tree holds no such file/);
   assert.equal(absentProgram[0].keyboard, ZMK_SOFLE, "the program belongs to the wireless Sofle");
 
   // MUTATION: a Markdown parser that is not installed must give exit code 2 and
@@ -3539,14 +3543,14 @@ function selfTest(): void {
   assert.equal(absentPath[0].keyboard, ZMK_CORNE, "the path belongs to the wireless Corne");
   assert.match(
     absentPath[0].message,
-    /the README names scripts\/get-firmware\.ts in zmk-config-corne, and the tree holds no such file/,
+    /the README names scripts\/get-firmware\.ts in this repository, and the tree holds no such file/,
   );
 
   // A path of a relative link must stand in the repository that holds
   // README.md. The comparison asks that repository, not the child repository.
   const linkedClaim: NamedPath = { line: 96, path: "scripts/bump-zmk.ts", repository: README_REPOSITORY };
   assert.deepEqual(
-    compareWirelessPaths([linkedClaim], WIRELESS_SOFLE, (path, repository) => repository === README_REPOSITORY),
+    compareWirelessPaths([linkedClaim], WIRELESS_SOFLE, (path) => path === "scripts/bump-zmk.ts"),
     [],
     "a path of a relative link that the repository of the README holds",
   );
@@ -3556,7 +3560,7 @@ function selfTest(): void {
   const absentLinked = compareWirelessPaths(
     [linkedClaim],
     WIRELESS_SOFLE,
-    (path, repository) => repository === CHILD_REPOSITORY,
+    (path) => path === "config/sofle.keymap",
   );
   assert.equal(absentLinked.length, 1, "caught the path of a relative link that the repository of the README does not hold");
   assert.equal(absentLinked[0].keyboard, ZMK_SOFLE, "the path of a relative link belongs to the keyboard of its list");
@@ -3565,21 +3569,14 @@ function selfTest(): void {
     /the README names scripts\/bump-zmk\.ts in this repository, and the tree holds no such file/,
   );
 
-  // `treeHolds` reads a path of the child repository below the root, and a path
-  // of a relative link beside README.md. The README of a worktree stands outside
-  // the root, so the fixture gives the two directories different places.
-  withZmkRoot({}, (root) => {
-    const readmeDirectory = join(root, "worktree");
-    for (const file of [join(root, ZMK_SOFLE_DIR, "config/sofle.keymap"), join(readmeDirectory, "scripts/bump-zmk.ts")]) {
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, "");
-    }
-    const holds = treeHolds(root, WIRELESS_SOFLE, readmeDirectory);
-    assert.equal(holds("config/sofle.keymap", CHILD_REPOSITORY), true, "the child repository holds its own path");
-    assert.equal(holds("scripts/bump-zmk.ts", README_REPOSITORY), true, "the repository of the README holds its own path");
-    // MUTATION: each repository answers for its own tree alone.
-    assert.equal(holds("scripts/bump-zmk.ts", CHILD_REPOSITORY), false, "the child repository does not hold a path of the README");
-    assert.equal(holds("config/sofle.keymap", README_REPOSITORY), false, "the README does not hold a path of the child repository");
+  // `treeHolds` reads every path below the repository that holds the README.
+  // A path of a section and a path of a link stand in the same tree.
+  withRepository({ "config/sofle.keymap": "", "scripts/bump-zmk.ts": "" }, (repository) => {
+    const holds = treeHolds(repository);
+    assert.equal(holds("config/sofle.keymap"), true, "the repository holds a path of a section");
+    assert.equal(holds("scripts/bump-zmk.ts"), true, "the repository holds a path of a link");
+    // MUTATION: a path that the tree lacks gives no claim a place.
+    assert.equal(holds("scripts/missing.ts"), false, "the repository does not hold a path that it lacks");
   });
 
   // The summary line of each keyboard reads the keyboard field of a difference.
