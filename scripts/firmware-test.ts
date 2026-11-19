@@ -2167,8 +2167,8 @@ function main(): void {
  * Each script passes its own `import.meta.url` and `process.argv[1]`. The
  * second argument has no default value, because an explicit `undefined` would
  * take the default and hide the case of a command line without a path.
- * `scripts/get-firmware.ts` keeps its own copy, because it is a copy of the
- * script in `zmk-config-corne`.
+ * `scripts/get-firmware.ts` keeps its own copy, because it came from the
+ * repository of the Corne, which had no `firmware-test.ts`.
  *
  * @param moduleUrl The `import.meta.url` of the module that asks.
  * @param invoked The path that the command line named. Each caller gives

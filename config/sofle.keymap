@@ -7,12 +7,12 @@
 /*
  * The keymap of the wireless Sofle.
  *
- * The source of truth is vial/2026-08-14-wired.vil in timmattison/keyboards,
- * the keymap of the wired Sofle. DEF, NAV, and SYM hold its layers 0, 2, and
- * 3. ADJ holds the ADJ layer of zmk-config-corne, so the Bluetooth keys stand
+ * The source of truth is vial/2026-08-14-wired.vil in this repository, the
+ * keymap of the wired Sofle. DEF, NAV, and SYM hold its layers 0, 2, and 3.
+ * ADJ holds the ADJ layer of config/corne.keymap, so the Bluetooth keys stand
  * at the same positions on both wireless keyboards. scripts/keymap-parity.ts
- * in timmattison/keyboards compares this file with both sources. Run its
- * --check after each change.
+ * compares this file with both sources. Run ./check-parity.sh after each
+ * change.
  *
  * Each layer has the five physical rows of the Sofle. The fourth row holds
  * the two encoder pushes in the middle.
