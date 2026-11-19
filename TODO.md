@@ -6,7 +6,7 @@ and a reader starts at this file.
 
 ## Turn on Permissive Hold and Chordal Hold on the wired Sofle
 
-Opened 2026-10-08. Open. Issue timmattison/keyboards#11.
+Opened 2026-10-08. Changed 2026-11-19. Open. Issue timmattison/keyboards#11.
 
 The wireless Sofle and the wireless Corne give Shift when a key of the other
 hand goes down and comes up under `F` or `J`. They give Control, Alt, and GUI
@@ -15,8 +15,9 @@ get the same rules, or the three keyboards behave differently. Until then,
 `./check-parity.sh` reports each home row node of both wireless keyboards as
 different, and exits 1.
 
-Vial holds one Permissive Hold switch for the whole keyboard. The branch
-`issue-35` of `vial-qmk` defines `PERMISSIVE_HOLD_SHIFT_ONLY` in the
+Vial holds one Permissive Hold switch for the whole keyboard.
+timmattison/vial-qmk PR #10 (branch `issue-35`) merged into `vial` on
+2026-11-19. The `vial` branch now defines `PERMISSIVE_HOLD_SHIFT_ONLY` in the
 `config.h` of the `bertotrackpad` keymap. Then the firmware gives the switch to
 the Shift mod-taps only (`quantum/permissive_hold_shift_only.h`, issue
 timmattison/keyboards#35). The QMK test
@@ -35,34 +36,33 @@ CAUTION: DO NOT TURN ON PERMISSIVE HOLD BEFORE THE NEW FIRMWARE IS ON BOTH
 HALVES. THE OLD FIRMWARE GIVES PERMISSIVE HOLD TO EACH HOME ROW KEY, AND A
 FAST "SMILE" THEN TYPES ALT+M.
 
-1. Merge the branch `issue-35` of `vial-qmk` into `vial`.
-2. In `vial-qmk`, check out `vial`, and pull.
-3. Run the QMK test in `vial-qmk`. It must end with "4 tests" passed:
+1. In `vial-qmk`, check out `vial`, and pull.
+2. Run the QMK test in `vial-qmk`. It must end with "4 tests" passed:
    `docker run --rm -v "$PWD":/qmk_firmware -w /qmk_firmware ghcr.io/qmk/qmk_cli:latest make test:tap_hold_configurations/permissive_hold_shift_only SKIP_GIT=yes`.
-4. Build the firmware. This Mac has no ARM toolchain on 2026-11-17, so
+3. Build the firmware. This Mac has no ARM toolchain on 2026-11-17, so
    `./build-my-keyboard.sh sofle` stops with "arm-none-eabi-gcc: command not
    found". Build it in the QMK image instead, from the `vial-qmk` directory:
    `docker run --rm -v "$PWD":/qmk_firmware -w /qmk_firmware ghcr.io/qmk/qmk_cli:latest make sofle/rev1:bertotrackpad CONVERT_TO=rp2040_ce SKIP_GIT=yes`.
    The last copy to `/qmk_userspace` fails, and that failure does no harm.
-5. Disconnect the left half from the computer.
-6. Put the left half into the bootloader. Hold the `BOOT` button, then connect
+4. Disconnect the left half from the computer.
+5. Put the left half into the bootloader. Hold the `BOOT` button, then connect
    the half to the computer.
-7. Copy the `.uf2` file to the `RPI-RP2` drive. Wait until the drive goes away.
-8. Do steps 5 to 7 again for the right half. It takes the same file.
-9. Connect the wired Sofle to the computer with USB.
-10. Open the Vial app, and open the QMK Settings tab.
-11. On the tap-hold page, select Permissive Hold and Chordal Hold. Keep Flow
+6. Copy the `.uf2` file to the `RPI-RP2` drive. Wait until the drive goes away.
+7. Do steps 4 to 6 again for the right half. It takes the same file.
+8. Connect the wired Sofle to the computer with USB.
+9. Open the Vial app, and open the QMK Settings tab.
+10. On the tap-hold page, select Permissive Hold and Chordal Hold. Keep Flow
     Tap at 0, and keep the tapping term at 250 ms. Keep Hold On Other Key Press
     and Retro Tapping off.
-12. Save the settings to the keyboard.
-13. Export the layout as `vial/<ISO date>-wired.vil`, for example
+11. Save the settings to the keyboard.
+12. Export the layout as `vial/<ISO date>-wired.vil`, for example
     `vial/2026-11-20-wired.vil`. The parity check reads the newest dated export.
-14. Change the name of the export in the header comment of
+13. Change the name of the export in the header comment of
     `config/sofle.keymap`, and in the "The wired Sofle sets this keymap"
     section of `notes/corne.md`.
-15. Commit the export in `vial/`, and push it.
-16. Run `./check-parity.sh`. It must exit 0.
-17. Do the board test on the wired Sofle. The checklist is in "The board test
+14. Commit the export in `vial/`, and push it.
+15. Run `./check-parity.sh`. It must exit 0.
+16. Do the board test on the wired Sofle. The checklist is in "The board test
     after a flash" in `notes/home-row-mods.md`. Record the counts in issue
     timmattison/keyboards#11.
 
