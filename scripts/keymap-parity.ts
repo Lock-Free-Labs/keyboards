@@ -229,6 +229,37 @@ const WIRED_KEYBOARD_JSON_PATH = join("vial-qmk", "keyboards", "sofle", "rev1", 
 const WIRED_KEYMAP_CONFIG_PATH = join("vial-qmk", "keyboards", "sofle", "keymaps", "bertotrackpad", "config.h");
 const VIL_SUFFIX = ".vil";
 
+/** Where each input of the run stands. */
+export interface Locations {
+  /** The directory of the Vial exports. */
+  readonly vialDir: string;
+  /** The `corne.keymap` file. */
+  readonly keymapPath: string;
+  /** The `sofle.keymap` file of the wireless Sofle. */
+  readonly sofleKeymapPath: string;
+  /** The `keyboard.json` of the wired Sofle firmware. */
+  readonly wiredKeyboardJsonPath: string;
+  /** The `config.h` of the wired keymap. */
+  readonly wiredKeymapConfigPath: string;
+}
+
+/**
+ * Give the path of each input of the run.
+ *
+ * @param repository The directory that holds the script.
+ * @param root The directory that holds `vial-qmk/`.
+ * @returns The path of each input.
+ */
+export function locations(repository: string, root: string): Locations {
+  return {
+    vialDir: join(root, VIAL_DIR),
+    keymapPath: join(root, KEYMAP_PATH),
+    sofleKeymapPath: join(root, SOFLE_KEYMAP_PATH),
+    wiredKeyboardJsonPath: join(root, WIRED_KEYBOARD_JSON_PATH),
+    wiredKeymapConfigPath: join(root, WIRED_KEYMAP_CONFIG_PATH),
+  };
+}
+
 /** The keyboard names that each mismatch line on stderr starts with. */
 const CORNE = "Corne";
 const SOFLE = "Sofle";
@@ -7234,6 +7265,20 @@ function selfTest(): void {
     { ...parseArguments([]) },
     { mode: CHECK_MODE, root: undefined, keymap: undefined, sofleKeymap: undefined },
     "an option nobody wrote has no value",
+  );
+
+  // The keymaps and the exports come from the repository that holds the script,
+  // so a worktree checks its own files. Only `vial-qmk/` comes from `--root`.
+  assert.deepEqual(
+    { ...locations("/repo", "/root") },
+    {
+      vialDir: join("/repo", "vial"),
+      keymapPath: join("/repo", "config", "corne.keymap"),
+      sofleKeymapPath: join("/repo", "config", "sofle.keymap"),
+      wiredKeyboardJsonPath: join("/root", "vial-qmk", "keyboards", "sofle", "rev1", "keyboard.json"),
+      wiredKeymapConfigPath: join("/root", "vial-qmk", "keyboards", "sofle", "keymaps", "bertotrackpad", "config.h"),
+    },
+    "the keymaps and the exports stand in the repository, and vial-qmk stands under the root",
   );
 
   // MUTATION: an option that takes a value must stop the run when none follows
