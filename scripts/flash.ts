@@ -112,7 +112,10 @@ import { fileURLToPath } from "node:url";
 import { runsAsEntryPoint } from "./firmware-test.ts";
 import { repoRoot, runChild } from "./keymap-image.ts";
 import {
+  CORNE,
+  FIRMWARE_ROOT,
   firmwareDir,
+  type Keyboard,
   LATEST_LINK,
   MANIFEST_FILE,
   firmwareNames,
@@ -2157,6 +2160,7 @@ function unblockFifo(fifo: string): void {
 /** The directory and the `Place` of one test. */
 interface TestRoot {
   readonly root: string;
+  /** The `firmware/sofle/` directory of the test. `place.firmwareRoot` is its parent, `firmware/`. */
   readonly firmwareRoot: string;
   readonly volumes: string;
   readonly place: Place;
@@ -2178,7 +2182,7 @@ async function withRoot(body: (t: TestRoot) => Promise<void>): Promise<void> {
     mkdirSync(volumes);
     const events: string[] = [];
     const place: Place = {
-      firmwareRoot,
+      firmwareRoot: join(root, FIRMWARE_ROOT),
       cwd: root,
       volumes,
       openTimeoutMs: TEST_TIMEOUT_MS,
@@ -2216,10 +2220,11 @@ interface FakeBuild {
  * Write a fake build: three small `.uf2` files with different bytes, and a
  * `MANIFEST.md` with the true SHA-256 values.
  *
- * @param firmwareRoot The `firmware/sofle/` directory of the test.
+ * @param firmwareRoot The `firmware/<keyboard>/` directory of the test.
  * @param name The name of the build directory.
  * @param commit The commit that the manifest names.
  * @param builtAt The `Built` value of the manifest.
+ * @param keyboard The keyboard of the build. The default is the Sofle.
  * @returns The facts of the build.
  */
 function writeFakeBuild(
@@ -2227,12 +2232,13 @@ function writeFakeBuild(
   name: string,
   commit: string = COMMIT_A,
   builtAt: string = TEST_BUILT_AT,
+  keyboard: Keyboard = SOFLE,
 ): FakeBuild {
   const dir = join(firmwareRoot, name);
   mkdirSync(dir, { recursive: true });
   const bytes = {} as Record<FirmwareName, Buffer>;
   const files: FileFact[] = [];
-  for (const image of FIRMWARE_NAMES) {
+  for (const image of firmwareNames(keyboard)) {
     const data = Buffer.concat([Buffer.from(`fake ${name} ${image} `), Buffer.from([0, 1, 2, 254, 255])]);
     bytes[image] = data;
     writeFileSync(join(dir, `${image}.uf2`), data);
@@ -2286,7 +2292,7 @@ function writeNoManifestBuild(
   const dir = join(firmwareRoot, name);
   mkdirSync(dir, { recursive: true });
   const bytes = {} as Record<FirmwareName, Buffer>;
-  for (const image of FIRMWARE_NAMES) {
+  for (const image of firmwareNames(SOFLE)) {
     const data = Buffer.concat([Buffer.from(`old ${name} ${image} `), Buffer.from([0, 1, 2, 254, 255])]);
     bytes[image] = data;
     writeFileSync(join(dir, fileNames[image]), data);
@@ -2560,7 +2566,7 @@ function writeFakeUf2Build(
   mkdirSync(dir, { recursive: true });
   const bytes = {} as Record<FirmwareName, Buffer>;
   const files: FileFact[] = [];
-  for (const image of FIRMWARE_NAMES) {
+  for (const image of firmwareNames(SOFLE)) {
     const blocks: TestBlock[] = [];
     for (let index = 0; index < (blockCounts[image] ?? TEST_IMAGE_BLOCKS[image]); index++) {
       blocks.push({
@@ -2787,40 +2793,48 @@ async function assertStopKeepsLog(t: TestRoot, stop: StopCase): Promise<number> 
  */
 async function selfTest(): Promise<void> {
   // --- parseArgs -----------------------------------------------------------
-  const flashOf = (half: Half, image: FirmwareName, firmware: string | null = null): Command => ({
+  // Each command names the keyboard, because a default keyboard is how a half
+  // of the other keyboard gets the wrong firmware. The keyboard can stand at
+  // any place on the command line, as in scripts/get-firmware.ts.
+  const flashOf = (keyboard: Keyboard, half: Half, image: FirmwareName, firmware: string | null = null): Command => ({
     kind: "flash",
+    keyboard,
     half,
     image,
     firmware,
   });
-  assert.deepEqual(parseArgs(["right"]), flashOf("right", "sofle_right"), "right selects the right file");
-  assert.deepEqual(parseArgs(["left"]), flashOf("left", "sofle_left"), "left selects the left file");
+  assert.deepEqual(parseArgs(["sofle", "right"]), flashOf(SOFLE, "right", "sofle_right"), "right selects the right file of the Sofle");
+  assert.deepEqual(parseArgs(["sofle", "left"]), flashOf(SOFLE, "left", "sofle_left"), "left selects the left file of the Sofle");
+  assert.deepEqual(parseArgs(["corne", "right"]), flashOf(CORNE, "right", "corne_right"), "right selects the right file of the Corne");
+  assert.deepEqual(parseArgs(["corne", "left"]), flashOf(CORNE, "left", "corne_left"), "left selects the left file of the Corne");
+  assert.deepEqual(parseArgs(["right", "corne"]), flashOf(CORNE, "right", "corne_right"), "the keyboard can stand after the half");
   assert.deepEqual(
-    parseArgs(["right", "--settings-reset"]),
-    flashOf("right", "settings_reset"),
+    parseArgs(["sofle", "right", "--settings-reset"]),
+    flashOf(SOFLE, "right", "settings_reset"),
     "right with --settings-reset selects the reset file",
   );
   assert.deepEqual(
-    parseArgs(["left", "--settings-reset"]),
-    flashOf("left", "settings_reset"),
+    parseArgs(["sofle", "left", "--settings-reset"]),
+    flashOf(SOFLE, "left", "settings_reset"),
     "left with --settings-reset selects the reset file",
   );
   assert.deepEqual(
-    parseArgs(["--settings-reset", "left"]),
-    flashOf("left", "settings_reset"),
-    "the options stand in any order",
+    parseArgs(["--settings-reset", "corne", "left"]),
+    flashOf(CORNE, "left", "settings_reset"),
+    "the options stand in any order, and the Corne takes the reset file too",
   );
   assert.deepEqual(
-    parseArgs(["right", "--firmware", "last-known-good"]),
-    flashOf("right", "sofle_right", "last-known-good"),
+    parseArgs(["sofle", "right", "--firmware", "last-known-good"]),
+    flashOf(SOFLE, "right", "sofle_right", "last-known-good"),
     "--firmware keeps the value as typed",
   );
   assert.deepEqual(
-    parseArgs(["--firmware", "firmware/6ff5669", "left"]),
-    flashOf("left", "sofle_left", "firmware/6ff5669"),
+    parseArgs(["--firmware", "firmware/6ff5669", "left", "sofle"]),
+    flashOf(SOFLE, "left", "sofle_left", "firmware/6ff5669"),
     "--firmware can stand before the half",
   );
-  assert.deepEqual(parseArgs(["--status"]), { kind: "status" }, "--status is a command");
+  assert.deepEqual(parseArgs(["sofle", "--status"]), { kind: "status", keyboard: SOFLE }, "--status with the Sofle is a command");
+  assert.deepEqual(parseArgs(["--status", "corne"]), { kind: "status", keyboard: CORNE }, "--status with the Corne is a command");
   assert.deepEqual(parseArgs(["--self-test"]), { kind: "self-test" }, "--self-test is a command");
 
   /** What `parseArgs` gives for a command line, or the text of its refusal, so that a refusal fails at the assertion. */
@@ -2831,110 +2845,137 @@ async function selfTest(): Promise<void> {
       return `refused: ${error instanceof Error ? error.message : String(error)}`;
     }
   };
-  assert.deepEqual(parsed(["both"]), { kind: "both", firmware: null }, "both is a command");
+  assert.deepEqual(parsed(["sofle", "both"]), { kind: "both", keyboard: SOFLE, firmware: null }, "both is a command");
+  assert.deepEqual(parsed(["corne", "both"]), { kind: "both", keyboard: CORNE, firmware: null }, "both of the Corne is a command");
   assert.deepEqual(
-    parsed(["both", "--firmware", "last-known-good"]),
-    { kind: "both", firmware: "last-known-good" },
+    parsed(["sofle", "both", "--firmware", "last-known-good"]),
+    { kind: "both", keyboard: SOFLE, firmware: "last-known-good" },
     "both keeps the --firmware value as typed",
   );
   assert.deepEqual(
-    parsed(["--firmware", "6ff5669", "both"]),
-    { kind: "both", firmware: "6ff5669" },
+    parsed(["--firmware", "6ff5669", "both", "sofle"]),
+    { kind: "both", keyboard: SOFLE, firmware: "6ff5669" },
     "--firmware can stand before both",
   );
 
   const handOf = (
+    keyboard: Keyboard,
     half: Half,
     image: FirmwareName,
     firmware: string | null = null,
     flashedAt: string | null = null,
-  ): Command => ({ kind: "already-flashed", half, image, firmware, flashedAt });
+  ): Command => ({ kind: "already-flashed", keyboard, half, image, firmware, flashedAt });
   assert.deepEqual(
-    parseArgs(["right", "--already-flashed"]),
-    handOf("right", "sofle_right"),
+    parseArgs(["sofle", "right", "--already-flashed"]),
+    handOf(SOFLE, "right", "sofle_right"),
     "--already-flashed adds a row for a flash that has no row",
   );
   assert.deepEqual(
-    parseArgs(["left", "--already-flashed", "--flashed-at", "2026-10-09"]),
-    handOf("left", "sofle_left", null, "2026-10-09"),
+    parseArgs(["corne", "right", "--already-flashed"]),
+    handOf(CORNE, "right", "corne_right"),
+    "--already-flashed of the Corne names the image of the Corne",
+  );
+  assert.deepEqual(
+    parseArgs(["sofle", "left", "--already-flashed", "--flashed-at", "2026-10-09"]),
+    handOf(SOFLE, "left", "sofle_left", null, "2026-10-09"),
     "--flashed-at takes a date",
   );
   assert.deepEqual(
-    parseArgs(["left", "--flashed-at", "2026-10-09T08:05:00Z", "--already-flashed", "--firmware", "6ff5669"]),
-    handOf("left", "sofle_left", "6ff5669", "2026-10-09T08:05:00Z"),
+    parseArgs(["sofle", "left", "--flashed-at", "2026-10-09T08:05:00Z", "--already-flashed", "--firmware", "6ff5669"]),
+    handOf(SOFLE, "left", "sofle_left", "6ff5669", "2026-10-09T08:05:00Z"),
     "--flashed-at takes a date and a time, in any order",
   );
   assert.deepEqual(
-    parseArgs(["right", "--already-flashed", "--settings-reset"]),
-    handOf("right", "settings_reset"),
+    parseArgs(["sofle", "right", "--already-flashed", "--settings-reset"]),
+    handOf(SOFLE, "right", "settings_reset"),
     "a settings reset can be a record too",
   );
 
-  assert.deepEqual(parseArgs(["--identify"]), { kind: "identify", half: null }, "--identify alone names no half");
+  assert.deepEqual(
+    parseArgs(["sofle", "--identify"]),
+    { kind: "identify", keyboard: SOFLE, half: null },
+    "--identify with the keyboard alone names no half",
+  );
+  assert.deepEqual(
+    parseArgs(["--identify", "corne"]),
+    { kind: "identify", keyboard: CORNE, half: null },
+    "--identify can name the Corne",
+  );
   for (const half of ["left", "right"] as const) {
     assert.deepEqual(
-      parseArgs([half, "--identify"]),
-      { kind: "identify", half },
+      parseArgs(["sofle", half, "--identify"]),
+      { kind: "identify", keyboard: SOFLE, half },
       `${half} before --identify names the ${half} half`,
     );
     assert.deepEqual(
-      parseArgs(["--identify", half]),
-      { kind: "identify", half },
+      parseArgs(["--identify", half, "sofle"]),
+      { kind: "identify", keyboard: SOFLE, half },
       `${half} after --identify names the ${half} half`,
     );
   }
 
   const refused: ReadonlyArray<readonly [readonly string[], RegExp, string]> = [
     [[], /usage/i, "no argument"],
-    [["--status", "right"], /--status must stand alone/, "--status with a half"],
-    [["right", "--status"], /--status must stand alone/, "--status after a half"],
+    [["right"], /names no keyboard/, "a half with no keyboard"],
+    [["both"], /names no keyboard/, "both with no keyboard"],
+    [["--status"], /names no keyboard/, "--status with no keyboard"],
+    [["--identify"], /names no keyboard/, "--identify with no keyboard"],
+    [["right", "--already-flashed"], /names no keyboard/, "--already-flashed with no keyboard"],
+    [["Sofle", "right"], /Sofle/, "a keyboard name is exact"],
+    [["lily58", "right"], /lily58/, "a keyboard that this tool does not know"],
+    [["sofle", "corne", "right"], /keyboard twice/, "two keyboards"],
+    [["sofle", "right", "sofle"], /keyboard twice/, "one keyboard twice"],
+    [["sofle", "--status", "right"], /--status must stand alone/, "--status with a half"],
+    [["sofle", "right", "--status"], /--status must stand alone/, "--status after a half"],
+    [["sofle", "--status", "--status"], /--status/, "--status twice"],
     [["--self-test", "--status"], /--self-test must stand alone/, "--self-test with --status"],
     [["--self-test", "left"], /--self-test must stand alone/, "--self-test with a half"],
-    [["left", "right"], /one half/, "two halves"],
-    [["right", "right"], /one half/, "one half twice"],
-    [["--settings-reset"], /half/, "no half"],
-    [["right", "--settings-reset", "--settings-reset"], /--settings-reset stands twice/, "--settings-reset twice"],
-    [["right", "--firmware"], /--firmware carries no value/, "--firmware with no value"],
-    [["right", "--firmware", "--settings-reset"], /--firmware carries no value/, "--firmware before an option"],
-    [["right", "--firmware", ""], /--firmware carries no value/, "--firmware with an empty value"],
-    [["right", "--firmware", "a", "--firmware", "b"], /--firmware stands twice/, "--firmware twice"],
-    [["right", "--already-flashed", "--already-flashed"], /--already-flashed stands twice/, "--already-flashed twice"],
-    [["right", "--flashed-at", "2026-10-09"], /--flashed-at needs --already-flashed/, "--flashed-at alone"],
-    [["right", "--already-flashed", "--flashed-at"], /--flashed-at carries no value/, "--flashed-at with no value"],
+    [["sofle", "--self-test"], /--self-test must stand alone/, "--self-test with a keyboard"],
+    [["sofle", "left", "right"], /one half/, "two halves"],
+    [["sofle", "right", "right"], /one half/, "one half twice"],
+    [["sofle", "--settings-reset"], /half/, "no half"],
+    [["sofle", "right", "--settings-reset", "--settings-reset"], /--settings-reset stands twice/, "--settings-reset twice"],
+    [["sofle", "right", "--firmware"], /--firmware carries no value/, "--firmware with no value"],
+    [["sofle", "right", "--firmware", "--settings-reset"], /--firmware carries no value/, "--firmware before an option"],
+    [["sofle", "right", "--firmware", ""], /--firmware carries no value/, "--firmware with an empty value"],
+    [["sofle", "right", "--firmware", "a", "--firmware", "b"], /--firmware stands twice/, "--firmware twice"],
+    [["sofle", "right", "--already-flashed", "--already-flashed"], /--already-flashed stands twice/, "--already-flashed twice"],
+    [["sofle", "right", "--flashed-at", "2026-10-09"], /--flashed-at needs --already-flashed/, "--flashed-at alone"],
+    [["sofle", "right", "--already-flashed", "--flashed-at"], /--flashed-at carries no value/, "--flashed-at with no value"],
     [
-      ["right", "--already-flashed", "--flashed-at", "2026-10-09", "--flashed-at", "2026-10-08"],
+      ["sofle", "right", "--already-flashed", "--flashed-at", "2026-10-09", "--flashed-at", "2026-10-08"],
       /--flashed-at stands twice/,
       "--flashed-at twice",
     ],
-    [["right", "--already-flashed", "--flashed-at", "yesterday"], /yesterday/, "a time in words"],
-    [["right", "--already-flashed", "--flashed-at", "2026-02-30"], /2026-02-30/, "a day that does not exist"],
-    [["right", "--already-flashed", "--flashed-at", "2026-13-01"], /2026-13-01/, "a month that does not exist"],
-    [["right", "--already-flashed", "--flashed-at", "2026-10-09T25:00:00Z"], /25:00:00/, "an hour that does not exist"],
-    [["right", "--already-flashed", "--flashed-at", "2026-10-09T10:00:00"], /10:00:00/, "a time with no Z"],
-    [["right", "--already-flashed", "--flashed-at", "2026-10-09T10:00:00+02:00"], /\+02:00/, "a local time"],
-    [["--identify", "--identify"], /--identify stands twice/, "--identify twice"],
-    [["--identify", "--settings-reset"], /--identify cannot stand with --settings-reset/, "--identify with --settings-reset"],
-    [["--identify", "--firmware", "x"], /--identify cannot stand with --firmware/, "--identify with --firmware"],
-    [["--identify", "--already-flashed"], /--identify cannot stand with --already-flashed/, "--identify with --already-flashed"],
+    [["sofle", "right", "--already-flashed", "--flashed-at", "yesterday"], /yesterday/, "a time in words"],
+    [["sofle", "right", "--already-flashed", "--flashed-at", "2026-02-30"], /2026-02-30/, "a day that does not exist"],
+    [["sofle", "right", "--already-flashed", "--flashed-at", "2026-13-01"], /2026-13-01/, "a month that does not exist"],
+    [["sofle", "right", "--already-flashed", "--flashed-at", "2026-10-09T25:00:00Z"], /25:00:00/, "an hour that does not exist"],
+    [["sofle", "right", "--already-flashed", "--flashed-at", "2026-10-09T10:00:00"], /10:00:00/, "a time with no Z"],
+    [["sofle", "right", "--already-flashed", "--flashed-at", "2026-10-09T10:00:00+02:00"], /\+02:00/, "a local time"],
+    [["sofle", "--identify", "--identify"], /--identify stands twice/, "--identify twice"],
+    [["sofle", "--identify", "--settings-reset"], /--identify cannot stand with --settings-reset/, "--identify with --settings-reset"],
+    [["sofle", "--identify", "--firmware", "x"], /--identify cannot stand with --firmware/, "--identify with --firmware"],
+    [["sofle", "--identify", "--already-flashed"], /--identify cannot stand with --already-flashed/, "--identify with --already-flashed"],
     [
-      ["--identify", "--flashed-at", "2026-10-09"],
+      ["sofle", "--identify", "--flashed-at", "2026-10-09"],
       /--identify cannot stand with --flashed-at/,
       "--identify with --flashed-at",
     ],
-    [["--identify", "--status"], /--status must stand alone/, "--identify with --status"],
-    [["--status", "--identify"], /--status must stand alone/, "--status before --identify"],
+    [["sofle", "--identify", "--status"], /--status must stand alone/, "--identify with --status"],
+    [["sofle", "--status", "--identify"], /--status must stand alone/, "--status before --identify"],
     [["--identify", "--self-test"], /--self-test must stand alone/, "--identify with --self-test"],
-    [["left", "right", "--identify"], /one half/, "--identify with two halves"],
-    [["bogus"], /bogus/, "an unknown word"],
-    [["right", "--bogus"], /--bogus/, "an unknown option"],
-    [["both", "left"], /one half/, "both and left"],
-    [["right", "both"], /one half/, "right and both"],
-    [["both", "both"], /one half/, "both twice"],
-    [["both", "--settings-reset"], /--settings-reset cannot stand with both/, "both with --settings-reset"],
-    [["--settings-reset", "both"], /--settings-reset cannot stand with both/, "--settings-reset before both"],
-    [["both", "--already-flashed"], /--already-flashed cannot stand with both/, "both with --already-flashed"],
-    [["--identify", "both"], /--identify cannot stand with both[^]*one half/, "--identify with both"],
-    [["both", "--identify"], /--identify cannot stand with both[^]*one half/, "both before --identify"],
+    [["sofle", "left", "right", "--identify"], /one half/, "--identify with two halves"],
+    [["sofle", "bogus"], /bogus/, "an unknown word"],
+    [["sofle", "right", "--bogus"], /--bogus/, "an unknown option"],
+    [["sofle", "both", "left"], /one half/, "both and left"],
+    [["sofle", "right", "both"], /one half/, "right and both"],
+    [["sofle", "both", "both"], /one half/, "both twice"],
+    [["sofle", "both", "--settings-reset"], /--settings-reset cannot stand with both/, "both with --settings-reset"],
+    [["sofle", "--settings-reset", "both"], /--settings-reset cannot stand with both/, "--settings-reset before both"],
+    [["sofle", "both", "--already-flashed"], /--already-flashed cannot stand with both/, "both with --already-flashed"],
+    [["sofle", "--identify", "both"], /--identify cannot stand with both[^]*one half/, "--identify with both"],
+    [["sofle", "both", "--identify"], /--identify cannot stand with both[^]*one half/, "both before --identify"],
   ];
   for (const [args, message, label] of refused) {
     assert.throws(() => parseArgs(args), message, `parseArgs refuses ${label}`);
@@ -2943,24 +2984,29 @@ async function selfTest(): Promise<void> {
   // --- flash: the right half -------------------------------------------------
   // The log does not exist before the flash. The script creates it with the
   // exact header, and it adds one row. These literals are copies on purpose:
-  // the test must not read the constants of the code that it tests.
-  const logHeader = [
-    "# The flash log of the wireless Sofle",
-    "",
-    "`scripts/flash.ts` writes this file. Each row is one flash of one half. The",
-    "tool adds each row at the end of the table, and it never changes a row. The",
-    "last row of a half records the firmware that the half runs now. A row is a",
-    "record, not a proof. To read the firmware from the half itself, run",
-    "`./scripts/flash.ts left --identify` or `./scripts/flash.ts right --identify`.",
-    "",
-    "Run `./scripts/flash.ts --status` to see the last row of each half. The tool",
-    "writes a row with the source `tool` when it flashes the half. It writes a row",
-    "with the source `by hand` later, when a person runs `--already-flashed`.",
-    "",
-    "| Time (UTC) | Half | Image | Firmware directory | Commit | SHA-256 | Source |",
-    "| --- | --- | --- | --- | --- | --- | --- |",
-    "",
-  ].join("\n");
+  // the test must not read the constants of the code that it tests. Each
+  // keyboard has its own log, and the header names the keyboard and its
+  // commands.
+  const logHeaderOf = (word: string, name: string): string =>
+    [
+      `# The flash log of the wireless ${name}`,
+      "",
+      "`scripts/flash.ts` writes this file. Each row is one flash of one half. The",
+      "tool adds each row at the end of the table, and it never changes a row. The",
+      "last row of a half records the firmware that the half runs now. A row is a",
+      "record, not a proof. To read the firmware from the half itself, run",
+      `\`./scripts/flash.ts ${word} left --identify\` or \`./scripts/flash.ts ${word} right --identify\`.`,
+      "",
+      `Run \`./scripts/flash.ts ${word} --status\` to see the last row of each half. The`,
+      "tool writes a row with the source `tool` when it flashes the half. It writes a",
+      "row with the source `by hand` later, when a person runs `--already-flashed`.",
+      "",
+      "| Time (UTC) | Half | Image | Firmware directory | Commit | SHA-256 | Source |",
+      "| --- | --- | --- | --- | --- | --- | --- |",
+      "",
+    ].join("\n");
+  const logHeader = logHeaderOf("sofle", "Sofle");
+  const corneLogHeader = logHeaderOf("corne", "Corne");
   await withRoot(async (t) => {
     const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
     pointLatest(t.firmwareRoot, build.name);
@@ -2969,7 +3015,7 @@ async function selfTest(): Promise<void> {
       const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
       assert.equal(existsSync(logPath), false, "the log does not exist before the flash");
 
-      const row = await flash({ kind: "flash", half: "right", image: "sofle_right", firmware: null }, t.place);
+      const row = await flash({ kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null }, t.place);
 
       const sha = shaOf(build.bytes.sofle_right);
       assert.deepEqual(
@@ -2999,6 +3045,52 @@ async function selfTest(): Promise<void> {
     }
   });
 
+  // --- flash: a half of the Corne uses the files and the log of the Corne -----
+  await withRoot(async (t) => {
+    const corneRoot = join(t.root, "firmware", "corne");
+    const sofleBuild = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    pointLatest(t.firmwareRoot, sofleBuild.name);
+    const build = writeFakeBuild(corneRoot, "2026-11-19-a328685", COMMIT_B, TEST_BUILT_AT, CORNE);
+    pointLatest(corneRoot, build.name);
+    const half = simulateHalf(join(t.volumes, DRIVE_PREFIX), { openAfterMs: 20, closes: true });
+    try {
+      const done = await run(["corne", "right"], t.place);
+      assert.deepEqual(done.err, [], "a flash of the Corne prints nothing to standard error");
+      assert.equal(done.exitCode, 0, "a flash of the Corne exits 0");
+      const got = half.received();
+      assert.ok(got !== null, "a file arrived on the drive of the Corne half");
+      assert.equal(got.name, "corne_right.uf2", "the right half of the Corne gets the right file of the Corne");
+      assert.ok(got.bytes.equals(build.bytes.corne_right), "the bytes come from firmware/corne/latest, not from firmware/sofle/latest");
+      const sha = shaOf(build.bytes.corne_right);
+      assert.equal(
+        readFileSync(join(corneRoot, FLASH_LOG_FILE), "utf8"),
+        `${corneLogHeader}| ${TEST_NOW} | right | \`corne_right\` | \`2026-11-19-a328685\` | \`${COMMIT_B}\` | \`${sha}\` | tool |\n`,
+        "the log of the Corne holds the header of the Corne and one row",
+      );
+      assert.equal(existsSync(join(t.firmwareRoot, FLASH_LOG_FILE)), false, "a flash of the Corne writes no row to the log of the Sofle");
+      assert.equal(done.out.at(-1), `  log        ${join(corneRoot, FLASH_LOG_FILE)}`, "the description names the log of the Corne");
+
+      const record = await run(["corne", "left", "--already-flashed"], t.place);
+      assert.equal(record.exitCode, 0, `a record of the Corne exits 0: ${record.err.join("\n")}`);
+      const rows = parseFlashLog(CORNE, readFileSync(join(corneRoot, FLASH_LOG_FILE), "utf8"));
+      assert.deepEqual(
+        rows.map((row) => [row.half, row.image, row.source]),
+        [
+          ["right", "corne_right", "tool"],
+          ["left", "corne_left", "by hand"],
+        ],
+        "a record of the Corne adds the row of the left image of the Corne to the log of the Corne",
+      );
+      assert.equal(existsSync(join(t.firmwareRoot, FLASH_LOG_FILE)), false, "a record of the Corne writes no row to the log of the Sofle");
+
+      const stopped = await run(["corne", "right", "--firmware", "2026-10-09-8b50040"], t.place);
+      assert.equal(stopped.exitCode, 2, "a build of the Sofle is no build of the Corne");
+      assert.match(stopped.err.join("\n"), /firmware\/corne/, "the stop names the directory of the Corne");
+    } finally {
+      half.stop();
+    }
+  });
+
   // --- flash: the left half, a settings reset, and a second row --------------
   await withRoot(async (t) => {
     const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
@@ -3009,7 +3101,7 @@ async function selfTest(): Promise<void> {
     const leftHalf = simulateHalf(drive, { openAfterMs: 10, closes: true });
     let afterFirst: string;
     try {
-      const row = await flash({ kind: "flash", half: "left", image: "sofle_left", firmware: null }, t.place);
+      const row = await flash({ kind: "flash", keyboard: SOFLE, half: "left", image: "sofle_left", firmware: null }, t.place);
       assert.equal(row.half, "left", "the row names the left half");
       assert.equal(row.image, "sofle_left", "the left half gets the left image");
       assert.equal(row.sha256, shaOf(build.bytes.sofle_left), "the row holds the SHA-256 of the left file");
@@ -3023,7 +3115,7 @@ async function selfTest(): Promise<void> {
 
     const resetHalf = simulateHalf(drive, { openAfterMs: 10, closes: true });
     try {
-      const row = await flash({ kind: "flash", half: "right", image: "settings_reset", firmware: null }, t.place);
+      const row = await flash({ kind: "flash", keyboard: SOFLE, half: "right", image: "settings_reset", firmware: null }, t.place);
       assert.equal(row.half, "right", "the reset row names the right half");
       assert.equal(row.image, "settings_reset", "the reset row has the image settings_reset");
       const got = resetHalf.received();
@@ -3054,7 +3146,7 @@ async function selfTest(): Promise<void> {
     const flashFrom = async (firmware: string): Promise<{ row: FlashRow; bytes: Buffer }> => {
       const half = simulateHalf(join(t.volumes, DRIVE_PREFIX), { openAfterMs: 5, closes: true });
       try {
-        const row = await flash({ kind: "flash", half: "right", image: "sofle_right", firmware }, t.place);
+        const row = await flash({ kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware }, t.place);
         const got = half.received();
         assert.ok(got !== null, `a file arrived for --firmware ${firmware}`);
         return { row, bytes: got.bytes };
@@ -3097,7 +3189,7 @@ async function selfTest(): Promise<void> {
     ];
     for (const [firmware, message, label] of stops) {
       await assert.rejects(
-        flash({ kind: "flash", half: "right", image: "sofle_right", firmware }, t.place),
+        flash({ kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware }, t.place),
         message,
         `--firmware stops for ${label}`,
       );
@@ -3118,7 +3210,7 @@ async function selfTest(): Promise<void> {
       });
       try {
         const image = half === "left" ? "sofle_left" : "sofle_right";
-        await flash({ kind: "flash", half, image, firmware: null }, place);
+        await flash({ kind: "flash", keyboard: SOFLE, half, image, firmware: null }, place);
         const waitLine = `waiting up to 0.7 s for the NICENANO drive of the ${half} half. Double-tap the reset button of the ${half} half.`;
         assert.equal(t.events[0], waitLine, `${half} half: the first line is the wait line`);
         assert.ok(
@@ -3137,7 +3229,7 @@ async function selfTest(): Promise<void> {
     pointLatest(t.firmwareRoot, build.name);
     const place: Place = { ...t.place, openTimeoutMs: 500, tickMs: 100 };
     await assert.rejects(
-      flash({ kind: "flash", half: "right", image: "sofle_right", firmware: null }, place),
+      flash({ kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null }, place),
       /no drive that starts with NICENANO appeared/,
       "no drive: the flash stops",
     );
@@ -3164,7 +3256,7 @@ async function selfTest(): Promise<void> {
       onOpen: () => t.events.push("<the drive opened>"),
     });
     try {
-      await flash({ kind: "flash", half: "right", image: "sofle_right", firmware: null }, place);
+      await flash({ kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null }, place);
       const marker = t.events.indexOf("<the drive opened>");
       assert.ok(marker > 0, "the drive opened during the flash");
       const tickLines = (lines: readonly string[]): string[] => lines.filter((line) => line.startsWith("still waiting"));
@@ -3192,7 +3284,7 @@ async function selfTest(): Promise<void> {
       onClose: () => t.events.push("<the drive closed>"),
     });
     try {
-      await flash({ kind: "flash", half: "right", image: "sofle_right", firmware: null }, t.place);
+      await flash({ kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null }, t.place);
       assert.deepEqual(
         t.events,
         [
@@ -3215,7 +3307,7 @@ async function selfTest(): Promise<void> {
     const simulated = simulateHalf(join(t.volumes, DRIVE_PREFIX), { openAfterMs: 20, closes: false });
     try {
       await assert.rejects(
-        flash({ kind: "flash", half: "right", image: "sofle_right", firmware: null }, t.place),
+        flash({ kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null }, t.place),
         /did not close/,
         "a drive that does not close stops the flash",
       );
@@ -3243,7 +3335,7 @@ async function selfTest(): Promise<void> {
     const halves = simulateBoth(t);
     try {
       assert.equal(existsSync(logPath), false, "the log does not exist before both");
-      const done = await run(["both"], quiet);
+      const done = await run(["sofle", "both"], quiet);
       assert.equal(done.exitCode, 0, "both exits 0");
       assert.deepEqual(done.err, [], "both prints nothing to standard error");
       const leftGot = halves.left.received();
@@ -3291,9 +3383,9 @@ async function selfTest(): Promise<void> {
     pointLatest(t.firmwareRoot, latest.name);
     const halves = simulateBoth(t);
     try {
-      const done = await run(["both", "--firmware", older.name], t.place);
+      const done = await run(["sofle", "both", "--firmware", older.name], t.place);
       assert.equal(done.exitCode, 0, "both with --firmware exits 0");
-      const rows = parseFlashLog(readFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), "utf8"));
+      const rows = parseFlashLog(SOFLE, readFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), "utf8"));
       assert.deepEqual(
         rows.map((row) => row.directory),
         [older.name, older.name],
@@ -3314,10 +3406,10 @@ async function selfTest(): Promise<void> {
     pointLatest(t.firmwareRoot, first.name);
     const halves = simulateBoth(t, { onLeftClose: () => pointLatest(t.firmwareRoot, second.name) });
     try {
-      const done = await run(["both"], t.place);
+      const done = await run(["sofle", "both"], t.place);
       assert.equal(done.exitCode, 0, "both exits 0 when latest moves between the halves");
       assert.ok(halves.right()?.received()?.bytes.equals(first.bytes.sofle_right), "the right half gets the file of the first build");
-      const rows = parseFlashLog(readFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), "utf8"));
+      const rows = parseFlashLog(SOFLE, readFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), "utf8"));
       assert.deepEqual(
         rows.map((row) => row.directory),
         [first.name, first.name],
@@ -3336,7 +3428,7 @@ async function selfTest(): Promise<void> {
       const drive = join(t.volumes, DRIVE_PREFIX);
       const half = simulateHalf(drive, { openAfterMs: 5, closes: true });
       try {
-        const done = await run(["both", option], t.place);
+        const done = await run(["sofle", "both", option], t.place);
         assert.equal(done.exitCode, 2, `both with ${option} exits 2`);
         assert.deepEqual(done.out, [], `both with ${option} prints nothing to standard output`);
         assert.match(done.err.join("\n"), new RegExp(`${option} cannot stand with both`), `both with ${option} says why`);
@@ -3386,20 +3478,20 @@ async function selfTest(): Promise<void> {
 
   const rowsText = (rows: readonly FlashRow[]): string => rows.map((row) => `${renderRow(row)}\n`).join("");
   const threeRows = [rowTool, rowHand, rowReset];
-  assert.deepEqual(parseFlashLog(logHeader + rowsText(threeRows)), threeRows, "the log makes the round trip");
-  assert.deepEqual(parseFlashLog(logHeader), [], "a log with no row holds no rows");
+  assert.deepEqual(parseFlashLog(SOFLE, logHeader + rowsText(threeRows)), threeRows, "the log makes the round trip");
+  assert.deepEqual(parseFlashLog(SOFLE, logHeader), [], "a log with no row holds no rows");
   assert.deepEqual(
-    parseFlashLog(`${logHeader}${rowsText(threeRows)}\n\n`),
+    parseFlashLog(SOFLE, `${logHeader}${rowsText(threeRows)}\n\n`),
     threeRows,
     "empty lines at the end are legal",
   );
   assert.deepEqual(
-    parseFlashLog(`Free text.\n\n${logHeader}${rowsText([rowHand])}`),
+    parseFlashLog(SOFLE, `Free text.\n\n${logHeader}${rowsText([rowHand])}`),
     [rowHand],
     "free text can stand before the header",
   );
   assert.deepEqual(
-    parseFlashLog(logHeader + rowsText([rowHand]).trimEnd()),
+    parseFlashLog(SOFLE, logHeader + rowsText([rowHand]).trimEnd()),
     [rowHand],
     "the last row needs no newline",
   );
@@ -3439,13 +3531,34 @@ async function selfTest(): Promise<void> {
   ];
   for (const [rest, line, label] of refusedLogs) {
     assert.throws(
-      () => parseFlashLog(logHeader + rest),
+      () => parseFlashLog(SOFLE, logHeader + rest),
       (error: unknown) => error instanceof Error && error.message.includes(`line ${line}:`),
       `parseFlashLog refuses ${label}, and names line ${line}`,
     );
   }
+
+  // Each keyboard has its own log. A row of the other keyboard in a log is a
+  // log that the tool cannot trust, and settings_reset stands in both logs.
+  const corneRows: FlashRow[] = [
+    { ...rowTool, image: "corne_right" },
+    { ...rowHand, image: "corne_left" },
+    rowReset,
+  ];
+  assert.deepEqual(parseFlashLog(CORNE, corneLogHeader + rowsText(corneRows)), corneRows, "the log of the Corne makes the round trip");
+  const wrongKeyboard: ReadonlyArray<readonly [Keyboard, string, string, string]> = [
+    [CORNE, corneLogHeader + rowsText([rowTool]), "sofle_right", "a row of the Sofle in the log of the Corne"],
+    [SOFLE, logHeader + rowsText([{ ...rowTool, image: "corne_right" }]), "corne_right", "a row of the Corne in the log of the Sofle"],
+    [CORNE, corneLogHeader + rowsText([{ ...rowTool, image: "corne_left" }]), "corne_left", "the left image of the Corne on the right half"],
+  ];
+  for (const [keyboard, text, image, label] of wrongKeyboard) {
+    assert.throws(
+      () => parseFlashLog(keyboard, text),
+      (error: unknown) => error instanceof Error && error.message.includes(`line ${firstRow}:`) && error.message.includes(image),
+      `parseFlashLog refuses ${label}, and names the line and the image`,
+    );
+  }
   assert.throws(
-    () => parseFlashLog(logHeader + `${good}\n${renderRow({ ...rowTool, time: "2026-10-09T20:00:00Z" })}\n`),
+    () => parseFlashLog(SOFLE, logHeader + `${good}\n${renderRow({ ...rowTool, time: "2026-10-09T20:00:00Z" })}\n`),
     (error: unknown) =>
       error instanceof Error &&
       /earlier than the row of the right half on line 15/.test(error.message) &&
@@ -3460,7 +3573,7 @@ async function selfTest(): Promise<void> {
     { ...rowTool, time: "2026-10-09T08:00:00Z" },
   ];
   assert.throws(
-    () => parseFlashLog(logHeader + rowsText(hiddenOrder)),
+    () => parseFlashLog(SOFLE, logHeader + rowsText(hiddenOrder)),
     (error: unknown) =>
       error instanceof Error &&
       error.message.includes(`line ${firstRow + 2}:`) &&
@@ -3470,7 +3583,7 @@ async function selfTest(): Promise<void> {
   );
   const otherHalfEarlier = [rowTool, { ...rowReset, time: "2026-10-09T01:00:00Z" }];
   assert.deepEqual(
-    parseFlashLog(logHeader + rowsText(otherHalfEarlier)),
+    parseFlashLog(SOFLE, logHeader + rowsText(otherHalfEarlier)),
     otherHalfEarlier,
     "a row of the other half that is earlier is legal",
   );
@@ -3483,19 +3596,19 @@ async function selfTest(): Promise<void> {
       { ...rowTool, time: second },
     ];
     assert.deepEqual(
-      parseFlashLog(logHeader + rowsText(sameDay)),
+      parseFlashLog(SOFLE, logHeader + rowsText(sameDay)),
       sameDay,
       `an equal date is legal when one side is a date only (${first} then ${second})`,
     );
   }
-  assert.throws(() => parseFlashLog("Free text only.\n"), /header/, "a text with no header is no log");
+  assert.throws(() => parseFlashLog(SOFLE, "Free text only.\n"), /header/, "a text with no header is no log");
   assert.throws(
-    () => parseFlashLog(`${LOG_TABLE_HEADER}\nnot a delimiter\n${LOG_TABLE_DELIMITER}\n`),
+    () => parseFlashLog(SOFLE, `${LOG_TABLE_HEADER}\nnot a delimiter\n${LOG_TABLE_DELIMITER}\n`),
     /line 2:/,
     "the delimiter must stand on the line after the header",
   );
   assert.throws(
-    () => parseFlashLog(`${LOG_TABLE_HEADER}\n${LOG_TABLE_DELIMITER}\n${LOG_TABLE_HEADER}\n`),
+    () => parseFlashLog(SOFLE, `${LOG_TABLE_HEADER}\n${LOG_TABLE_DELIMITER}\n${LOG_TABLE_HEADER}\n`),
     /line 3:/,
     "a second header fails also when no row stands between",
   );
@@ -3510,7 +3623,7 @@ async function selfTest(): Promise<void> {
     const half = simulateHalf(join(t.volumes, DRIVE_PREFIX), { openAfterMs: 5, closes: true });
     try {
       await assert.rejects(
-        flash({ kind: "flash", half: "right", image: "sofle_right", firmware: null }, t.place),
+        flash({ kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null }, t.place),
         /line 15:/,
         "a log that does not parse stops the flash, and the message names the line",
       );
@@ -3532,7 +3645,7 @@ async function selfTest(): Promise<void> {
     const half = simulateHalf(drive, { openAfterMs: 5, closes: true });
     try {
       await assert.rejects(
-        flash({ kind: "flash", half: "right", image: "sofle_right", firmware: null }, t.place),
+        flash({ kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null }, t.place),
         /2026-10-09T20:15:03Z.*earlier than the last row of the right half.*2026-10-09T21:00:00Z/s,
         "a clock earlier than the last row of the half stops the flash",
       );
@@ -3544,9 +3657,9 @@ async function selfTest(): Promise<void> {
     }
     const leftHalf = simulateHalf(drive, { openAfterMs: 5, closes: true });
     try {
-      const row = await flash({ kind: "flash", half: "left", image: "sofle_left", firmware: null }, t.place);
+      const row = await flash({ kind: "flash", keyboard: SOFLE, half: "left", image: "sofle_left", firmware: null }, t.place);
       assert.equal(row.half, "left", "a row of the other half never blocks the flash");
-      assert.equal(parseFlashLog(readFileSync(logPath, "utf8")).length, 2, "the log with the new row still parses");
+      assert.equal(parseFlashLog(SOFLE, readFileSync(logPath, "utf8")).length, 2, "the log with the new row still parses");
     } finally {
       leftHalf.stop();
     }
@@ -3560,7 +3673,7 @@ async function selfTest(): Promise<void> {
     // The file changes after the manifest was written.
     writeFileSync(join(build.dir, "sofle_right.uf2"), Buffer.from("not the bytes of the manifest"));
     await assertStopKeepsLog(t, {
-      command: { kind: "flash", half: "right", image: "sofle_right", firmware: null },
+      command: { kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null },
       message: /does not agree with its manifest.*unknown origin/s,
       half: { openAfterMs: 5, closes: true },
       beforeCopy: true,
@@ -3574,7 +3687,7 @@ async function selfTest(): Promise<void> {
     const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
     pointLatest(t.firmwareRoot, build.name);
     // Rewrite the manifest with a flash table that holds no row for sofle_right.
-    const kept: FileFact[] = FIRMWARE_NAMES.filter((name) => name !== "sofle_right").map((name) => ({
+    const kept: FileFact[] = firmwareNames(SOFLE).filter((name) => name !== "sofle_right").map((name) => ({
       name,
       original: `${name}-nice_nano@2.0.0__zmk-zmk.uf2`,
       bytes: build.bytes[name].length,
@@ -3584,7 +3697,7 @@ async function selfTest(): Promise<void> {
     const manifest = parseManifest(readFileSync(manifestPath, "utf8"));
     writeFileSync(manifestPath, renderManifest({ ...manifest, files: kept }));
     await assertStopKeepsLog(t, {
-      command: { kind: "flash", half: "right", image: "sofle_right", firmware: null },
+      command: { kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null },
       message: /no row for sofle_right/,
       half: { openAfterMs: 5, closes: true },
       beforeCopy: true,
@@ -3597,7 +3710,7 @@ async function selfTest(): Promise<void> {
   // A stop after the left half took its file leaves the halves on different
   // builds. Thus a fault in the right file must stop the run before the copy
   // to the left half, and no line may tell the person to connect a half.
-  const bothCommand: BothCommand = { kind: "both", firmware: null };
+  const bothCommand: BothCommand = { kind: "both", keyboard: SOFLE, firmware: null };
   await withRoot(async (t) => {
     const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
     pointLatest(t.firmwareRoot, build.name);
@@ -3618,7 +3731,7 @@ async function selfTest(): Promise<void> {
     const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
     pointLatest(t.firmwareRoot, build.name);
     // Rewrite the manifest with a flash table that holds no row for sofle_right.
-    const kept: FileFact[] = FIRMWARE_NAMES.filter((name) => name !== "sofle_right").map((name) => ({
+    const kept: FileFact[] = firmwareNames(SOFLE).filter((name) => name !== "sofle_right").map((name) => ({
       name,
       original: `${name}-nice_nano@2.0.0__zmk-zmk.uf2`,
       bytes: build.bytes[name].length,
@@ -3665,7 +3778,7 @@ async function selfTest(): Promise<void> {
     const drive = join(t.volumes, DRIVE_PREFIX);
     const half = simulateHalf(drive, { openAfterMs: 5, closes: true });
     try {
-      const done = await run(["both"], t.place);
+      const done = await run(["sofle", "both"], t.place);
       assert.equal(done.exitCode, 2, "both with a clock before the last right row exits 2");
       assert.match(
         done.err.join("\n"),
@@ -3689,7 +3802,7 @@ async function selfTest(): Promise<void> {
   const stopRightRow = (build: FakeBuild): string =>
     `| ${TEST_NOW} | right | \`sofle_right\` | \`2026-10-09-8b50040\` | \`${COMMIT_A}\` | \`${shaOf(build.bytes.sofle_right)}\` | tool |\n`;
   const noteRightNotFlashed =
-    "The left half runs 2026-10-09-8b50040 now, and the right half does not. To finish the work, flash the right half:\n./scripts/flash.ts right --firmware 2026-10-09-8b50040";
+    "The left half runs 2026-10-09-8b50040 now, and the right half does not. To finish the work, flash the right half:\n./scripts/flash.ts sofle right --firmware 2026-10-09-8b50040";
 
   // (a) The right drive never opens. The command of the note finishes the work.
   for (const before of [null, oneRowLog] as const) {
@@ -3701,7 +3814,7 @@ async function selfTest(): Promise<void> {
       if (before !== null) writeFileSync(logPath, before);
       const halves = simulateBoth(t, { startRight: false });
       try {
-        const stopped = await run(["both"], t.place);
+        const stopped = await run(["sofle", "both"], t.place);
         const text = stopped.err.join("\n");
         assert.equal(stopped.exitCode, 2, `${label}: exit code 2`);
         assert.deepEqual(stopped.out, [], `${label}: nothing on stdout`);
@@ -3713,7 +3826,7 @@ async function selfTest(): Promise<void> {
           `${label}: the log holds the old text and the row of the left half`,
         );
         const command = text.split("\n").at(-1) ?? "";
-        assert.equal(command, "./scripts/flash.ts right --firmware 2026-10-09-8b50040", `${label}: the last line of the message is the command`);
+        assert.equal(command, "./scripts/flash.ts sofle right --firmware 2026-10-09-8b50040", `${label}: the last line of the message is the command`);
 
         // The command finishes the work while the right half stands on the drive.
         const right = simulateHalf(join(t.volumes, DRIVE_PREFIX), { openAfterMs: 5, closes: true });
@@ -3742,7 +3855,7 @@ async function selfTest(): Promise<void> {
     const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
     const halves = simulateBoth(t, { rightCloses: false });
     try {
-      const stopped = await run(["both"], t.place);
+      const stopped = await run(["sofle", "both"], t.place);
       const text = stopped.err.join("\n");
       assert.equal(stopped.exitCode, 2, "the right drive does not close: exit code 2");
       assert.ok(text.includes("did not close"), `the right drive does not close: the message keeps the stop: ${text}`);
@@ -3773,13 +3886,13 @@ async function selfTest(): Promise<void> {
       },
     });
     try {
-      const stopped = await run(["both"], t.place);
+      const stopped = await run(["sofle", "both"], t.place);
       const text = stopped.err.join("\n");
       assert.equal(stopped.exitCode, 2, "the copy to the right drive fails: exit code 2");
       assert.ok(/the copy to .* failed/.test(text), `the copy to the right drive fails: the message keeps the stop: ${text}`);
       assert.ok(
         text.includes(
-          "The left half runs 2026-10-09-8b50040 now. If the tests of the right half fail, flash the right half again:\n./scripts/flash.ts right --firmware 2026-10-09-8b50040",
+          "The left half runs 2026-10-09-8b50040 now. If the tests of the right half fail, flash the right half again:\n./scripts/flash.ts sofle right --firmware 2026-10-09-8b50040",
         ),
         `the copy to the right drive fails: the message holds the note: ${text}`,
       );
@@ -3802,12 +3915,12 @@ async function selfTest(): Promise<void> {
       },
     });
     try {
-      const stopped = await run(["both"], t.place);
+      const stopped = await run(["sofle", "both"], t.place);
       const text = stopped.err.join("\n");
       assert.equal(stopped.exitCode, 2, "the row of the right half fails: exit code 2");
       assert.ok(text.includes("the half took sofle_right.uf2"), `the row of the right half fails: the message keeps the stop: ${text}`);
       assert.ok(
-        text.includes("./scripts/flash.ts right --already-flashed --firmware 2026-10-09-8b50040 --flashed-at 2026-10-09T20:15:03Z"),
+        text.includes("./scripts/flash.ts sofle right --already-flashed --firmware 2026-10-09-8b50040 --flashed-at 2026-10-09T20:15:03Z"),
         `the row of the right half fails: the message keeps the command of the row: ${text}`,
       );
       assert.ok(text.endsWith("\nBoth halves run 2026-10-09-8b50040 now."), `the row of the right half fails: the message ends with the note: ${text}`);
@@ -3822,7 +3935,7 @@ async function selfTest(): Promise<void> {
     const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
     pointLatest(t.firmwareRoot, build.name);
     const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
-    const stopped = await run(["both"], t.place);
+    const stopped = await run(["sofle", "both"], t.place);
     assert.equal(stopped.exitCode, 2, "the left drive never opens: exit code 2");
     assert.deepEqual(
       stopped.err,
@@ -3847,11 +3960,11 @@ async function selfTest(): Promise<void> {
       },
     });
     try {
-      const stopped = await run(["both"], t.place);
+      const stopped = await run(["sofle", "both"], t.place);
       const text = stopped.err.join("\n");
       assert.equal(stopped.exitCode, 2, "the row of the left half fails: exit code 2");
       assert.ok(
-        text.includes("./scripts/flash.ts left --already-flashed --firmware 2026-10-09-8b50040 --flashed-at 2026-10-09T20:15:03Z"),
+        text.includes("./scripts/flash.ts sofle left --already-flashed --firmware 2026-10-09-8b50040 --flashed-at 2026-10-09T20:15:03Z"),
         `the row of the left half fails: the message keeps the command of the row: ${text}`,
       );
       assert.ok(text.includes(noteRightNotFlashed), `the row of the left half fails: the message holds the note: ${text}`);
@@ -3874,13 +3987,13 @@ async function selfTest(): Promise<void> {
     // A directory stands where the left file must go. No simulated half: its poller would crash on it.
     mkdirSync(join(drive, "sofle_left.uf2"), { recursive: true });
     writeFileSync(join(drive, UF2_INFO_FILE), "UF2 Bootloader\n");
-    const stopped = await run(["both"], t.place);
+    const stopped = await run(["sofle", "both"], t.place);
     const text = stopped.err.join("\n");
     assert.equal(stopped.exitCode, 2, "the copy to the left drive fails: exit code 2");
     assert.ok(/the copy to .* failed/.test(text), `the copy to the left drive fails: the message keeps the stop: ${text}`);
     assert.ok(
       text.includes(
-        "The right half does not run 2026-10-09-8b50040. When the left half runs 2026-10-09-8b50040, flash the right half:\n./scripts/flash.ts right --firmware 2026-10-09-8b50040",
+        "The right half does not run 2026-10-09-8b50040. When the left half runs 2026-10-09-8b50040, flash the right half:\n./scripts/flash.ts sofle right --firmware 2026-10-09-8b50040",
       ),
       `the copy to the left drive fails: the message holds the note: ${text}`,
     );
@@ -3899,7 +4012,7 @@ async function selfTest(): Promise<void> {
     }
     const slow: Place = { ...t.place, openTimeoutMs: 5_000, closeTimeoutMs: 5_000 };
     const took = await assertStopKeepsLog({ ...t, place: slow }, {
-      command: { kind: "flash", half: "right", image: "sofle_right", firmware: null },
+      command: { kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null },
       message: /NICENANO.*NICENANO 1.*one half at a time/s,
       half: null,
       beforeCopy: true,
@@ -3913,7 +4026,7 @@ async function selfTest(): Promise<void> {
   await withRoot(async (t) => {
     const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
     pointLatest(t.firmwareRoot, build.name);
-    const command: FlashCommand = { kind: "flash", half: "right", image: "sofle_right", firmware: null };
+    const command: FlashCommand = { kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null };
     await assertStopKeepsLog(t, {
       command,
       message: /no drive that starts with NICENANO appeared/,
@@ -3940,7 +4053,7 @@ async function selfTest(): Promise<void> {
     const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
     pointLatest(t.firmwareRoot, build.name);
     await assertStopKeepsLog(t, {
-      command: { kind: "flash", half: "right", image: "sofle_right", firmware: null },
+      command: { kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null },
       message: /did not close.*did not take the file/s,
       half: { openAfterMs: 5, closes: false },
       beforeCopy: false,
@@ -3958,7 +4071,7 @@ async function selfTest(): Promise<void> {
     mkdirSync(join(drive, "sofle_right.uf2"), { recursive: true });
     writeFileSync(join(drive, UF2_INFO_FILE), "UF2 Bootloader\n");
     await assertStopKeepsLog(t, {
-      command: { kind: "flash", half: "right", image: "sofle_right", firmware: null },
+      command: { kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null },
       message: /copy to .* failed.*--already-flashed.*after/s,
       half: null,
       beforeCopy: false,
@@ -3990,7 +4103,7 @@ async function selfTest(): Promise<void> {
           `${state}: the mode took effect (file modes bind only for a user that is not root)`,
         );
         await assert.rejects(
-          flash({ kind: "flash", half: "right", image: "sofle_right", firmware: null }, t.place),
+          flash({ kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null }, t.place),
           (error: unknown) => error instanceof Error && /cannot write/.test(error.message) && error.message.includes(readOnlyPath),
           `${state}: the flash stops and the message names the path that is not writable`,
         );
@@ -4012,8 +4125,8 @@ async function selfTest(): Promise<void> {
 
   // --- flash: a write that fails after the drive closed gives the row and the command ---
   for (const flashCase of [
-    { half: "right", args: ["right"], image: "sofle_right", flag: "", withLog: true },
-    { half: "left", args: ["left", "--settings-reset"], image: "settings_reset", flag: " --settings-reset", withLog: false },
+    { half: "right", args: ["sofle", "right"], image: "sofle_right", flag: "", withLog: true },
+    { half: "left", args: ["sofle", "left", "--settings-reset"], image: "settings_reset", flag: " --settings-reset", withLog: false },
   ] as const) {
     await withRoot(async (t) => {
       const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
@@ -4047,7 +4160,7 @@ async function selfTest(): Promise<void> {
         assert.ok(text.includes(`${flashCase.image}.uf2`), `${label}: the message says that the half took the file: ${text}`);
         const rowText = `| ${TEST_NOW} | ${flashCase.half} | \`${flashCase.image}\` | \`2026-10-09-8b50040\` | \`${COMMIT_A}\` | \`${shaOf(build.bytes[flashCase.image])}\` | by hand |`;
         assert.ok(text.includes(rowText), `${label}: the message holds the row: ${text}`);
-        const command = `./scripts/flash.ts ${flashCase.half}${flashCase.flag} --already-flashed --firmware 2026-10-09-8b50040 --flashed-at ${TEST_NOW}`;
+        const command = `./scripts/flash.ts sofle ${flashCase.half}${flashCase.flag} --already-flashed --firmware 2026-10-09-8b50040 --flashed-at ${TEST_NOW}`;
         assert.ok(text.includes(command), `${label}: the message holds the command: ${text}`);
 
         // The named command must work after the person corrects the cause.
@@ -4055,7 +4168,7 @@ async function selfTest(): Promise<void> {
         if (before !== null) writeFileSync(logPath, before);
         const fixed = await run(command.replace("./scripts/flash.ts ", "").split(" "), t.place);
         assert.equal(fixed.exitCode, 0, `${label}: the named command exits 0: ${fixed.err.join("\n")}`);
-        const last = parseFlashLog(readFileSync(logPath, "utf8")).at(-1);
+        const last = parseFlashLog(SOFLE, readFileSync(logPath, "utf8")).at(-1);
         assert.deepEqual(
           last,
           {
@@ -4116,7 +4229,7 @@ async function selfTest(): Promise<void> {
         `import { run } from ${JSON.stringify(fileURLToPath(import.meta.url))};`,
         `const drive = ${JSON.stringify(drive)};`,
         `const place = {`,
-        `  firmwareRoot: ${JSON.stringify(t.firmwareRoot)},`,
+        `  firmwareRoot: ${JSON.stringify(t.place.firmwareRoot)},`,
         `  cwd: ${JSON.stringify(t.root)},`,
         `  volumes: ${JSON.stringify(t.volumes)},`,
         `  openTimeoutMs: ${TEST_TIMEOUT_MS},`,
@@ -4132,7 +4245,7 @@ async function selfTest(): Promise<void> {
         `const closer = setInterval(() => {`,
         `  if (existsSync(join(drive, "sofle_right.uf2"))) rmSync(drive, { recursive: true, force: true });`,
         `}, 5);`,
-        `run(["right"], place).then((result) => {`,
+        `run(["sofle", "right"], place).then((result) => {`,
         `  clearInterval(closer);`,
         `  console.log(JSON.stringify(result));`,
         `});`,
@@ -4161,7 +4274,7 @@ async function selfTest(): Promise<void> {
     const afterText = readFileSync(logPath, "utf8");
     assert.ok(afterText.startsWith(before.toString("utf8")), "the new log holds the old bytes first");
     assert.equal(afterText.slice(before.length).split("\n").filter((line) => line !== "").length, 1, "the named command adds exactly one row");
-    const last = parseFlashLog(afterText).at(-1);
+    const last = parseFlashLog(SOFLE, afterText).at(-1);
     assert.ok(last !== undefined, "the new log has a last row");
     assert.equal(last.half, "right", "the new row is the row of the right half");
     assert.equal(last.image, "sofle_right", "the new row names the image");
@@ -4186,7 +4299,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(logPath, oneRowLog);
     chmodSync(logPath, 0o600);
     const later = { ...t.place, now: () => "2026-10-09T20:30:00Z" };
-    const done = await run(["right", "--already-flashed"], later);
+    const done = await run(["sofle", "right", "--already-flashed"], later);
     assert.equal(done.exitCode, 0, `the record exits 0: ${done.err.join("\n")}`);
     assert.equal(statSync(logPath).mode & 0o777, 0o600, "the log keeps its mode after the record");
   });
@@ -4197,7 +4310,7 @@ async function selfTest(): Promise<void> {
     pointLatest(t.firmwareRoot, build.name);
     const half = simulateHalf(join(t.volumes, DRIVE_PREFIX), { openAfterMs: 60, closes: true });
     try {
-      const running = flash({ kind: "flash", half: "right", image: "sofle_right", firmware: null }, t.place);
+      const running = flash({ kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null }, t.place);
       // The check runs before the first await of flash, and the copy runs after it.
       // Thus this change comes after the check and before the copy, on any machine.
       writeFileSync(join(build.dir, "sofle_right.uf2"), Buffer.from("a different firmware that the check never saw"));
@@ -4216,7 +4329,7 @@ async function selfTest(): Promise<void> {
     const build = writeNoManifestBuild(t.firmwareRoot, "6ff5669");
     const half = simulateHalf(join(t.volumes, DRIVE_PREFIX), { openAfterMs: 5, closes: true });
     try {
-      const row = await flash({ kind: "flash", half: "right", image: "sofle_right", firmware: "6ff5669" }, t.place);
+      const row = await flash({ kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: "6ff5669" }, t.place);
       assert.deepEqual(
         row,
         {
@@ -4247,7 +4360,7 @@ async function selfTest(): Promise<void> {
     });
     const half = simulateHalf(join(t.volumes, DRIVE_PREFIX), { openAfterMs: 5, closes: true });
     try {
-      const row = await flash({ kind: "flash", half: "left", image: "sofle_left", firmware: "2d3502e-vendor" }, t.place);
+      const row = await flash({ kind: "flash", keyboard: SOFLE, half: "left", image: "sofle_left", firmware: "2d3502e-vendor" }, t.place);
       assert.equal(row.directory, "2d3502e-vendor", "the row names the vendor build");
       assert.equal(row.commit, "no manifest", "the vendor build has no manifest");
       assert.equal(row.sha256, shaOf(build.bytes.sofle_left), "the row holds the SHA-256 of the left vendor file");
@@ -4262,7 +4375,7 @@ async function selfTest(): Promise<void> {
 
   // --- flash: a build with no manifest needs exactly one file for the image -----
   await withRoot(async (t) => {
-    const command: FlashCommand = { kind: "flash", half: "right", image: "sofle_right", firmware: "6ff5669" };
+    const command: FlashCommand = { kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: "6ff5669" };
     const build = writeNoManifestBuild(t.firmwareRoot, "6ff5669");
     rmSync(join(build.dir, NO_MANIFEST_FILE_NAMES.sofle_right));
     await assertStopKeepsLog(t, {
@@ -4292,7 +4405,7 @@ async function selfTest(): Promise<void> {
     pointLatest(t.firmwareRoot, build.name);
     const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
     const row = recordFlash(
-      { kind: "already-flashed", half: "right", image: "sofle_right", firmware: null, flashedAt: null },
+      { kind: "already-flashed", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null, flashedAt: null },
       t.place,
     );
     const expected: FlashRow = {
@@ -4312,7 +4425,7 @@ async function selfTest(): Promise<void> {
     );
     assert.deepEqual(readdirSync(t.volumes), [], "a record writes nothing to the volumes directory");
 
-    const done = await run(["left", "--already-flashed"], t.place);
+    const done = await run(["sofle", "left", "--already-flashed"], t.place);
     assert.equal(done.exitCode, 0, "run exits 0 for a record");
     assert.deepEqual(done.err, [], "a record prints nothing to standard error");
     const out = done.out.join("\n");
@@ -4320,7 +4433,7 @@ async function selfTest(): Promise<void> {
     assert.ok(out.includes("2026-10-09-8b50040"), "the summary of a record names the directory");
     assert.ok(out.includes(shaOf(build.bytes.sofle_left)), "the summary of a record shows the SHA-256");
     assert.deepEqual(readdirSync(t.volumes), [], "run copies nothing for a record");
-    const rows = parseFlashLog(readFileSync(logPath, "utf8"));
+    const rows = parseFlashLog(SOFLE, readFileSync(logPath, "utf8"));
     assert.equal(rows.length, 2, "the second record adds a second row");
     assert.equal(rows[1].source, "by hand", "the second row has the source by hand");
   });
@@ -4342,7 +4455,7 @@ async function selfTest(): Promise<void> {
       "2026-10-09T12:00:00Z",
       "a full time is recorded as a full time",
     );
-    const times = parseFlashLog(readFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), "utf8")).map((row) => row.time);
+    const times = parseFlashLog(SOFLE, readFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), "utf8")).map((row) => row.time);
     assert.deepEqual(times, ["2026-10-09", "2026-10-09T12:00:00Z"], "the log holds the given times");
   });
 
@@ -4355,11 +4468,11 @@ async function selfTest(): Promise<void> {
       const label = `a log that ends in ${JSON.stringify(tail)}`;
       writeFileSync(logPath, `${logHeader}${renderRow(rowHand)}${tail}`);
       const added = recordFlash(
-        { kind: "already-flashed", half: "right", image: "sofle_right", firmware: null, flashedAt: null },
+        { kind: "already-flashed", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null, flashedAt: null },
         t.place,
       );
       assert.deepEqual(
-        parseFlashLog(readFileSync(logPath, "utf8")),
+        parseFlashLog(SOFLE, readFileSync(logPath, "utf8")),
         [rowHand, added],
         `the log still parses after a record: ${label}`,
       );
@@ -4368,7 +4481,7 @@ async function selfTest(): Promise<void> {
         `${logHeader}${renderRow(rowHand)}\n${renderRow(added)}\n`,
         `the new row follows the last row with no empty line between: ${label}`,
       );
-      assert.doesNotThrow(() => status(t.place), `status reads the log after a record: ${label}`);
+      assert.doesNotThrow(() => status(SOFLE, t.place), `status reads the log after a record: ${label}`);
     }
   });
 
@@ -4378,7 +4491,7 @@ async function selfTest(): Promise<void> {
     pointLatest(t.firmwareRoot, build.name);
     for (const flashedAt of ["2026-10-10", "2026-10-09T20:15:04Z"]) {
       await assertStopKeepsLog(t, {
-        command: { kind: "already-flashed", half: "right", image: "sofle_right", firmware: null, flashedAt },
+        command: { kind: "already-flashed", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null, flashedAt },
         message: new RegExp(`${flashedAt}.*later than now`, "s"),
         half: null,
         beforeCopy: true,
@@ -4421,7 +4534,7 @@ async function selfTest(): Promise<void> {
       "2026-10-01",
       "a row of the other half never blocks",
     );
-    assert.equal(parseFlashLog(readFileSync(logPath, "utf8")).length, 3, "the two legal records added two rows");
+    assert.equal(parseFlashLog(SOFLE, readFileSync(logPath, "utf8")).length, 3, "the two legal records added two rows");
   });
 
   // --- already-flashed: no --flashed-at, and the clock is earlier than the last row ---
@@ -4432,7 +4545,7 @@ async function selfTest(): Promise<void> {
     const seeded = logHeader + rowsText([{ ...rowTool, half: "right", time: "2026-10-09T21:00:00Z" }]);
     writeFileSync(logPath, seeded);
     assert.throws(
-      () => recordFlash({ kind: "already-flashed", half: "right", image: "sofle_right", firmware: null, flashedAt: null }, t.place),
+      () => recordFlash({ kind: "already-flashed", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null, flashedAt: null }, t.place),
       (error: unknown) =>
         error instanceof Error &&
         error.message.startsWith(`the clock time ${TEST_NOW} is earlier than`) &&
@@ -4475,7 +4588,7 @@ async function selfTest(): Promise<void> {
     pointLatest(t.firmwareRoot, build.name);
     writeFileSync(join(build.dir, "sofle_right.uf2"), Buffer.from("not the bytes of the manifest"));
     await assertStopKeepsLog(t, {
-      command: { kind: "already-flashed", half: "right", image: "sofle_right", firmware: null, flashedAt: null },
+      command: { kind: "already-flashed", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null, flashedAt: null },
       message: /does not agree with its manifest.*unknown origin/s,
       half: null,
       beforeCopy: true,
@@ -4579,7 +4692,7 @@ async function selfTest(): Promise<void> {
       statusRow("right", build, "2026-10-09T20:05:00Z"),
     ]);
     const west = withWest(t, {});
-    const report = status(west.place);
+    const report = status(SOFLE, west.place);
     assert.deepEqual(
       report.lines,
       [
@@ -4598,15 +4711,15 @@ async function selfTest(): Promise<void> {
     pointLatest(t.firmwareRoot, build.name);
     writeLink(t.firmwareRoot, "last-known-good", build.name);
     writeLog(t, [statusRow("left", build, "2026-10-09T20:00:00Z"), statusRow("right", build, "2026-10-09T20:05:00Z")]);
-    const clean = await run(["--status"], t.place);
+    const clean = await run(["sofle", "--status"], t.place);
     assert.equal(clean.exitCode, 0, "--status with no warning exits 0");
     assert.deepEqual(clean.err, [], "--status with no warning prints nothing to standard error");
-    assert.deepEqual(clean.out, status(t.place).lines, "--status prints each line");
+    assert.deepEqual(clean.out, status(SOFLE, t.place).lines, "--status prints each line");
 
     const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
     const bad = `${logHeader}this line is not a row\n`;
     writeFileSync(logPath, bad);
-    const broken = await run(["--status"], t.place);
+    const broken = await run(["sofle", "--status"], t.place);
     assert.equal(broken.exitCode, 2, "--status with a log that does not parse exits 2");
     assert.deepEqual(broken.out, [], "--status that cannot answer prints nothing to standard output");
     assert.match(broken.err.join("\n"), /line 15.*this line is not a row/s, "--status that cannot answer names the line");
@@ -4623,7 +4736,7 @@ async function selfTest(): Promise<void> {
       pointLatest(t.firmwareRoot, linkName === LATEST_LINK ? bad.name : build.name);
       writeLink(t.firmwareRoot, LAST_KNOWN_GOOD_LINK, linkName === LAST_KNOWN_GOOD_LINK ? bad.name : build.name);
       writeLog(t, [statusRow("left", build, "2026-10-09T20:00:00Z"), statusRow("right", build, "2026-10-09T20:05:00Z")]);
-      const stopped = await run(["--status"], t.place);
+      const stopped = await run(["sofle", "--status"], t.place);
       assert.equal(stopped.exitCode, 2, `--status with a bad build behind ${linkName} exits 2`);
       assert.deepEqual(stopped.out, [], `--status with a bad build behind ${linkName} prints nothing to standard output`);
       assert.match(
@@ -4640,23 +4753,23 @@ async function selfTest(): Promise<void> {
     pointLatest(t.firmwareRoot, build.name);
     writeLink(t.firmwareRoot, "last-known-good", build.name);
     writeLog(t, [statusRow("right", build, "2026-10-09T20:05:00Z")]);
-    const report = status(t.place);
+    const report = status(SOFLE, t.place);
     assert.equal(report.lines[0], "left   no row", "a half with no row shows no row");
     assert.equal(report.warnings.length, 1, "one half with no row gives one warning");
     assert.match(report.warnings[0], /no row for the left half.*left --already-flashed/s, "the warning names the half and the way to add a row");
 
     writeLog(t, []);
-    const none = status(t.place);
+    const none = status(SOFLE, t.place);
     assert.deepEqual(none.lines, ["left   no row", "right  no row"], "a log with no row shows no row for both halves");
     assert.equal(none.warnings.length, 2, "a log with no row gives two warnings");
 
     rmSync(join(t.firmwareRoot, FLASH_LOG_FILE));
-    const missing = status(t.place);
+    const missing = status(SOFLE, t.place);
     assert.deepEqual(missing.lines, ["left   no row", "right  no row"], "no log file shows no row for both halves");
     assert.equal(missing.warnings.length, 2, "no log file gives two warnings");
     assert.match(missing.warnings[0], /left half/, "the first warning names the left half");
     assert.match(missing.warnings[1], /right half/, "the second warning names the right half");
-    const ran = await run(["--status"], t.place);
+    const ran = await run(["sofle", "--status"], t.place);
     assert.equal(ran.exitCode, 1, "--status with a warning exits 1");
     assert.deepEqual(ran.out.slice(2), missing.warnings.map((warning) => `warning: ${warning}`), "--status prints each warning after the lines");
   });
@@ -4676,7 +4789,7 @@ async function selfTest(): Promise<void> {
     });
     writeLog(t, [resetRow, statusRow("right", build, "2026-10-09T20:05:00Z")]);
     const west = withWest(t, { [build.commit]: "x", ["2".repeat(40)]: "y" });
-    const report = status(west.place);
+    const report = status(SOFLE, west.place);
     assert.equal(report.warnings.length, 1, "a half that runs settings_reset gives only the warning about settings_reset");
     assert.match(report.warnings[0], /left half.*settings_reset.*no keymap.*flash.*left/is, "the warning names the half, the image, and the way out");
     assert.deepEqual(west.calls, [], "a half that runs settings_reset needs no read of config/west.yml");
@@ -4701,7 +4814,7 @@ async function selfTest(): Promise<void> {
 
     writeLog(t, rowsOf(commitL, commitR));
     const differ = withWest(t, { [commitL]: westPinned(pinL), [commitR]: westPinned(pinR) });
-    const found = pinWarnings(status(differ.place));
+    const found = pinWarnings(status(SOFLE, differ.place));
     assert.equal(found.length, 1, "two commits with different pins give one warning");
     assert.match(found[0], /1111111.*2222222/s, "the warning names both short pins");
     assert.ok(found[0].includes('"Never run the two halves on different ZMK commits."'), "the warning quotes notes/sofle.md");
@@ -4709,41 +4822,120 @@ async function selfTest(): Promise<void> {
     assert.deepEqual([...differ.calls].sort(), [commitL, commitR], "status reads config/west.yml at each commit");
 
     const same = withWest(t, { [commitL]: westPinned(pinL), [commitR]: westPinned(pinL) });
-    assert.deepEqual(pinWarnings(status(same.place)), [], "two commits with the same pin give no warning");
+    assert.deepEqual(pinWarnings(status(SOFLE, same.place)), [], "two commits with the same pin give no warning");
     assert.equal(same.calls.length, 2, "two commits with the same pin need two reads");
 
     writeLog(t, rowsOf(commitL, commitL));
     const sameCommit = withWest(t, { [commitL]: westPinned(pinL) });
-    assert.deepEqual(pinWarnings(status(sameCommit.place)), [], "the same commit gives no warning");
+    assert.deepEqual(pinWarnings(status(SOFLE, sameCommit.place)), [], "the same commit gives no warning");
     assert.deepEqual(sameCommit.calls, [], "the same commit needs no read of config/west.yml");
 
     writeLog(t, rowsOf(NO_MANIFEST, commitR));
     const noManifest = withWest(t, { [commitR]: westPinned(pinR) });
-    const noManifestWarnings = pinWarnings(status(noManifest.place));
+    const noManifestWarnings = pinWarnings(status(SOFLE, noManifest.place));
     assert.equal(noManifestWarnings.length, 1, "a no manifest row gives one warning");
     assert.match(noManifestWarnings[0], /left half.*no manifest/s, "the warning names the half and the reason");
     assert.deepEqual(noManifest.calls, [commitR], "a no manifest row needs no read for its half");
 
     writeLog(t, rowsOf(commitL, commitR));
     const gone = withWest(t, { [commitL]: westPinned(pinL) });
-    const goneWarnings = pinWarnings(status(gone.place));
+    const goneWarnings = pinWarnings(status(SOFLE, gone.place));
     assert.equal(goneWarnings.length, 1, "a westAt that gives null gives one warning");
     assert.match(goneWarnings[0], /right half.*cannot give config\/west\.yml at commit bbbbbbb/s, "the warning names the half and the reason");
 
     const vague = withWest(t, { [commitL]: westPinned(pinL), [commitR]: westOf(["    - name: zmk", "      revision: main"]) });
-    const vagueWarnings = pinWarnings(status(vague.place));
+    const vagueWarnings = pinWarnings(status(SOFLE, vague.place));
     assert.equal(vagueWarnings.length, 1, "a pin that is a branch gives one warning");
     assert.match(vagueWarnings[0], /right half.*not a full commit hash/s, "the warning names the half and the reason of zmkPin");
 
     const both = withWest(t, {});
-    assert.equal(pinWarnings(status(both.place)).length, 2, "two unknown pins give two warnings");
+    assert.equal(pinWarnings(status(SOFLE, both.place)).length, 2, "two unknown pins give two warnings");
+  });
+
+  // The ZMK pin warning quotes the note of each keyboard. The quote must stand
+  // in the note, thus the test reads the notes of this checkout.
+  const PIN_RULE = "Never run the two halves on different ZMK commits.";
+  for (const keyboard of [CORNE, SOFLE] as const) {
+    const note = readFileSync(join(repoRoot(), "notes", `${keyboard}.md`), "utf8").replace(/\s+/g, " ");
+    assert.ok(note.includes(PIN_RULE), `notes/${keyboard}.md holds the sentence that the ZMK pin warning quotes`);
+  }
+
+  // --- status of the Corne: its log, its links, its note, and its checkouts ----
+  await withRoot(async (t) => {
+    const corneRoot = join(t.root, "firmware", "corne");
+    const corneRow = (half: Half, build: FakeBuild, time: string, overrides: Partial<FlashRow> = {}): FlashRow => {
+      const image: FirmwareName = half === "left" ? "corne_left" : "corne_right";
+      return { time, half, image, directory: build.name, commit: build.commit, sha256: shaOf(build.bytes[image]), source: "tool", ...overrides };
+    };
+    const writeCorneLog = (dir: string, rows: readonly FlashRow[]): void => {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, FLASH_LOG_FILE), corneLogHeader + rowsText(rows));
+    };
+    const older = writeFakeBuild(corneRoot, "2026-10-01-1111111", "a".repeat(40), "2026-10-01T10:00:00Z", CORNE);
+    const newer = writeFakeBuild(corneRoot, "2026-11-19-a328685", "b".repeat(40), "2026-11-19T14:00:00Z", CORNE);
+    pointLatest(corneRoot, newer.name);
+    // The Sofle log holds rows of its own. The status of the Corne must not read them.
+    const sofleBuild = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+    writeLog(t, [statusRow("left", sofleBuild, "2026-10-09T20:00:00Z"), statusRow("right", sofleBuild, "2026-10-09T20:05:00Z")]);
+
+    const empty = status(CORNE, t.place);
+    assert.deepEqual(empty.lines, ["left   no row", "right  no row"], "the Corne has no row while the Sofle log holds two");
+    assert.ok(
+      empty.warnings.some((warning) => warning.includes("./scripts/flash.ts corne left --already-flashed --firmware <directory>.")),
+      `the warning of a half with no row gives the command of the Corne: ${empty.warnings.join(" | ")}`,
+    );
+
+    writeCorneLog(corneRoot, [corneRow("left", older, "2026-11-19T15:00:00Z"), corneRow("right", older, "2026-11-19T15:05:00Z", { commit: "c".repeat(40) })]);
+    const west = withWest(t, {
+      ["a".repeat(40)]: westOf(["    - name: zmk", `      revision: ${"1".repeat(40)}`]),
+      ["c".repeat(40)]: westOf(["    - name: zmk", `      revision: ${"2".repeat(40)}`]),
+    });
+    const report = status(CORNE, west.place);
+    assert.deepEqual(
+      report.lines,
+      [
+        "left   2026-11-19T15:00:00Z  corne_left  2026-10-01-1111111  aaaaaaa  tool",
+        "right  2026-11-19T15:05:00Z  corne_right  2026-10-01-1111111  ccccccc  tool",
+      ],
+      "the status of the Corne shows the rows of the log of the Corne",
+    );
+    const pin = report.warnings.filter((warning) => warning.includes("ZMK pin"));
+    assert.equal(pin.length, 1, `the two pins of the Corne differ: ${report.warnings.join(" | ")}`);
+    assert.ok(pin[0].includes(`notes/corne.md says: "${PIN_RULE}"`), `the warning quotes the note of the Corne: ${pin[0]}`);
+    const latest = report.warnings.filter((warning) => warning.includes("firmware/corne/latest"));
+    assert.equal(latest.length, 2, `firmware/corne/latest is newer than the build of each half: ${report.warnings.join(" | ")}`);
+    assert.ok(latest[0].includes("./scripts/flash.ts corne left "), `the warning gives the command of the Corne: ${latest[0]}`);
+    assert.ok(
+      report.warnings.some((warning) => warning.startsWith("firmware/corne/last-known-good does not exist")),
+      `the link of the Corne decides the last known good build: ${report.warnings.join(" | ")}`,
+    );
+    assert.ok(report.warnings.every((warning) => !warning.includes("firmware/sofle")), "no warning of the Corne names the Sofle");
+
+    // A different checkout: only its log of the Corne counts.
+    const otherCheckout = join(t.root, "others", "corne-branch");
+    writeCorneLog(join(otherCheckout, "firmware", "corne"), [corneRow("right", newer, "2026-11-20T09:00:00Z")]);
+    mkdirSync(join(otherCheckout, TEST_FIRMWARE_DIR), { recursive: true });
+    writeFileSync(
+      join(otherCheckout, TEST_FIRMWARE_DIR, FLASH_LOG_FILE),
+      logHeader + rowsText([statusRow("left", sofleBuild, "2026-11-21T09:00:00Z")]),
+    );
+    const others = status(CORNE, { ...t.place, otherCheckouts: () => [{ path: otherCheckout, branch: "corne-branch" }] }).warnings.filter(
+      (warning) => warning.includes("checkout"),
+    );
+    assert.equal(others.length, 1, `only the newer row of the Corne in the other checkout gives a warning: ${others.join(" | ")}`);
+    assert.ok(others[0].includes("right half") && others[0].includes("corne_right"), "the warning names the row of the Corne");
+    assert.ok(others[0].includes("./scripts/flash.ts corne --status"), "the warning gives the status command of the Corne");
+
+    const ran = await run(["corne", "--status"], t.place);
+    assert.equal(ran.exitCode, 1, "--status of the Corne with warnings exits 1");
+    assert.ok(ran.out.includes("left   2026-11-19T15:00:00Z  corne_left  2026-10-01-1111111  aaaaaaa  tool"), "run --status of the Corne prints its rows");
   });
 
   // --- status warning 4: firmware/sofle/latest is newer than the build of a half -----
   await withRoot(async (t) => {
     const older = writeFakeBuild(t.firmwareRoot, "2026-10-01-1111111", "1".repeat(40), "2026-10-01T10:00:00Z");
     const newer = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040", COMMIT_A, "2026-10-09T14:08:57Z");
-    const newerWarnings = (): string[] => status(t.place).warnings.filter((warning) => warning.includes("firmware/sofle/latest"));
+    const newerWarnings = (): string[] => status(SOFLE, t.place).warnings.filter((warning) => warning.includes("firmware/sofle/latest"));
     const bothHalves = (build: FakeBuild, overrides: Partial<FlashRow> = {}): void =>
       writeLog(t, [
         statusRow("left", build, "2026-10-09T20:00:00Z", { commit: COMMIT_A, ...overrides }),
@@ -4798,7 +4990,7 @@ async function selfTest(): Promise<void> {
   await withRoot(async (t) => {
     const good = writeFakeBuild(t.firmwareRoot, "2026-10-01-1111111", "1".repeat(40), "2026-10-01T10:00:00Z");
     const fresh = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
-    const goodWarnings = (): string[] => status(t.place).warnings.filter((warning) => warning.includes("last-known-good"));
+    const goodWarnings = (): string[] => status(SOFLE, t.place).warnings.filter((warning) => warning.includes("last-known-good"));
     const bothHalves = (build: FakeBuild, overrides: Partial<FlashRow> = {}): void =>
       writeLog(t, [
         statusRow("left", build, "2026-10-09T20:00:00Z", { commit: COMMIT_A, ...overrides }),
@@ -4882,16 +5074,16 @@ async function selfTest(): Promise<void> {
       { path: b, branch: "no-log" },
       { path: c, branch: null },
     ]);
-    const found = checkoutWarnings(status(place));
+    const found = checkoutWarnings(status(SOFLE, place));
     assert.equal(found.length, 1, `one newer row gives one warning: ${found.join(" | ")}`);
     assert.ok(found[0].includes(a), "the warning names the path of the checkout");
     assert.ok(found[0].includes("branch hrm-balanced"), "the warning names the branch");
     assert.ok(found[0].includes("right half"), "the warning names the half");
     assert.ok(found[0].includes(rightNewer), "the warning names the newer time");
     assert.ok(found[0].includes("2026-10-10-9c61151"), "the warning names the directory");
-    const exit = await run(["--status"], place);
+    const exit = await run(["sofle", "--status"], place);
     assert.equal(exit.exitCode, 1, "--status with a newer row in another checkout exits 1");
-    assert.equal(checkoutWarnings(status(t.place)).length, 0, "no other checkout gives no warning");
+    assert.equal(checkoutWarnings(status(SOFLE, t.place)).length, 0, "no other checkout gives no warning");
   });
 
   await withOthers(async (t, build, other, placeOf) => {
@@ -4899,7 +5091,7 @@ async function selfTest(): Promise<void> {
     const same = other("same", [statusRow("left", build, leftNow), statusRow("right", build, rightNow)]);
     const older = other("older", [statusRow("left", build, "2026-10-08T10:00:00Z"), statusRow("right", build, "2026-10-08T10:05:00Z")]);
     assert.deepEqual(
-      checkoutWarnings(status(placeOf([{ path: same, branch: "same" }, { path: older, branch: "older" }]))),
+      checkoutWarnings(status(SOFLE, placeOf([{ path: same, branch: "same" }, { path: older, branch: "older" }]))),
       [],
       "the same last rows and older rows give no warning",
     );
@@ -4908,7 +5100,7 @@ async function selfTest(): Promise<void> {
   await withOthers(async (t, build, other, placeOf) => {
     writeLog(t, [statusRow("right", build, rightNow)]);
     const a = other("a", [statusRow("left", build, leftNow)]);
-    const report = status(placeOf([{ path: a, branch: "left-flash" }]));
+    const report = status(SOFLE, placeOf([{ path: a, branch: "left-flash" }]));
     assert.ok(report.warnings.some((warning) => /no row for the left half/.test(warning)), "the no-row warning stays");
     const found = checkoutWarnings(report);
     assert.equal(found.length, 1, "a left row in another checkout, with no left row here, gives one warning");
@@ -4919,7 +5111,7 @@ async function selfTest(): Promise<void> {
     writeLog(t, [statusRow("left", build, leftNow), statusRow("right", build, rightNow)]);
     const a = other("a", [statusRow("right", build, "2026-10-10T09:30:00Z")]);
     const b = other("b", [statusRow("right", build, "2026-10-11T09:30:00Z")]);
-    const found = checkoutWarnings(status(placeOf([{ path: a, branch: "first" }, { path: b, branch: "second" }])));
+    const found = checkoutWarnings(status(SOFLE, placeOf([{ path: a, branch: "first" }, { path: b, branch: "second" }])));
     assert.equal(found.length, 1, "two newer checkouts give one warning for the half");
     assert.ok(found[0].includes(b) && found[0].includes("branch second"), "the warning names the newest checkout");
     assert.ok(!found[0].includes(a), "the warning does not name the older checkout");
@@ -4928,7 +5120,7 @@ async function selfTest(): Promise<void> {
   await withOthers(async (t, build, other, placeOf) => {
     writeLog(t, [statusRow("left", build, leftNow), statusRow("right", build, rightNow)]);
     const c = other("c", [statusRow("right", build, "2026-10-11T09:30:00Z")]);
-    const found = checkoutWarnings(status(placeOf([{ path: c, branch: null }])));
+    const found = checkoutWarnings(status(SOFLE, placeOf([{ path: c, branch: null }])));
     assert.equal(found.length, 1, "a detached checkout with a newer row gives one warning");
     assert.ok(found[0].includes("detached HEAD"), "the warning says detached HEAD");
   });
@@ -4946,7 +5138,7 @@ async function selfTest(): Promise<void> {
       writeLog(t, [statusRow("left", build, leftNow), statusRow("right", build, here, { source: "by hand" })]);
       const a = other("a", [statusRow("left", build, leftNow), statusRow("right", differ, there)]);
       const place = placeOf([{ path: a, branch: "tie-branch" }]);
-      const found = checkoutWarnings(status(place));
+      const found = checkoutWarnings(status(SOFLE, place));
       assert.equal(found.length, 1, `${label}: a different row on the same day gives one warning: ${found.join(" | ")}`);
       assert.ok(found[0].includes(a), `${label}: the warning names the path of the checkout`);
       assert.ok(found[0].includes("branch tie-branch"), `${label}: the warning names the branch`);
@@ -4954,7 +5146,7 @@ async function selfTest(): Promise<void> {
       assert.ok(found[0].includes(there), `${label}: the warning names the other time`);
       assert.ok(found[0].includes("2026-10-12-9c61151"), `${label}: the warning names the other directory`);
       assert.match(found[0], /do not tell which flash came last/, `${label}: the warning says that the times give no order`);
-      const exit = await run(["--status"], place);
+      const exit = await run(["sofle", "--status"], place);
       assert.equal(exit.exitCode, 1, `${label}: --status exits 1`);
     });
   }
@@ -4963,7 +5155,7 @@ async function selfTest(): Promise<void> {
     writeLog(t, [statusRow("left", build, leftNow), statusRow("right", build, dayOnly, { source: "by hand" })]);
     const a = other("a", [statusRow("left", build, leftNow), statusRow("right", build, dayOnly, { source: "by hand" })]);
     assert.deepEqual(
-      checkoutWarnings(status(placeOf([{ path: a, branch: "same-day" }]))),
+      checkoutWarnings(status(SOFLE, placeOf([{ path: a, branch: "same-day" }]))),
       [],
       "the exact same date-only row in another checkout gives no warning",
     );
@@ -4981,7 +5173,7 @@ async function selfTest(): Promise<void> {
     ]);
     const a = other("a", [statusRow("left", build, leftNow), statusRow("right", build, dayOnly, { source: "by hand" })]);
     assert.deepEqual(
-      checkoutWarnings(status(placeOf([{ path: a, branch: "held-earlier" }]))),
+      checkoutWarnings(status(SOFLE, placeOf([{ path: a, branch: "held-earlier" }]))),
       [],
       "a date-only row that this log holds before a full-time row of the same day gives no warning",
     );
@@ -4995,7 +5187,7 @@ async function selfTest(): Promise<void> {
     ]);
     const a = other("a", [statusRow("left", build, leftNow), statusRow("right", build, dayFull)]);
     assert.deepEqual(
-      checkoutWarnings(status(placeOf([{ path: a, branch: "held-earlier" }]))),
+      checkoutWarnings(status(SOFLE, placeOf([{ path: a, branch: "held-earlier" }]))),
       [],
       "a full-time row that this log holds before a date-only row of the same day gives no warning",
     );
@@ -5010,7 +5202,7 @@ async function selfTest(): Promise<void> {
     ]);
     const a = other("a", [statusRow("left", build, leftNow), statusRow("right", build, dayOnly, { source: "by hand" })]);
     assert.deepEqual(
-      checkoutWarnings(status(placeOf([{ path: a, branch: "held-earlier" }]))),
+      checkoutWarnings(status(SOFLE, placeOf([{ path: a, branch: "held-earlier" }]))),
       [],
       "a date-only row that this log holds before another date-only row of the same day gives no warning",
     );
@@ -5021,7 +5213,7 @@ async function selfTest(): Promise<void> {
     writeLog(t, [statusRow("left", build, leftNow), statusRow("right", build, dayOnly, { source: "by hand" })]);
     const same = other("same", [statusRow("left", build, leftNow), statusRow("right", build, dayOnly, { source: "by hand" })]);
     const tie = other("tie", [statusRow("left", build, leftNow), statusRow("right", differ, dayFull)]);
-    const found = checkoutWarnings(status(placeOf([{ path: same, branch: "same" }, { path: tie, branch: "tie" }])));
+    const found = checkoutWarnings(status(SOFLE, placeOf([{ path: same, branch: "same" }, { path: tie, branch: "tie" }])));
     assert.equal(found.length, 1, `a checkout with the same row does not hide a tie in a second checkout: ${found.join(" | ")}`);
     assert.ok(found[0].includes(tie) && found[0].includes("branch tie"), "the warning names the second checkout");
     assert.ok(!found[0].includes(same), "the warning does not name the checkout with the same row");
@@ -5033,7 +5225,7 @@ async function selfTest(): Promise<void> {
     writeLog(t, [statusRow("left", build, leftNow), statusRow("right", build, dayOnly, { source: "by hand" })]);
     const tie = other("tie", [statusRow("left", build, leftNow), statusRow("right", differ, dayFull)]);
     const later = other("later", [statusRow("left", build, leftNow), statusRow("right", newer, "2026-10-13T09:30:00Z")]);
-    const found = checkoutWarnings(status(placeOf([{ path: tie, branch: "tie" }, { path: later, branch: "later" }])));
+    const found = checkoutWarnings(status(SOFLE, placeOf([{ path: tie, branch: "tie" }, { path: later, branch: "later" }])));
     assert.equal(found.length, 1, `a newer row and a tie row give one warning for the half: ${found.join(" | ")}`);
     assert.ok(found[0].includes("holds a newer row"), "the newer row wins over the tie");
     assert.ok(found[0].includes(later) && found[0].includes("branch later"), "the warning names the checkout with the newer row");
@@ -5043,7 +5235,7 @@ async function selfTest(): Promise<void> {
   await withOthers(async (t, build, other, placeOf) => {
     writeLog(t, [statusRow("left", build, leftNow), statusRow("right", build, rightNow)]);
     const a = other("a", `${logHeader}this line is not a row\n`);
-    const found = checkoutWarnings(status(placeOf([{ path: a, branch: "broken" }])));
+    const found = checkoutWarnings(status(SOFLE, placeOf([{ path: a, branch: "broken" }])));
     assert.equal(found.length, 1, "a log that does not parse gives one warning");
     assert.ok(found[0].includes(a) && found[0].includes("branch broken"), "the warning names the checkout and the branch");
     assert.match(found[0], /line 15/, "the warning holds the line number of the parser message");
@@ -5057,7 +5249,7 @@ async function selfTest(): Promise<void> {
         throw new Error("fatal: not a git repository");
       },
     };
-    const found = checkoutWarnings(status(place));
+    const found = checkoutWarnings(status(SOFLE, place));
     assert.equal(found.length, 1, "git that cannot list the checkouts gives one warning");
     assert.match(found[0], /cannot list the other checkouts.*not a git repository/s, "the warning says why");
   });
@@ -5094,7 +5286,7 @@ async function selfTest(): Promise<void> {
       statusRow("left", writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040"), "2026-10-09T20:00:00Z", { commit: first.commit }),
       statusRow("right", writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50041"), "2026-10-09T20:05:00Z", { commit: second.commit }),
     ]);
-    const report = status({ ...t.place, westAt });
+    const report = status(SOFLE, { ...t.place, westAt });
     const pinFound = report.warnings.filter((warning) => warning.includes("ZMK pin"));
     assert.equal(pinFound.length, 1, "status with a real repository warns about different pins");
     assert.match(pinFound[0], /3333333.*4444444/s, "the warning names both short pins");
@@ -5147,7 +5339,7 @@ async function selfTest(): Promise<void> {
       join(feature, TEST_FIRMWARE_DIR, FLASH_LOG_FILE),
       logHeader + rowsText([statusRow("left", build, leftNow), statusRow("right", build, rightNewer)]),
     );
-    const report = status({ ...t.place, firmwareRoot: join(repo, TEST_FIRMWARE_DIR), otherCheckouts: gitOtherCheckouts(repo) });
+    const report = status(SOFLE, { ...t.place, firmwareRoot: join(repo, FIRMWARE_ROOT), otherCheckouts: gitOtherCheckouts(repo) });
     const found = checkoutWarnings(report);
     assert.equal(found.length, 1, `status with real worktrees gives one warning: ${found.join(" | ")}`);
     assert.ok(found[0].includes("branch feature") && found[0].includes("right half"), "the warning names the branch and the half");
@@ -5166,7 +5358,7 @@ async function selfTest(): Promise<void> {
       /git worktree list failed/,
       "git that cannot list the worktrees stops the listing, and does not give an empty list",
     );
-    const unlisted = checkoutWarnings(status({ ...t.place, otherCheckouts: gitOtherCheckouts(plain) }));
+    const unlisted = checkoutWarnings(status(SOFLE, { ...t.place, otherCheckouts: gitOtherCheckouts(plain) }));
     assert.equal(unlisted.length, 1, `status gives one warning when git cannot list the checkouts: ${unlisted.join(" | ")}`);
     assert.match(unlisted[0], /cannot list the other checkouts/, "the warning says that the listing failed");
   });
@@ -5188,7 +5380,7 @@ async function selfTest(): Promise<void> {
 
   // --- run and realPlace ------------------------------------------------------
   const real = realPlace();
-  assert.equal(real.firmwareRoot, join(repoRoot(), TEST_FIRMWARE_DIR), "the real firmware root is the firmware/ of the checkout");
+  assert.equal(real.firmwareRoot, join(repoRoot(), "firmware"), "the real firmware root is the firmware/ of the checkout, which holds one directory for each keyboard");
   assert.equal(real.cwd, process.cwd(), "the real working directory is the working directory");
   assert.equal(real.volumes, "/Volumes", "the real drives mount in /Volumes");
   assert.equal(real.openTimeoutMs, 60_000, "the drive gets 60 seconds to open");
@@ -5231,7 +5423,7 @@ async function selfTest(): Promise<void> {
     pointLatest(t.firmwareRoot, build.name);
     const half = simulateHalf(join(t.volumes, DRIVE_PREFIX), { openAfterMs: 5, closes: true });
     try {
-      const done = await run(["right"], t.place);
+      const done = await run(["sofle", "right"], t.place);
       assert.equal(done.exitCode, 0, "a flash that is done exits 0");
       assert.deepEqual(done.err, [], "a flash that is done prints nothing to standard error");
       const out = done.out.join("\n");
@@ -5242,7 +5434,7 @@ async function selfTest(): Promise<void> {
       half.stop();
     }
 
-    const refusedRun = await run(["left", "right"], t.place);
+    const refusedRun = await run(["sofle", "left", "right"], t.place);
     assert.equal(refusedRun.exitCode, 2, "a command line that the script cannot read exits 2");
     assert.deepEqual(refusedRun.out, [], "a stop prints nothing to standard output");
     assert.ok(refusedRun.err.join("\n").includes("one half"), "the stop says why");
@@ -5274,7 +5466,7 @@ async function selfTest(): Promise<void> {
     const drive = writeFakeDrive(t.volumes, readBack);
     const logBefore = readFileSync(logPath, "utf8");
 
-    const done = await run(["--identify"], t.place);
+    const done = await run(["sofle", "--identify"], t.place);
     assert.deepEqual(done.err, [], "identify: a match that agrees prints nothing to standard error");
     assert.equal(done.exitCode, 0, "identify: a right read-back that agrees with the log exits 0");
     assert.ok(
@@ -5302,7 +5494,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "left", "sofle_left")]));
     writeFakeDrive(t.volumes, makeReadBack(build.bytes.sofle_left));
 
-    const done = await run(["--identify"], t.place);
+    const done = await run(["sofle", "--identify"], t.place);
     assert.deepEqual(done.err, [], "identify: a left read-back prints nothing to standard error");
     assert.equal(done.exitCode, 0, "identify: a left read-back that agrees with the log exits 0");
     assert.deepEqual(
@@ -5323,7 +5515,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "settings_reset")]));
     writeFakeDrive(t.volumes, makeReadBack(build.bytes.settings_reset));
 
-    const done = await run(["right", "--identify"], t.place);
+    const done = await run(["sofle", "right", "--identify"], t.place);
     assert.deepEqual(done.err, [], "identify: a settings_reset read-back prints nothing to standard error");
     assert.equal(done.exitCode, 0, "identify: a settings_reset read-back that agrees with the last right row exits 0");
     assert.deepEqual(
@@ -5346,7 +5538,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(next, "right", "sofle_right")]));
     writeFakeDrive(t.volumes, makeReadBack([old.bytes.sofle_right, next.bytes.sofle_right]));
 
-    const done = await run(["--identify"], t.place);
+    const done = await run(["sofle", "--identify"], t.place);
     assert.deepEqual(done.err, [], "identify: a read-back with an old tail prints nothing to standard error");
     assert.equal(done.exitCode, 0, "identify: a read-back with an old tail after the new image exits 0");
     assert.deepEqual(
@@ -5373,7 +5565,7 @@ async function selfTest(): Promise<void> {
       rmSync(join(t.volumes, DRIVE_PREFIX), { recursive: true, force: true });
       writeFakeDrive(t.volumes, makeReadBack(changed));
 
-      const done = await run(["right", "--identify"], t.place);
+      const done = await run(["sofle", "right", "--identify"], t.place);
       assert.deepEqual(done.err, [], `identify: a changed ${where} prints nothing to standard error`);
       assert.equal(done.exitCode, 1, `identify: a changed ${where} exits 1`);
       assert.deepEqual(
@@ -5398,7 +5590,7 @@ async function selfTest(): Promise<void> {
     writeFakeDrive(t.volumes, makeReadBack(first.bytes.sofle_right));
     for (const build of [first, second]) {
       writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "sofle_right")]));
-      const done = await run(["--identify"], t.place);
+      const done = await run(["sofle", "--identify"], t.place);
       assert.deepEqual(done.err, [], `identify: equal builds with a row for ${build.name} print nothing to standard error`);
       assert.equal(done.exitCode, 0, `identify: a row for ${build.name} agrees when two directories hold equal bytes`);
       assert.deepEqual(
@@ -5451,7 +5643,7 @@ async function selfTest(): Promise<void> {
       writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "sofle_right")]));
       writeFakeDrive(t.volumes, damage(makeReadBack(build.bytes.sofle_right)));
 
-      const done = await run(["--identify"], t.place);
+      const done = await run(["sofle", "--identify"], t.place);
       const message = done.err.join("\n");
       assert.equal(done.exitCode, 2, `identify: a read-back where ${defect} exits 2`);
       assert.deepEqual(done.out, [], `identify: a read-back where ${defect} prints nothing to standard output`);
@@ -5474,7 +5666,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "sofle_right")]));
     writeFakeDrive(t.volumes, makeReadBack(build.bytes.sofle_right));
 
-    const done = await run(["--identify"], t.place);
+    const done = await run(["sofle", "--identify"], t.place);
     assert.equal(done.exitCode, 2, "identify: an image of firmware/ that does not parse exits 2");
     assert.deepEqual(done.out, [], "identify: an image that does not parse leaves standard output empty");
     assert.ok(
@@ -5502,7 +5694,7 @@ async function selfTest(): Promise<void> {
       writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "sofle_right")]));
       writeFakeDrive(t.volumes, withFamily(makeReadBack(build.bytes.sofle_right), family));
 
-      const done = await run(["--identify"], t.place);
+      const done = await run(["sofle", "--identify"], t.place);
       assert.equal(done.exitCode, exitCode, `identify: a read-back with ${what} exits ${exitCode}: ${JSON.stringify(done.err)}`);
       if (exitCode === 2) {
         assert.match(
@@ -5523,7 +5715,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "sofle_right")]));
     writeFakeDrive(t.volumes, makeReadBack(build.bytes.sofle_right));
 
-    const done = await run(["--identify"], t.place);
+    const done = await run(["sofle", "--identify"], t.place);
     assert.equal(done.exitCode, 2, "identify: an image with the board ID of the nice!nano exits 2");
     assert.match(
       done.err.join("\n"),
@@ -5540,7 +5732,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "sofle_right")]));
     writeFakeDrive(t.volumes, makeReadBack(build.bytes.sofle_right));
 
-    const done = await run(["--identify"], t.place);
+    const done = await run(["sofle", "--identify"], t.place);
     assert.equal(done.exitCode, 2, "identify: a .uf2 file that maps to no image exits 2");
     assert.deepEqual(done.out, [], "identify: a .uf2 file that maps to no image leaves standard output empty");
     assert.ok(done.err.join("\n").includes("extra.uf2"), `identify: the stop names the file: ${JSON.stringify(done.err)}`);
@@ -5554,7 +5746,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(next, "right", "sofle_right")]));
     writeFakeDrive(t.volumes, makeReadBack(null, 0x1000, 0x26100));
 
-    const done = await run(["--identify"], t.place);
+    const done = await run(["sofle", "--identify"], t.place);
     assert.equal(done.exitCode, 2, "identify: a read-back that ends before every image exits 2");
     assert.deepEqual(done.out, [], "identify: a read-back that does not cover the images prints nothing to standard output");
     const expected = [old.name, next.name].flatMap((name) => ["settings_reset", "sofle_left", "sofle_right"].map((image) => `${name}/${image}`));
@@ -5572,7 +5764,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(next, "right", "settings_reset")]));
     writeFakeDrive(t.volumes, makeReadBack(next.bytes.settings_reset, 0x1000, 0x26100));
 
-    const done = await run(["right", "--identify"], t.place);
+    const done = await run(["sofle", "right", "--identify"], t.place);
     assert.deepEqual(done.err, [], "identify: an uncovered image leaves standard error empty when another image matches");
     assert.equal(done.exitCode, 0, "identify: an uncovered image does not block a match that agrees with the log");
     assert.deepEqual(
@@ -5592,7 +5784,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(imagePath, changed);
     writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([testRow(build, "right", "sofle_right")]));
 
-    const done = await run(["--identify"], t.place);
+    const done = await run(["sofle", "--identify"], t.place);
     const message = done.err.join("\n");
     assert.equal(done.exitCode, 2, "identify: a file that disagrees with its manifest exits 2 when no drive stands");
     assert.deepEqual(done.out, [], "identify: the stop before the wait prints nothing to standard output");
@@ -5623,7 +5815,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(logPath, logHeader + rowsText([earlierRow(older, "right", "sofle_right")]));
     writeFakeDrive(t.volumes, makeReadBack(newer.bytes.sofle_right));
 
-    const done = await run(["--identify"], t.place);
+    const done = await run(["sofle", "--identify"], t.place);
     assert.deepEqual(done.err, [], "identify: a disagreement prints nothing to standard error");
     assert.equal(done.exitCode, 1, "identify: a match that differs from the last row of the half exits 1");
     assert.ok(
@@ -5633,7 +5825,7 @@ async function selfTest(): Promise<void> {
     const warnings = done.out.filter((line) => line.startsWith("warning: "));
     assert.equal(warnings.length, 1, "identify: a disagreement gives one warning");
     assert.ok(
-      warnings[0].includes("./scripts/flash.ts right --already-flashed --firmware 2026-10-12-0e6bfa6. "),
+      warnings[0].includes("./scripts/flash.ts sofle right --already-flashed --firmware 2026-10-12-0e6bfa6. "),
       `identify: the warning gives the command with the newer build: ${warnings[0]}`,
     );
     assert.ok(warnings[0].includes("--flashed-at"), "identify: the warning names --flashed-at");
@@ -5649,7 +5841,7 @@ async function selfTest(): Promise<void> {
       "identify: the command adds a right row for the newer build with the source by hand",
     );
 
-    const again = await run(["--identify"], t.place);
+    const again = await run(["sofle", "--identify"], t.place);
     assert.equal(again.exitCode, 0, "identify: the read-back agrees after the command adds the row");
     assert.ok(again.out.some((line) => line.endsWith("(agrees)")), "identify: the log line says (agrees) after the command");
   });
@@ -5661,7 +5853,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([earlierRow(build, "left", "sofle_left")]));
     writeFakeDrive(t.volumes, makeReadBack(build.bytes.sofle_right));
 
-    const done = await run(["--identify"], t.place);
+    const done = await run(["sofle", "--identify"], t.place);
     assert.deepEqual(done.err, [], "identify: a half with no row prints nothing to standard error");
     assert.equal(done.exitCode, 1, "identify: a half with no row exits 1");
     assert.ok(done.out.includes("log    right  no row"), `identify: the log line says no row: ${JSON.stringify(done.out)}`);
@@ -5681,7 +5873,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([earlierRow(older, "right", "sofle_right")]));
     writeFakeDrive(t.volumes, makeReadBack(newer.bytes.settings_reset));
 
-    const done = await run(["right", "--identify"], t.place);
+    const done = await run(["sofle", "right", "--identify"], t.place);
     assert.deepEqual(done.err, [], "identify: a settings_reset disagreement prints nothing to standard error");
     assert.equal(done.exitCode, 1, "identify: a settings_reset read-back that differs from the last row exits 1");
     const args = commandOfWarning(done.out);
@@ -5724,7 +5916,7 @@ async function selfTest(): Promise<void> {
       writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([earlierRow(stale, "right", "sofle_right")]));
       writeFakeDrive(t.volumes, makeReadBack(builds[0].bytes.sofle_right));
 
-      const done = await run(["--identify"], t.place);
+      const done = await run(["sofle", "--identify"], t.place);
       assert.equal(done.exitCode, 1, `identify: ${chooseCase.label}: a row of another build exits 1`);
       assert.deepEqual(
         commandOfWarning(done.out),
@@ -5744,7 +5936,7 @@ async function selfTest(): Promise<void> {
     writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([earlierRow(stale, "right", "sofle_right")]));
     writeFakeDrive(t.volumes, makeReadBack(upper.bytes.sofle_right));
 
-    const done = await run(["--identify"], t.place);
+    const done = await run(["sofle", "--identify"], t.place);
     assert.equal(done.exitCode, 1, "identify: builds named by case: a row of another build exits 1");
     assert.deepEqual(
       commandOfWarning(done.out),
@@ -5765,14 +5957,14 @@ async function selfTest(): Promise<void> {
       writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([earlierRow(build, half, wrong === "sofle_left" ? "sofle_right" : "sofle_left")]));
       writeFakeDrive(t.volumes, makeReadBack(build.bytes[wrong]));
 
-      const done = await run([half, "--identify"], t.place);
+      const done = await run(["sofle", half, "--identify"], t.place);
       assert.deepEqual(done.err, [], `identify: the ${half} half with the ${other} image prints nothing to standard error`);
       assert.equal(done.exitCode, 1, `identify: the ${half} half with the image of the ${other} half exits 1`);
       const warnings = done.out.filter((line) => line.startsWith("warning: "));
       assert.equal(warnings.length, 1, `identify: the wrong ${half} half gives one warning`);
       assert.ok(
         warnings[0].includes(`The ${half} half runs ${wrong}, the image of the other half.`) &&
-          warnings[0].includes(`./scripts/flash.ts ${half}.`),
+          warnings[0].includes(`./scripts/flash.ts sofle ${half}.`),
         `identify: the warning names the image of the other half and gives the command to flash the ${half} half: ${warnings[0]}`,
       );
       assert.ok(
@@ -5790,13 +5982,13 @@ async function selfTest(): Promise<void> {
     writeFileSync(join(t.firmwareRoot, FLASH_LOG_FILE), logHeader + rowsText([earlierRow(build, "right", "sofle_right")]));
     writeFakeDrive(t.volumes, makeReadBack(build.bytes.settings_reset));
 
-    const done = await run(["--identify"], t.place);
+    const done = await run(["sofle", "--identify"], t.place);
     assert.deepEqual(done.err, [], "identify: a settings_reset read-back with no half prints nothing to standard error");
     assert.equal(done.exitCode, 1, "identify: a settings_reset read-back with no half exits 1");
     const warnings = done.out.filter((line) => line.startsWith("warning: "));
     assert.equal(warnings.length, 1, "identify: a settings_reset read-back with no half gives one warning");
     assert.ok(
-      warnings[0].includes("./scripts/flash.ts left --identify") && warnings[0].includes("./scripts/flash.ts right --identify"),
+      warnings[0].includes("./scripts/flash.ts sofle left --identify") && warnings[0].includes("./scripts/flash.ts sofle right --identify"),
       `identify: the warning gives the command for each half: ${warnings[0]}`,
     );
     assert.ok(
@@ -5840,7 +6032,7 @@ async function selfTest(): Promise<void> {
       await withRoot(async (t) => {
         writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
         stop.setup(t);
-        const done = await run(["--identify"], t.place);
+        const done = await run(["sofle", "--identify"], t.place);
         assert.equal(done.exitCode, 2, `identify: ${stop.label} exits 2`);
         assert.deepEqual(done.out, [], `identify: ${stop.label} prints nothing to standard output`);
         assert.ok(stop.message.test(done.err.join("\n")), `identify: ${stop.label} says why: ${JSON.stringify(done.err)}`);
@@ -5855,7 +6047,7 @@ async function selfTest(): Promise<void> {
     await withRoot(async (t) => {
       writeFakeUf2Build(t.firmwareRoot, "2026-10-12-0e6bfa6", COMMIT_B);
       const place: Place = { ...t.place, openTimeoutMs: 500, tickMs: 100 };
-      const done = await run(named === null ? ["--identify"] : [named, "--identify"], place);
+      const done = await run(named === null ? ["sofle", "--identify"] : ["sofle", named, "--identify"], place);
       const whose = named === null ? "the half" : `the ${named} half`;
       assert.equal(done.exitCode, 2, `identify ${named ?? "with no half"}: no drive exits 2`);
       assert.deepEqual(
@@ -5884,7 +6076,7 @@ async function selfTest(): Promise<void> {
     const started = Date.now();
     let guard: NodeJS.Timeout | undefined;
     const done = await Promise.race([
-      run(["--identify"], t.place),
+      run(["sofle", "--identify"], t.place),
       new Promise<null>((resolve) => {
         guard = setTimeout(() => resolve(null), TEST_READ_GUARD_MS);
       }),
@@ -5911,7 +6103,7 @@ async function selfTest(): Promise<void> {
     assert.equal(readBack.length, 4 * 1024 * 1024 + TEST_UF2_BLOCK, "identify: the oversize read-back is 4 MiB and one block");
     writeFakeDrive(t.volumes, readBack);
 
-    const done = await run(["--identify"], t.place);
+    const done = await run(["sofle", "--identify"], t.place);
     assert.equal(done.exitCode, 2, "identify: a read-back over the size limit exits 2");
     assert.deepEqual(done.out, [], "identify: a read-back over the size limit prints nothing to standard output");
     const message = done.err.join("\n");
@@ -5925,7 +6117,7 @@ async function selfTest(): Promise<void> {
     const drive = writeFakeDrive(t.volumes, null);
     mkdirSync(join(drive, READBACK_FILE));
 
-    const done = await run(["--identify"], t.place);
+    const done = await run(["sofle", "--identify"], t.place);
     assert.equal(done.exitCode, 2, "identify: a CURRENT.UF2 that cat cannot read exits 2");
     assert.deepEqual(done.out, [], "identify: a CURRENT.UF2 that cat cannot read prints nothing to standard output");
     assert.ok(/cat could not read .*CURRENT\.UF2: .*directory/.test(done.err.join("\n")), `identify: the stop gives the words of cat: ${JSON.stringify(done.err)}`);
@@ -5967,7 +6159,7 @@ async function selfTest(): Promise<void> {
         writeFakeDrive(t.volumes, world.damage(marked));
         const before = snapshotTree(t.root);
 
-        const done = await run(["--identify"], t.place);
+        const done = await run(["sofle", "--identify"], t.place);
         assert.equal(done.exitCode, world.exitCode, `identify: ${world.label} exits ${world.exitCode}: ${JSON.stringify([...done.out, ...done.err])}`);
         assert.deepEqual(snapshotTree(t.root), before, `identify: ${world.label} writes no file and changes no file`);
         const seen = [...done.out, ...done.err];
