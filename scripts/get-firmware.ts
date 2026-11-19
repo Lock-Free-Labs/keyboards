@@ -1776,21 +1776,28 @@ function selfTest(): void {
       `a red merge job stops the ${keyboard}`,
     );
   }
-  assert.equal(
-    verdictOf(withJob("corne_left", "failure"), SOFLE),
-    "usable",
-    "a red build of the Corne does not stop the Sofle",
+  // The merge job needs every build, so a red build skips it and the run has no artifact.
+  const redCorneJobs: readonly Job[] = BOTH_JOBS.map((job) => {
+    if (job.name.includes("corne_left")) return { ...job, conclusion: "failure" };
+    if (job.name.includes("Merge Output Artifacts")) return { ...job, conclusion: "skipped" };
+    return job;
+  });
+  // A build still runs, so the merge job is not in the job list yet.
+  const runningCorneJobs: readonly Job[] = BOTH_JOBS.filter((job) => !job.name.includes("Merge Output Artifacts")).map(
+    (job) => (job.name.includes("corne_right") ? { ...job, conclusion: null } : job),
   );
-  assert.equal(
-    verdictOf(withJob("corne_right", null), SOFLE),
-    "usable",
-    "a Corne build that still runs does not hold the Sofle",
-  );
-  assert.equal(
-    verdictOf(withJob("sofle_right", "failure"), CORNE),
-    "usable",
-    "a red build of the Sofle does not stop the Corne",
-  );
+  for (const keyboard of KEYBOARDS) {
+    assert.equal(
+      judge({ jobs: redCorneJobs, artifacts: [] }, keyboard),
+      "build not green",
+      `a red build of the Corne, with a skipped merge job, stops the ${keyboard}`,
+    );
+    assert.equal(
+      judge({ jobs: runningCorneJobs, artifacts: [] }, keyboard),
+      "build still runs",
+      `a Corne build that still runs, with no merge job yet, holds the ${keyboard}`,
+    );
+  }
   assert.equal(
     verdictOf(withJob("corne_left", "failure"), CORNE),
     "build not green",
@@ -2324,18 +2331,34 @@ function selfTest(): void {
     dropToolRun(corne);
   }
 
-  // A red build of the Corne alone does not stop the download of the Sofle.
+  // The merge job needs every build. A red build of the Corne skips it, and the Sofle gets no download.
   const redCorne = runTool(SOFLE, [], {
     branch: "zmk-main",
     build: {
-      jobs: MAIN_GREEN_JOBS.map((job) => (job.name.includes("corne_left") ? { ...job, conclusion: "failure" } : job)),
-      files: MAIN_ARCHIVE,
+      jobs: MAIN_GREEN_JOBS.map((job) => {
+        if (job.name.includes("corne_left")) return { ...job, conclusion: "failure" };
+        if (job.name.includes("Merge Output Artifacts")) return { ...job, conclusion: "skipped" };
+        return job;
+      }),
+      files: [],
+      artifacts: false,
     },
   });
   try {
-    assert.equal(redCorne.status, 0, `a red Corne build never stops the Sofle: ${redCorne.stderr.trim()}`);
+    assert.equal(redCorne.status, 2, `a red Corne build stops the Sofle: ${redCorne.stderr.trim()}`);
+    assert.match(redCorne.stderr, /build not green/, `the reason is the red build: ${redCorne.stderr.trim()}`);
   } finally {
     dropToolRun(redCorne);
+  }
+
+  // A Corne build that still runs holds the Sofle. The reason is the build, not the artifact.
+  const corneRunningForSofle = runTool(SOFLE, [], { branch: "zmk-main", build: MAIN_CORNE_RUNNING_BUILD });
+  try {
+    assert.equal(corneRunningForSofle.status, 2, `a Corne build that still runs holds the Sofle: ${corneRunningForSofle.stderr.trim()}`);
+    assert.match(corneRunningForSofle.stderr, /build still runs/, `the reason is the build that runs: ${corneRunningForSofle.stderr.trim()}`);
+    assert.doesNotMatch(corneRunningForSofle.stderr, /no firmware artifact/, "the reason is not the missing artifact");
+  } finally {
+    dropToolRun(corneRunningForSofle);
   }
 
   // An archive that lacks a file of the keyboard stops the run, and writes no directory.
