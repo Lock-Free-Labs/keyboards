@@ -14,3 +14,5 @@ row with the source `by hand` later, when a person runs `--already-flashed`.
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-11-19 | left | `corne_left` | `2026-11-19-a328685` | `a328685dbc98f5f21acb8b4318ac0d99e50a0033` | `6ee0cb4012f1393fdd633a395330a97b96c6b335d6b223a18988c0af48815997` | by hand |
 | 2026-11-19 | right | `corne_right` | `2026-11-19-a328685` | `a328685dbc98f5f21acb8b4318ac0d99e50a0033` | `c1e21a82a79843ef9925fa66bf0ca8dc2c656aef943fcc7958e755fd849fcfd7` | by hand |
+| 2026-11-20T01:31:02Z | left | `corne_left` | `2026-11-19-a328685` | `a328685dbc98f5f21acb8b4318ac0d99e50a0033` | `6ee0cb4012f1393fdd633a395330a97b96c6b335d6b223a18988c0af48815997` | tool |
+| 2026-11-20T01:31:57Z | right | `corne_right` | `2026-11-19-a328685` | `a328685dbc98f5f21acb8b4318ac0d99e50a0033` | `c1e21a82a79843ef9925fa66bf0ca8dc2c656aef943fcc7958e755fd849fcfd7` | tool |
