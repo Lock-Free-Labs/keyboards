@@ -4748,10 +4748,11 @@ async function selfTest(): Promise<void> {
   });
 
   // --- flash: a log that the script cannot write stops the flash before the copy ---
+  const READ_ONLY_DIRECTORY = `${TEST_FIRMWARE_DIR}/ is read-only`;
   for (const state of [
-    "no log, and firmware/ is read-only",
+    `no log, and ${READ_ONLY_DIRECTORY}`,
     "a log that is read-only",
-    "a writable log, and firmware/ is read-only",
+    `a writable log, and ${READ_ONLY_DIRECTORY}`,
   ] as const) {
     await withRoot(async (t) => {
       const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
@@ -4759,7 +4760,7 @@ async function selfTest(): Promise<void> {
       const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
       const drive = join(t.volumes, DRIVE_PREFIX);
       const noLog = state.startsWith("no log");
-      const readOnlyDirectory = noLog || state.endsWith("firmware/ is read-only");
+      const readOnlyDirectory = noLog || state.endsWith(READ_ONLY_DIRECTORY);
       if (!noLog) writeFileSync(logPath, oneRowLog);
       const readOnlyPath = readOnlyDirectory ? t.firmwareRoot : logPath;
       const half = simulateHalf(drive, { openAfterMs: 5, closes: true });
