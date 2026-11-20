@@ -74,7 +74,6 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
-  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -84,6 +83,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { runsAsEntryPoint } from "./firmware-test.ts";
 
 // ---------------------------------------------------------------------------
 // What a firmware directory holds
@@ -2602,32 +2603,7 @@ function main(): void {
   getFirmware(command.keyboard, command.branch);
 }
 
-/**
- * Tell whether this file is the program that the person ran.
- *
- * This file exports its parts, so another file can import them. An import must
- * pay nothing: no download, no new firmware directory, no swing of the `latest`
- * link. Only the run from the command line does that work, and this guard is
- * the line between the two.
- *
- * Both sides go through `realpathSync`, because this repository stands behind a
- * symbolic link. An unresolved comparison holds two names of one file apart,
- * and the tool then runs for nobody.
- *
- * @returns True when the command line named this file, and false in every other
- *   case, an unreadable path among them.
- */
-function runsAsEntryPoint(): boolean {
-  const invoked = process.argv[1];
-  if (invoked === undefined) return false;
-  try {
-    return realpathSync(invoked) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return false;
-  }
-}
-
-if (runsAsEntryPoint()) {
+if (runsAsEntryPoint(import.meta.url, process.argv[1])) {
   try {
     main();
   } catch (error) {
