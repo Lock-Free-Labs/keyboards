@@ -68,8 +68,8 @@ FAST "SMILE" THEN TYPES ALT+M.
 
 ## Flash the split home row mods, and do the board tests
 
-Opened 2026-10-08. Changed 2026-11-19. Open. Issues timmattison/keyboards#10,
-#11, and #35.
+Opened 2026-10-08. Changed 2026-11-20. Open. Issues timmattison/keyboards#10,
+#11, #35, and #37.
 
 On 2026-11-17, a fast "smile" typed Alt+M on the wireless Sofle, which had the
 `balanced` rules since its flash of 2026-10-12. The wireless Corne still had
