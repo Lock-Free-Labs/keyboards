@@ -7087,10 +7087,10 @@ export async function run(args: readonly string[], place: Place): Promise<RunRes
       case "flash":
         return { exitCode: 0, out: describeRow(await flash(command, place), boardOf(command.keyboard, place), "flashed"), err: [] };
       case "both": {
-        const [left, right] = await flashBoth(command, place);
+        const [first, second] = await flashBoth(command, place);
         return {
           exitCode: 0,
-          out: [...describeRow(left, boardOf(command.keyboard, place), "flashed"), ...describeRow(right, boardOf(command.keyboard, place), "flashed")],
+          out: [...describeRow(first, boardOf(command.keyboard, place), "flashed"), ...describeRow(second, boardOf(command.keyboard, place), "flashed")],
           err: [],
         };
       }
