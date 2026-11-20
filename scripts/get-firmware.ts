@@ -2246,7 +2246,7 @@ function selfTest(): void {
     assert.doesNotMatch(
       corneRunning.stderr,
       /no firmware artifact/,
-      "the search judges the run as a run of the Corne, not of the Sofle",
+      "the reason is the build that still runs, not the missing artifact",
     );
   } finally {
     dropToolRun(corneRunning);
