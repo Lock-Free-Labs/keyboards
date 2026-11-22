@@ -268,6 +268,27 @@ EVERY STUDIO CHANGE.
 To keep a change, edit `config/corne.keymap` and commit it. Then do
 [Procedure: flash the firmware](#procedure-flash-the-firmware), step 6 included.
 
+## Why keymap-editor is not used
+
+The README of the old repository `zmk-config-corne` came from KeyboardHoarders.
+It linked to keymap-editor, <https://nickcoutsos.github.io/keymap-editor/>. On
+2026-11-22, I decided not to connect keymap-editor to this repository, and I
+did no test of it. Thus nobody knows if it reads a repository with two keymaps.
+The reasons:
+
+- Its maintainer is ending its GitHub link. The wiki page "Discontinuing GitHub
+  Integration" of `nickcoutsos/keymap-editor`, changed on 2026-10-29, says:
+  "maybe I'll shut down the server at the end of this year."
+- A save commits straight to the branch that you select. No PR opens, so the
+  parity check, the review, and the merge gate never see the change.
+- A save changes one keyboard only. `CLAUDE.md` makes a change of one keyboard
+  a change of each keyboard that can carry it.
+- It reads the repository through a GitHub App, and this repository is private.
+
+To change a key, edit `config/corne.keymap` and the keymap of each other
+keyboard. To try a key before that, use
+[Procedure: change the keymap with ZMK Studio](#procedure-change-the-keymap-with-zmk-studio).
+
 ## Procedure: flash the firmware
 
 `scripts/flash.ts` copies each file to the drive, and it records each flash in
