@@ -1717,6 +1717,20 @@ function selfTest(): void {
   );
   // MUTATION TEST: a misspelt key must fail. It must not drop the properties and pass.
   assert.throws(() => parseDevicetreeSpec(sampleWith({ propertes: {} }), "x.json"), /propertes/, "an unknown key is refused");
+  assert.deepEqual(
+    [...parseDevicetreeSpec(sampleWith({ properties: { "rst-gpios[0].flags": 6 } }), "x.json").properties],
+    [["rst-gpios[0].flags", 6]],
+    "a cell of a phandle array is a property",
+  );
+  // MUTATION TEST: a cell with a bad form must fail when the file is read. It must not become a
+  // macro name that the header does not hold, because that failure names no cause.
+  for (const bad of ["rst-gpios[0]", "rst-gpios[x].flags", "rst-gpios[0].", "rst-gpios]0[.flags"]) {
+    assert.throws(
+      () => parseDevicetreeSpec(sampleWith({ properties: { [bad]: 6 } }), "x.json"),
+      /name\[index\]\.cell/,
+      `the bad cell ${bad} is refused`,
+    );
+  }
 
   // The comparison with the generated header.
   const node = "DT_N_S_soc_S_i2c_40003000_S_trackpad_74";
@@ -1728,6 +1742,8 @@ function selfTest(): void {
     `#define ${node}_P_swipes_EXISTS 1`,
     `#define ${node}_P_scroll 1`,
     `#define ${node}_P_sensitivity 100`,
+    `#define ${node}_P_rst_gpios_IDX_0_VAL_pin 6`,
+    `#define ${node}_P_rst_gpios_IDX_0_VAL_flags 6`,
     `#define ${node}_FOREACH_PROP_ELEM(fn) fn(${node}, swipes, 0)`,
   ].join("\n");
   const expecting = (properties: Record<string, boolean | number>): DevicetreeSpec => ({
@@ -1748,6 +1764,24 @@ function selfTest(): void {
     devicetreeProblems(header, expecting({ sensitivity: 50 }))[0] ?? "",
     /sensitivity .*is 100, expected 50/,
     "a wrong number fails",
+  );
+  assert.deepEqual(
+    devicetreeProblems(header, expecting({ "rst-gpios[0].flags": 6, "rst-gpios[0].pin": 6 })),
+    [],
+    "a cell of a phandle array that matches passes",
+  );
+  // MUTATION TEST: a cell with the wrong value must fail. A reset pin with no open-drain flag is
+  // the defect that drained the battery of the right half in deep sleep.
+  assert.match(
+    devicetreeProblems(header, expecting({ "rst-gpios[0].flags": 0 }))[0] ?? "",
+    /rst-gpios\[0\]\.flags .*is 6, expected 0/,
+    "a wrong cell fails, and the problem names the cell and both values",
+  );
+  // MUTATION TEST: a cell that the header does not hold must fail. It must not pass.
+  assert.match(
+    devicetreeProblems(header, expecting({ "rst-gpios[1].flags": 6 }))[0] ?? "",
+    /no property rst-gpios\[1\]\.flags/,
+    "a cell at an index that the header does not hold fails",
   );
   // MUTATION TEST: a misspelt property must fail. It must not pass.
   assert.match(
