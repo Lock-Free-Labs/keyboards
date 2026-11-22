@@ -25,7 +25,8 @@
  *   script configures the real build of the shield and reads the devicetree
  *   header that Zephyr generates. That header holds the value that the driver
  *   compiles in. Thus a case can test the trackpad settings of the right half,
- *   which no `native_sim` build can run.
+ *   which no `native_sim` build can run. A key of the form `name[index].cell`
+ *   names one cell of a phandle array, for example `rst-gpios[0].flags`.
  * - A **build case** holds `build-case.json`. The file names a shield and the
  *   Kconfig values that its build must have. The script configures that shield
  *   with the real ZMK build (`west build --cmake-only`), with the board, the
@@ -219,7 +220,10 @@ export interface DevicetreeSpec {
   readonly shield: string;
   /** The compatible of the node, for example `azoteq,tps43`. */
   readonly compatible: string;
-  /** Each property, by its devicetree name, and the value that it must have. */
+  /**
+   * Each property, by its devicetree name, and the value that it must have. A
+   * name of the form `name[index].cell` names one cell of a phandle array.
+   */
   readonly properties: ReadonlyMap<string, boolean | number>;
 }
 
@@ -457,6 +461,34 @@ export function devicetreeToken(name: string): string {
   return name.toLowerCase().replace(/[-,.@/+]/g, "_");
 }
 
+/** The form of a key that names one cell of a phandle array, for example `rst-gpios[0].flags`. */
+const PHANDLE_CELL = /^([^[\]]+)\[(\d+)\]\.([A-Za-z0-9_-]+)$/;
+
+/**
+ * Turn a property key of `devicetree.json` into the part of the macro name after `<node>_P_`.
+ *
+ * A plain key, for example `three-finger-swipe`, names a property. Its part is
+ * the token of the name. A key of the form `name[index].cell`, for example
+ * `rst-gpios[0].flags`, names one cell of one entry of a phandle array. Zephyr
+ * writes that cell as `<name>_IDX_<index>_VAL_<cell>`, and `DT_INST_GPIO_FLAGS`
+ * reads that macro.
+ *
+ * @param property The key from `devicetree.json`.
+ * @returns The part of the macro name, for example `rst_gpios_IDX_0_VAL_flags`.
+ * @throws If the key holds `[` or `]` but does not have the form `name[index].cell`.
+ *   Such a key would give a macro that no header holds, and that failure names no cause.
+ */
+export function propertyMacroSuffix(property: string): string {
+  const cell = PHANDLE_CELL.exec(property);
+  if (cell !== null) {
+    return `${devicetreeToken(cell[1])}_IDX_${cell[2]}_VAL_${devicetreeToken(cell[3])}`;
+  }
+  if (/[[\]]/.test(property)) {
+    throw new Error(`the property ${property} must have the form name[index].cell, for example rst-gpios[0].flags`);
+  }
+  return devicetreeToken(property);
+}
+
 /**
  * Tell if a JSON value is an object, and not an array or null.
  *
@@ -508,6 +540,11 @@ export function parseDevicetreeSpec(text: string, source: string): DevicetreeSpe
   if (!isJsonObject(listed)) throw new Error(`${source}: properties must be a JSON object`);
   const properties = new Map<string, boolean | number>();
   for (const [property, value] of Object.entries(listed)) {
+    try {
+      propertyMacroSuffix(property);
+    } catch (error) {
+      throw new Error(`${source}: ${error instanceof Error ? error.message : String(error)}`);
+    }
     if (typeof value === "boolean" || (typeof value === "number" && Number.isSafeInteger(value))) {
       properties.set(property, value);
     } else {
@@ -564,7 +601,7 @@ export function devicetreeProblems(header: string, spec: DevicetreeSpec): string
   }
   const problems: string[] = [];
   for (const [property, expected] of spec.properties) {
-    const macro = `${node}_P_${devicetreeToken(property)}`;
+    const macro = `${node}_P_${propertyMacroSuffix(property)}`;
     const actual = macros.get(macro);
     const wanted = typeof expected === "boolean" ? (expected ? "1" : "0") : String(expected);
     if (actual === undefined) {
