@@ -4877,6 +4877,11 @@ function selfTest(): void {
   assert.equal(translate("LSFT(KC_LBRACKET)"), "kp LBRC", "a shifted keycode");
   assert.equal(translate("LCTL_T(KC_A)"), "hml LCTRL A", "a home row mod of the left hand");
   assert.equal(translate("RGUI_T(KC_K)"), "hmr RIGHT_GUI K", "a home row mod of the right hand");
+  // L sends left Alt, not right Alt. WezTerm on macOS sends Alt for the left
+  // Option key only, and types a special character for the right one
+  // (timmattison/keyboards#45). An old export with right Alt on L must fail.
+  assert.equal(translate("LALT_T(KC_L)"), "hmr LEFT_ALT L", "left Alt on L, a key of the right hand");
+  assert.throws(() => translate("RALT_T(KC_L)"), /no translation for the QMK keycode RALT_T\(KC_L\)/);
   assert.equal(translate("LSFT_T(KC_F)"), "hsl LEFT_SHIFT F", "the Shift home row mod of the left hand");
   assert.equal(translate("RSFT_T(KC_J)"), "hsr RIGHT_SHIFT J", "the Shift home row mod of the right hand");
   assert.equal(translate("KC_TRNS"), TRANSPARENT, "transparent");
@@ -7719,7 +7724,7 @@ function selfTest(): void {
   const corneBase = (): string[] => {
     const layer = Array<string>(SHARED_PER_LAYER).fill("kp X");
     ["hml LCTRL A", "hml LEFT_ALT S", "hml LEFT_GUI D", "hsl LEFT_SHIFT F"].forEach((b, i) => (layer[13 + i] = b));
-    ["hsr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr RIGHT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (layer[19 + i] = b));
+    ["hsr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr LEFT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (layer[19 + i] = b));
     return layer;
   };
   const triggersFor = (own: Side): number[] =>
@@ -8006,7 +8011,7 @@ function selfTest(): void {
     [SOFLE_NODES_FIXTURE]: corneNodes,
   });
   ["hml LCTRL A", "hml LEFT_ALT S", "hml LEFT_GUI D", "hsl LEFT_SHIFT F"].forEach((b, i) => (sofleBase[25 + i] = b));
-  ["hsr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr RIGHT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (sofleBase[31 + i] = b));
+  ["hsr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr LEFT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (sofleBase[31 + i] = b));
   // The hand of each wired key, as the firmware source gives it. Each key has
   // the hand that its side needs: `*` for a thumb, else `L` or `R`.
   const handFor = (side: Side): string => (side === THUMB_SIDE ? "*" : side === LEFT_SIDE ? "L" : "R");
