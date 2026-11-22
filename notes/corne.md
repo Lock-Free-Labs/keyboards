@@ -271,10 +271,10 @@ To keep a change, edit `config/corne.keymap` and commit it. Then do
 ## Why keymap-editor is not used
 
 The README of the old repository `zmk-config-corne` came from KeyboardHoarders.
-It linked to keymap-editor, <https://nickcoutsos.github.io/keymap-editor/>. On
-2026-11-22, I decided not to connect keymap-editor to this repository, and I
-did no test of it. Thus nobody knows if it reads a repository with two keymaps.
-The reasons:
+My commit `3e51d42` put a link to keymap-editor in that README:
+<https://nickcoutsos.github.io/keymap-editor/>. On 2026-11-22, I decided not
+to connect keymap-editor to this repository, and I did no test of it. Thus
+nobody knows if it reads a repository with two keymaps. The reasons:
 
 - Its maintainer is ending its GitHub link. The wiki page "Discontinuing GitHub
   Integration" of `nickcoutsos/keymap-editor`, changed on 2026-10-29, says:
