@@ -671,7 +671,7 @@ See [Which method reaches which half](#which-method-reaches-which-half).
 | The combo D+L = Delete (positions 27 and 33) | D and L are home row mods too, so the combo turns a GUI+Alt chord into Delete. |
 | The combo A+B = Escape (positions 25 and 41) | A is a home row mod, so the combo turns a fast Control+B into Escape. |
 | The `caps` behavior | No layer bound it. |
-| The `ext_power.h` include and the `&ext_power EP_TOG` key | The Corne `ADJ` has no such key. The keyboard has no display and no light for it to switch. |
+| The `ext_power.h` include and the `&ext_power EP_TOG` key | The Corne `ADJ` has no such key. The trackpad gets its power from VCC on the display header of the right half. A push of `EP_TOG` turns off VCC on both halves (`BEHAVIOR_LOCALITY_GLOBAL` in `app/src/behaviors/behavior_ext_power.c` of ZMK `5b51501`), thus it turns off the trackpad. See [The reset pin is open drain](#the-reset-pin-is-open-drain). |
 | `BT_SEL 3`, `BT_SEL 4`, and `&caps_word` on `ADJUST` | The Corne `ADJ` replaces that layer. |
 | Mute and Play/Pause on the encoder pushes | The `.vil` gives the pushes no function. |
 | The arrow and page keys on the encoders of the other layers | The `.vil` binds the encoders on layer 0 only. |
