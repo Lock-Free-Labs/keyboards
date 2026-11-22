@@ -276,9 +276,9 @@ My commit `3e51d42` put a link to keymap-editor in that README:
 to connect keymap-editor to this repository, and I did no test of it. Thus
 nobody knows if it reads a repository with two keymaps. The reasons:
 
-- Its maintainer is ending its GitHub link. The wiki page "Discontinuing GitHub
-  Integration" of `nickcoutsos/keymap-editor`, changed on 2026-10-29, says:
-  "maybe I'll shut down the server at the end of this year."
+- Its maintainer wrote that its GitHub link can stop. The wiki page
+  "Discontinuing GitHub Integration" of `nickcoutsos/keymap-editor`, changed on
+  2026-10-29, says: "maybe I'll shut down the server at the end of this year."
 - A save commits straight to the branch that you select. No PR opens, so the
   parity check, the review, and the merge gate never see the change.
 - A save changes one keyboard only. `CLAUDE.md` makes a change of one keyboard
