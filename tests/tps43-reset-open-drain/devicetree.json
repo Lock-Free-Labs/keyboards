@@ -1,0 +1,9 @@
+{
+  "board": "nice_nano@2.0.0//zmk",
+  "shield": "sofle_right",
+  "compatible": "azoteq,tps43",
+  "properties": {
+    "rst-gpios[0].pin": 6,
+    "rst-gpios[0].flags": 6
+  }
+}
