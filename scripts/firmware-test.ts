@@ -583,6 +583,9 @@ function headerMacros(header: string): Map<string, string> {
  * `DT_N_INST_0_<compatible>` and then to `<node>_P_<name>`. This function reads
  * the same two macros. Thus it sees the value that the driver compiles in, after
  * the board, the shield, and each overlay of this repository add their parts.
+ * For a key of the form `name[index].cell`, the second macro is
+ * `<node>_P_<name>_IDX_<index>_VAL_<cell>`, which `DT_INST_GPIO_PIN` and
+ * `DT_INST_GPIO_FLAGS` read. {@link propertyMacroSuffix} gives that name.
  *
  * @param header The text of `devicetree_generated.h`.
  * @param spec The expectations of the case.
