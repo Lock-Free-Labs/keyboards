@@ -1310,7 +1310,10 @@ one night after it. See [The reset pin is open drain](#the-reset-pin-is-open-dra
 
 The right half is the central half, so macOS shows its battery level in
 System Settings > Bluetooth. ZMK calculates the level from the voltage of the
-battery, so a difference of a few percent is not a result.
+battery with a linear formula. In that formula, 1 point of the level is 7.5 mV
+(`lithium_ion_mv_to_pct` in ZMK `5b51501`). The voltage also changes with the
+load and the temperature. Thus a difference of 5 points or less is not a
+result.
 
 1. In the evening, write down the battery level of the right half.
 2. Leave the power switch of each half on. Do not connect a USB cable.
@@ -1318,12 +1321,21 @@ battery, so a difference of a few percent is not a result.
 4. In the morning, push a key on the right half. The first key push only wakes
    the half, and it types nothing. Wait until the keyboard connects.
 5. Write down the battery level again.
-6. Record the date, the firmware, the hours, and the two levels in the table
-   below.
+6. Record the date, the firmware, the hours, the two levels, and the verdict
+   in the table below.
 
-The test passes when the level decreases less in a night after the flash than
-in a night before it. If no night before the flash exists, the test passes when
-the level decreases by no more than a few percent.
+Give each night one verdict:
+
+| Night | The level decreases by more than 5 points | The level decreases by 5 points or less |
+| --- | --- | --- |
+| Before the flash | Drain | No drain |
+| After the flash | Fail | Pass |
+
+A Pass shows that the change stopped the drain only if the drain occurred
+before the change. If the table holds nights before the flash, but none of
+them is Drain, write No result in place of Pass. With no night before the
+flash, the history in [The reset pin is open drain](#the-reset-pin-is-open-drain)
+shows the drain.
 
 ### The result of the sleep drain test
 
