@@ -93,6 +93,9 @@ Done:
   `2026-11-19-a328685` of the old repository `zmk-config-corne`. That build
   is now `firmware/corne/2026-11-19-a328685`, and
   `firmware/corne/flash-log.md` records both flashes with the source `by hand`.
+  On 2026-11-20, `scripts/flash.ts` flashed both halves again with the same
+  build. The log records these two flashes with the source `tool`. They are
+  the first flashes of the Corne through the tool.
 - The first push build of branch `issue-38` (run 44563036295) gives the same
   SHA-256 for each file as these two builds. Thus the move of issue #38
   changed no byte of the firmware, and neither keyboard needs a new flash for
