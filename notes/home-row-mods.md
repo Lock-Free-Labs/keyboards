@@ -257,7 +257,7 @@ Each case exists one time, and it runs on both keyboards:
 | `hrm-right-gui-over-a-fast-tap-stays-letters` | `K` held for 100 ms over a tap of `E` gives "ke", not GUI+E |
 | `hrm-alt-held-over-a-tap` | `S` held for 250 ms over a tap of `M` that comes before the tapping term gives Alt+M. It is a guard |
 | `hrm-right-gui-held-over-a-tap` | `K` held for 250 ms over a tap of `E` that comes before the tapping term gives GUI+E. It is a guard |
-| `hrm-right-alt-held-over-a-tap` | `L` held for 250 ms over a tap of `E` that comes before the tapping term gives Left Alt+E, not Right Alt+E. It is a guard |
+| `hrm-right-alt-held-over-a-tap` | `L` held for 250 ms over a tap of `E` that comes before the tapping term gives Left Alt+E, not Right Alt+E |
 | `hrm-alt-over-a-fast-thumb-stays-letters` | `S` held for 100 ms over a tap of Backspace gives "s" and Backspace. It pins a known cost |
 | `hrm-rollover-then-shift` | A roll from `E` into `F`, then a tap of `/` inside `F`, gives "e?". The release of `E` does not count as a key tapped inside `F` |
 | `hrm-right-rollover-then-shift` | The same rule on `J`: a roll from `P` into `J`, then a tap of `E`, gives "pE" |
@@ -301,6 +301,9 @@ guard that the comment of its keymap names:
 - The case `hrm-same-hand-arrow-types-the-letter` came after the fix. It pins a
   cost, not a rule. It passed at once. A mutation that removed
   `hold-trigger-key-positions` from `hml` made it fail.
+- On the commit before timmattison/keyboards#45 changed `L` to Left Alt,
+  `hrm-right-alt-held-over-a-tap` and `hrm-chord-soon-after-a-letter` failed.
+  `L` sent Right Alt (`0xE6`), and their snapshots expect Left Alt (`0xE2`).
 
 ### How to add a test
 
