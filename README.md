@@ -15,8 +15,9 @@ wired Sofle, the notes, the checks, and the scripts. The folders are:
 - `notes/`: [`corne.md`](notes/corne.md), [`sofle.md`](notes/sofle.md), and
   [`home-row-mods.md`](notes/home-row-mods.md).
 - `vial/`: the Vial exports of the wired Sofle.
-- `firmware/`: the firmware builds that the halves ran, with a flash log for
-  each keyboard. Git tracks `firmware/corne/` and `firmware/sofle/`.
+- `firmware/`: the firmware builds that `scripts/get-firmware.ts` downloads,
+  flashed or not, and a flash log for each keyboard. A flash log names the
+  build that each half ran. Git tracks `firmware/corne/` and `firmware/sofle/`.
 - `.review-decisions/`: one file for each code review finding that I declined.
 
 The one child repository is `vial-qmk/`. It is a fork of Vial, with its own
