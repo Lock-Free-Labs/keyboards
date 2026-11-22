@@ -638,10 +638,9 @@ new for the Corne:
 
 - One Docker volume keeps the west workspace for both keyboards. Its name is
   `keyboards-west-` and 12 hex digits of the hash of `config/west.yml`. The
-  Corne runner used the volume `zmk-config-corne-west`, and the Sofle runner
-  used volumes named `zmk-config-sofle-west-` with a hash. `docker volume ls`
-  lists those old volumes. Remove each one with `docker volume rm <name>`, for
-  example `docker volume rm zmk-config-corne-west`.
+  old Corne runner used the volume `zmk-config-corne-west`, and the old Sofle
+  runner used volumes named `zmk-config-sofle-west-` with a hash. Issue
+  timmattison/keyboards#39 removed those volumes on 2026-11-22.
 - The `firmware-tests` job in `.github/workflows/build.yml` runs `--self-test`
   and then every case, on every push. The `build` job does not wait for it. A
   red `firmware-tests` job is a real fault, but a new commit of the Zephyr
