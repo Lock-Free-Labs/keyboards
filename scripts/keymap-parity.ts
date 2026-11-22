@@ -548,7 +548,8 @@ const TRANSLATIONS: Record<string, string> = {
   "LSFT_T(KC_F)": "hsl LEFT_SHIFT F",
   "RSFT_T(KC_J)": "hsr RIGHT_SHIFT J",
   "RGUI_T(KC_K)": "hmr RIGHT_GUI K",
-  "RALT_T(KC_L)": "hmr RIGHT_ALT L",
+  // L sends left Alt. WezTerm on macOS sends Alt for the left Option key only.
+  "LALT_T(KC_L)": "hmr LEFT_ALT L",
   "RCTL_T(KC_SCOLON)": "hmr RCTRL SEMI",
 };
 
