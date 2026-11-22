@@ -791,9 +791,9 @@ suspends only at deep sleep, after 15 minutes. With `idle-sleep`, the trackpad
 does not respond after 30 seconds with no activity until a key push, because a
 suspended trackpad gives no RDY interrupt.
 
-The devicetree case `tests/tps43-reset-open-drain` reads the flags of
-`rst-gpios`. It fails if `GPIO_OPEN_DRAIN` goes. A change of `rst-gpios` needs
-a flash of the right half.
+The devicetree case `tests/tps43-reset-open-drain` reads the pin and the flags
+of `rst-gpios`. It fails if `GPIO_OPEN_DRAIN` goes. A change of `rst-gpios`
+needs a flash of the right half.
 
 ### The scroll speed
 
@@ -1104,7 +1104,8 @@ kinds of case, with no flash:
 | Build case | `build-case.json` | The Kconfig values of one half. The script configures the shield with the real ZMK build (`west build --cmake-only`), with the board and the snippet that `build.yaml` gives it. It then compares `zephyr/.config` with the expected values. |
 
 `tests/tps43-gestures` and `tests/tps43-reset-open-drain` are devicetree
-cases. The second one reads one cell of the phandle array `rst-gpios`. The
+cases. The second one reads two cells of the phandle array `rst-gpios`: the
+pin and the flags. The
 build cases
 `tests/sofle-right-central` and `tests/sofle-left-peripheral` test which half is
 the central half. Only the build knows the role, so the case asks the build and
