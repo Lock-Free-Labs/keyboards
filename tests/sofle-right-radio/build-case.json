@@ -1,0 +1,8 @@
+{
+  "description": "The right half uses the 1M PHY and the maximum transmit power (timmattison/keyboards#20). CONFIG_BT_CTLR_PHY_2M is n, so the controller has no 2M PHY. The host does not ask for it, and the controller refuses a 2M request from the left half or from the computer. The 1M PHY gives about 3 dB more margin than the 2M PHY. CONFIG_BT_CTLR_TX_PWR_DBM is 8, the maximum of the nRF52840, so a later change cannot lower the power with no failure.",
+  "shield": "sofle_right",
+  "kconfig": {
+    "CONFIG_BT_CTLR_PHY_2M": "n",
+    "CONFIG_BT_CTLR_TX_PWR_DBM": "8"
+  }
+}

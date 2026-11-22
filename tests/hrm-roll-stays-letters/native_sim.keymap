@@ -1,0 +1,21 @@
+/*
+ * Roll from F to /: press F, press /, release F, then release /.
+ *
+ * F comes up before /, as in normal fast text. That is a roll, not a tap
+ * inside F, so the keyboard must type "f/" and give no Shift.
+ *
+ * This case passes with each flavor that this repository used. It proves
+ * that a change of the flavor keeps the rolls of fast text as letters.
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_F, 40)
+        HRM_PRESS(POS_FSLH, 30)
+        /* F comes up while / is still down. */
+        HRM_RELEASE(POS_F, 30)
+        HRM_RELEASE(POS_FSLH, 300)
+    >;
+};

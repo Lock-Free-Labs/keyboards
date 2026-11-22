@@ -1,10 +1,10 @@
-# The child repositories keep their own git history and their own remotes.
-# This repository tracks the map only, not the territory.
-/qmk_firmware
-/vial
+# vial-qmk is a fork of Vial, with its own history and its own remote. It
+# builds the wired keyboards. This repository does not track it.
 /vial-qmk
-/zmk-config-corne
-/zmk-config-sofle
+
+# The vendor config of the wireless Sofle ignored this directory from its first
+# commit, f950d3a. No file of this repository writes it.
+.zmk/
 
 # Worktree containers that nwt creates next to a repository.
 *-worktrees/

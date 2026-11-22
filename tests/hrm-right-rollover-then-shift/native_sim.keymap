@@ -1,0 +1,32 @@
+/*
+ * A roll into J, then a tap of E inside J, gives Shift.
+ *
+ * Type P, and roll into J: P comes up while J is down. Then tap E while J is
+ * still down. The P press came before the J press, thus P is not a key tapped
+ * inside J. The E tap is the first key tapped inside J, and E is on the other
+ * hand. J must give Shift, and E must become a capital E. The keyboard must
+ * type "pE".
+ *
+ * ZMK 5b51501 failed this test. With hold-trigger-on-release, it counted the
+ * release of P, which went down before J, as the first other key. Thus the
+ * keyboard typed "pje".
+ *
+ * This is hrm-rollover-then-shift on the other hand. Each hand has its own
+ * list of trigger positions, so each list needs its own test.
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_P, 40)
+        /* Roll into J. */
+        HRM_PRESS(POS_J, 30)
+        /* P comes up while J is down: the roll into J. */
+        HRM_RELEASE(POS_P, 30)
+        /* Tap E while J is down. */
+        HRM_PRESS(POS_E, 30)
+        HRM_RELEASE(POS_E, 30)
+        HRM_RELEASE(POS_J, 300)
+    >;
+};

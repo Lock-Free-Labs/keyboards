@@ -5,9 +5,9 @@
  * The wired Sofle keymap lives in `vial/` as a Vial `.vil` export. It is the
  * source of truth. Two wireless keyboards must carry the same keymap:
  *
- * - The wireless Corne, in `zmk-config-corne/config/corne.keymap`. It must
+ * - The wireless Corne, in `config/corne.keymap`. It must
  *   match at every key position that the two keyboards share.
- * - The wireless Sofle, in `zmk-config-sofle/config/sofle.keymap`. It has the
+ * - The wireless Sofle, in `config/sofle.keymap`. It has the
  *   same positions as the wired Sofle, so it must match at every position.
  *
  * Nothing else holds the keymaps together, so an edit to one of them can part
@@ -56,7 +56,7 @@
  * on, a key that is held cannot be pressed again, and the conditional layers
  * settle after each change. The layer state of ZMK `main` holds a lock for
  * each layer, because zmkfirmware/zmk#2717 added it. This model follows ZMK
- * commit `5b51501` on ZMK `main`. `zmk-config-sofle` pins `128d801` of the fork
+ * commit `5b51501` on ZMK `main`. This repository pins `128d801` of the fork
  * in `config/west.yml`, which adds only a fix of the hold-tap to `5b51501`. The
  * layer keys are `&mo`, `&lt`, `&tog`, `&to`, and `&sl`. `&tog` and `&to` lock
  * their layer, and `&mo` does not. The wireless Sofle has no `&mo 3` key. A
@@ -72,7 +72,8 @@
  * keyboards the same in their settings too, as far as the firmwares let me.
  * The wired Sofle keeps its rules in the `settings` block of the export. Each
  * wireless keyboard keeps them in the `hml`, `hsl`, `hsr`, and `hmr` hold-tap
- * nodes of `config/homerow-mods.dtsi`, which its keymap includes. `hsl` and
+ * nodes of `config/homerow-mods.dtsi`, which its keymap includes through the
+ * file of its key positions. `hsl` and
  * `hsr` hold Shift, and `hml` and `hmr` hold Control, Alt, and GUI. The reader
  * names each quoted `#include`, so the script reads that file too. Each rule
  * must agree in both directions (timmattison/keyboards#10 and #11):
@@ -154,14 +155,13 @@
  * Three options change where the script looks. Each one takes the value that
  * follows it:
  *
- *   --root DIR            The directory that holds `vial/`,
- *                         `zmk-config-corne/`, `zmk-config-sofle/`, and
- *                         `vial-qmk/`. It defaults to the parent directory
- *                         of this script.
- *   --keymap FILE         One `corne.keymap` file, instead of the one under
- *                         `--root`.
+ *   --root DIR            The directory that holds `vial-qmk/`. It defaults
+ *                         to the parent directory of this script.
+ *   --keymap FILE         One `corne.keymap` file, instead of the one in
+ *                         the repository that holds this script.
  *   --sofle-keymap FILE   One `sofle.keymap` file of the wireless Sofle,
- *                         instead of the one under `--root`.
+ *                         instead of the one in the repository that holds
+ *                         this script.
  *
  * The exit code is the answer, and each code means one thing:
  *
@@ -208,10 +208,10 @@
  * check of something that nobody compared. Before this script knew the wireless
  * Sofle, `--check --sofle-keymap FILE` compared the Corne alone and exited 0.
  *
- * The child repositories are gitignored, so a worktree of this repository holds
- * no `vial/` directory. A run from a worktree needs `--root ~/code/keyboards`.
- * Give `--keymap` or `--sofle-keymap` the path in a worktree to check a keymap
- * before it merges.
+ * The keymaps and the Vial exports come from the checkout that holds this
+ * script, so a worktree checks its own files. `vial-qmk/` is a separate
+ * repository, and a worktree does not hold it. A run from a worktree needs
+ * `--root ~/code/keyboards` for `vial-qmk/`.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -222,12 +222,44 @@ import { inspect } from "node:util";
 import assert from "node:assert/strict";
 
 const VIAL_DIR = "vial";
-const KEYMAP_PATH = join("zmk-config-corne", "config", "corne.keymap");
-const SOFLE_KEYMAP_PATH = join("zmk-config-sofle", "config", "sofle.keymap");
+const KEYMAP_PATH = join("config", "corne.keymap");
+const SOFLE_KEYMAP_PATH = join("config", "sofle.keymap");
 const WIRED_KEYBOARD_JSON_PATH = join("vial-qmk", "keyboards", "sofle", "rev1", "keyboard.json");
 // The keymap that `vial-qmk/build-my-keyboard.sh sofle` builds is bertotrackpad.
 const WIRED_KEYMAP_CONFIG_PATH = join("vial-qmk", "keyboards", "sofle", "keymaps", "bertotrackpad", "config.h");
 const VIL_SUFFIX = ".vil";
+
+/** Where each input of the run stands. */
+export interface Locations {
+  /** The directory of the Vial exports. */
+  readonly vialDir: string;
+  /** The `corne.keymap` file. */
+  readonly keymapPath: string;
+  /** The `sofle.keymap` file of the wireless Sofle. */
+  readonly sofleKeymapPath: string;
+  /** The `keyboard.json` of the wired Sofle firmware. */
+  readonly wiredKeyboardJsonPath: string;
+  /** The `config.h` of the wired keymap. */
+  readonly wiredKeymapConfigPath: string;
+}
+
+/**
+ * Give the path of each input of the run.
+ *
+ * @param repository The directory that holds the script. The keymaps and the
+ *   Vial exports stand in it.
+ * @param root The directory that holds `vial-qmk/`.
+ * @returns The path of each input.
+ */
+export function locations(repository: string, root: string): Locations {
+  return {
+    vialDir: join(repository, VIAL_DIR),
+    keymapPath: join(repository, KEYMAP_PATH),
+    sofleKeymapPath: join(repository, SOFLE_KEYMAP_PATH),
+    wiredKeyboardJsonPath: join(root, WIRED_KEYBOARD_JSON_PATH),
+    wiredKeymapConfigPath: join(root, WIRED_KEYMAP_CONFIG_PATH),
+  };
+}
 
 /** The keyboard names that each mismatch line on stderr starts with. */
 const CORNE = "Corne";
@@ -1083,6 +1115,12 @@ export interface Devicetree {
    * writes it. The path is relative to the file that includes it.
    */
   readonly includes: readonly string[];
+  /**
+   * For each entry of `includes`, in the same order, each object-like
+   * `#define` that stands before its `#include` line. The preprocessor gives
+   * an included file these defines and no define that stands after the line.
+   */
+  readonly includeDefines: readonly ReadonlyMap<string, string>[];
 }
 
 /** The words that start each message of the reader, with the line. */
@@ -1219,16 +1257,23 @@ function removeComments(text: string): { text: string; commentLineEnds: Readonly
  *
  * @param source The whole text of the file.
  * @returns The text with blanks in place of each comment and each directive,
- *   so that every line keeps its number, each object-like `#define`, and each
- *   file that a quoted `#include` names.
+ *   so that every line keeps its number, each object-like `#define`, each
+ *   file that a quoted `#include` names, and for each of those files the
+ *   `#define`s that stand before its line.
  * @throws On a `\` at the end of the file, on a block comment with no end, and
  *   on a directive that the reader does not evaluate or support.
  */
-function preprocess(source: string): { text: string; defines: Map<string, string>; includes: string[] } {
+function preprocess(source: string): {
+  text: string;
+  defines: Map<string, string>;
+  includes: string[];
+  includeDefines: Map<string, string>[];
+} {
   const { text, commentLineEnds } = removeComments(joinLines(source.replace(WINDOWS_LINE_END, "\n")));
   const lines = text.split("\n");
   const defines = new Map<string, string>();
   const includes: string[] = [];
+  const includeDefines: Map<string, string>[] = [];
   for (let i = 0; i < lines.length; i += 1) {
     const match = DIRECTIVE_LINE.exec(lines[i]);
     if (match === null || !DIRECTIVES.has(match[1])) continue;
@@ -1241,8 +1286,9 @@ function preprocess(source: string): { text: string; defines: Map<string, string
       lines[i] = "";
     }
     readDirective(match[1], rest, line, defines, includes);
+    if (includes.length > includeDefines.length) includeDefines.push(new Map(defines));
   }
-  return { text: lines.join("\n"), defines, includes };
+  return { text: lines.join("\n"), defines, includes, includeDefines };
 }
 
 /**
@@ -1603,8 +1649,8 @@ function parseBlocks(text: string): DevicetreeNode[] {
  *   expected there. The reader never skips text that it cannot read.
  */
 export function readDevicetree(source: string): Devicetree {
-  const { text, defines, includes } = preprocess(source);
-  return { blocks: parseBlocks(text), defines, includes };
+  const { text, defines, includes, includeDefines } = preprocess(source);
+  return { blocks: parseBlocks(text), defines, includes, includeDefines };
 }
 
 /** What an error calls each kind of value. */
@@ -3582,6 +3628,52 @@ export interface HomeRowNode {
 interface ReadFile {
   readonly path: string;
   readonly tree: Devicetree;
+  /**
+   * Each `#define` that the files on the include chain give before the
+   * `#include` line that leads to this file. `readIncludes` sets it. A file
+   * that nothing includes has none.
+   */
+  readonly inherited?: ReadonlyMap<string, string>;
+}
+
+/**
+ * Stop the run when an included file gives a name a value that differs from
+ * the value that the chain of includes gave it. The reader already refuses a
+ * second value for one name in one file. This is the same rule across files.
+ *
+ * @param inherited Each `#define` that stands before the `#include` line.
+ * @param own Each `#define` of the included file.
+ * @param includer The file that holds the `#include` line.
+ * @param included The included file.
+ * @throws If a name has two values.
+ */
+function refuseSecondValues(
+  inherited: ReadonlyMap<string, string>,
+  own: ReadonlyMap<string, string>,
+  includer: string,
+  included: string,
+): void {
+  for (const [name, value] of own) {
+    const earlier = inherited.get(name);
+    if (earlier !== undefined && earlier !== value) {
+      throw new Error(
+        `#define ${name} has the value "${earlier}" before the #include of ${included} in ${includer}, ` +
+          `and the value "${value}" in that file — nobody can tell which value a use of ${name} means`,
+      );
+    }
+  }
+}
+
+/**
+ * The names that a node of a file can use in a cell: each `#define` of the
+ * file, and each `#define` that the include chain gives before the line that
+ * leads to the file.
+ *
+ * @param file The file that holds the node.
+ * @returns The names and their values.
+ */
+function visibleDefines(file: ReadFile): ReadonlyMap<string, string> {
+  return new Map([...(file.inherited ?? []), ...file.tree.defines]);
 }
 
 /**
@@ -3589,27 +3681,37 @@ interface ReadFile {
  *
  * The preprocessor looks for a quoted file beside the file that includes it,
  * so this function does the same. A file that two files include is read once.
+ * Each file that it reads gets the `#define`s that stand before the `#include`
+ * line that leads to it, as the preprocessor gives them.
  *
  * @param first The file that the walk starts from, already read.
  * @param read Reads a file. The tests pass their own.
  * @returns The first file, then each included file in the order found.
- * @throws If an included file cannot be read, or if it is not devicetree that
- *   the reader can read. The message names the file.
+ * @throws If an included file cannot be read, if it is not devicetree that
+ *   the reader can read, or if it gives a name a second value. The message
+ *   names the file.
  */
 function readIncludes(first: ReadFile, read: (path: string) => string): ReadFile[] {
   const files: ReadFile[] = [];
-  const pending: string[] = [];
+  const pending: { path: string; from: string; defines: ReadonlyMap<string, string> }[] = [];
   const seen = new Set<string>();
   const visit = (file: ReadFile): void => {
     seen.add(file.path);
     files.push(file);
-    pending.push(...file.tree.includes.map((name) => join(dirname(file.path), name)));
+    file.tree.includes.forEach((name, index) => {
+      // The file gives its includes each define that it got, and each define
+      // that stands before the line of the include.
+      const defines = new Map([...(file.inherited ?? []), ...file.tree.includeDefines[index]]);
+      pending.push({ path: join(dirname(file.path), name), from: file.path, defines });
+    });
   };
   visit(first);
   for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
-    if (seen.has(next)) continue;
-    const path = next;
-    visit({ path, tree: readFileTree(path, read) });
+    if (seen.has(next.path)) continue;
+    const { path, from, defines } = next;
+    const tree = readFileTree(path, read);
+    refuseSecondValues(defines, tree.defines, from, path);
+    visit({ path, tree, inherited: defines });
   }
   return files;
 }
@@ -3647,12 +3749,14 @@ function readWithIncludes(path: string, read: (path: string) => string): ReadFil
 /**
  * Turn one cell of a trigger list into key positions.
  *
- * A cell is a number, or the name of an object-like `#define` of its file
- * whose value is numbers or such names. Both wireless keyboards name their
- * lists, for example `#define HRM_THUMBS 50 51 52`.
+ * A cell is a number, or the name of an object-like `#define` whose value is
+ * numbers or such names. The `#define` stands in the file of the node, or in a
+ * file on its include chain before the `#include` line that leads to it. Both
+ * wireless keyboards name their lists, for example
+ * `#define HRM_THUMBS 50 51 52`.
  *
  * @param cell One cell of the property.
- * @param defines Each `#define` of the file that holds the node.
+ * @param defines Each `#define` that the file of the node sees.
  * @param names The names that the expansion passed through, outermost first.
  * @returns The positions, in the order that the cell gives them.
  * @throws If a name has no `#define`, if a `#define` is empty, or if a
@@ -3671,7 +3775,7 @@ function cellPositions(cell: string, defines: ReadonlyMap<string, string>, names
  * Read the trigger positions of a hold-tap node.
  *
  * @param property The `hold-trigger-key-positions` property.
- * @param defines Each `#define` of the file that holds the node.
+ * @param defines Each `#define` that the file of the node sees.
  * @returns The positions, in file order.
  * @throws If a value is not a cell array, or if a cell gives no position.
  */
@@ -3702,7 +3806,7 @@ function oneString(property: DevicetreeProperty): string {
  *
  * @param label The label of the node.
  * @param node The node.
- * @param defines Each `#define` of the file that holds the node.
+ * @param defines Each `#define` that the file of the node sees.
  * @param where The file and the line of the node.
  * @returns What the comparison reads of the node.
  * @throws If the node is not a hold-tap, or if a property that the comparison
@@ -3736,7 +3840,8 @@ function readHomeRowNode(
  * `HOME_ROW_LABELS`.
  *
  * Both wireless keyboards keep the nodes in `config/homerow-mods.dtsi`, which
- * the keymap includes in quotes. So the reader looks through the keymap and
+ * the keymap includes in quotes through `config/<keyboard>-homerow-mods.dtsi`.
+ * So the reader looks through the keymap and
  * through each file that it includes in quotes, at any depth.
  *
  * @param keymapPath The keymap.
@@ -3777,7 +3882,7 @@ export function homeRowNodes(keymapPath: string, read: (path: string) => string)
     refuseMerges(file.tree, placed, { node: `home row mod ${label}` }, files);
     const where = `${file.path} line ${node.line}`;
     return withContext(
-      () => readHomeRowNode(label, node, file.tree.defines, where),
+      () => readHomeRowNode(label, node, visibleDefines(file), where),
       (message) => `${where}: ${label}: ${message}`,
     );
   });
@@ -7165,6 +7270,20 @@ function selfTest(): void {
     "an option nobody wrote has no value",
   );
 
+  // The keymaps and the exports come from the repository that holds the script,
+  // so a worktree checks its own files. Only `vial-qmk/` comes from `--root`.
+  assert.deepEqual(
+    { ...locations("/repo", "/root") },
+    {
+      vialDir: join("/repo", "vial"),
+      keymapPath: join("/repo", "config", "corne.keymap"),
+      sofleKeymapPath: join("/repo", "config", "sofle.keymap"),
+      wiredKeyboardJsonPath: join("/root", "vial-qmk", "keyboards", "sofle", "rev1", "keyboard.json"),
+      wiredKeymapConfigPath: join("/root", "vial-qmk", "keyboards", "sofle", "keymaps", "bertotrackpad", "config.h"),
+    },
+    "the keymaps and the exports stand in the repository, and vial-qmk stands under the root",
+  );
+
   // MUTATION: an option that takes a value must stop the run when none follows
   // it. `--check --root` would otherwise check the default root, which is a
   // check that nobody asked for, and it would report on the wrong keyboard.
@@ -7456,6 +7575,65 @@ function selfTest(): void {
     }).map((node) => node.where),
     [6, 15, 24, 33].map((line) => `/kb/config/inner/nodes.dtsi line ${line}`),
     "an include of an include, beside the file that includes it",
+  );
+
+  // The keymap can hold the `#define` lines of the positions, and the file of
+  // nodes can use them. The C preprocessor gives an included file each
+  // `#define` that stands before the `#include` line. It gives none that
+  // stands after the line.
+  const DEFINE_LINES = "#define LEFT_HAND 0 1 2\n#define RIGHT_HAND 3 4 5\n#define THUMBS 6 7\n";
+  const nodesWithoutDefines = nodesFile().replace(DEFINE_LINES, "");
+  assert.notEqual(nodesWithoutDefines, nodesFile(), "the fixture file of nodes held the define lines");
+  const keymapAround = (before: string, after: string): string =>
+    `${before}#include "nodes.dtsi"\n${after}/ {\n    keymap {\n        compatible = "zmk,keymap";\n    };\n};\n`;
+  assert.deepEqual(
+    readNodes({ [KEYMAP_FIXTURE]: keymapAround(DEFINE_LINES, ""), [NODES_FIXTURE]: nodesWithoutDefines }).map(
+      (node) => node.triggers,
+    ),
+    [[3, 4, 5, 6, 7], [0, 1, 2, 6, 7], [3, 4, 5, 6, 7], [0, 1, 2, 6, 7]],
+    "the defines of the keymap give the positions of a node in the included file",
+  );
+  assert.deepEqual(
+    readNodes({
+      [KEYMAP_FIXTURE]: '#include "outer.dtsi"\n/ {\n    keymap {\n        compatible = "zmk,keymap";\n    };\n};\n',
+      "/kb/config/outer.dtsi": keymapAround(DEFINE_LINES, ""),
+      [NODES_FIXTURE]: nodesWithoutDefines,
+    }).length,
+    4,
+    "a define that the chain gives before each include reaches the file at the end of the chain",
+  );
+  // MUTATION: a define that stands after the include line is not visible to the
+  // included file, and cpp does not see it either.
+  assert.throws(
+    () => readNodes({ [KEYMAP_FIXTURE]: keymapAround("", DEFINE_LINES), [NODES_FIXTURE]: nodesWithoutDefines }),
+    /the cell RIGHT_HAND is not a number, and no #define of its file gives it one/,
+    "a define after the include line gives the included file no position",
+  );
+  // MUTATION: one name with two values along the chain stops the run.
+  assert.throws(
+    () =>
+      readNodes({
+        [KEYMAP_FIXTURE]: keymapAround(DEFINE_LINES, ""),
+        [NODES_FIXTURE]: nodesFile().replace("#define THUMBS 6 7", "#define THUMBS 6 8"),
+      }),
+    /#define THUMBS has the value "6 7" before the #include of .*nodes\.dtsi in .*board\.keymap, and the value "6 8" in that file/,
+    "an included file that gives a name a second value stops the run",
+  );
+  assert.equal(
+    readNodes({
+      [KEYMAP_FIXTURE]: keymapAround(DEFINE_LINES, ""),
+      [NODES_FIXTURE]: nodesFile(),
+    }).length,
+    4,
+    "an included file that gives a name the same value is no conflict",
+  );
+  assert.equal(
+    readNodes({
+      [KEYMAP_FIXTURE]: keymapAround("", "#define THUMBS 1 2\n"),
+      [NODES_FIXTURE]: nodesFile(),
+    }).length,
+    4,
+    "a define after the include line is no conflict, because the included file does not see it",
   );
 
   // MUTATION: each node that the script cannot read in full stops the run. A
@@ -8488,15 +8666,14 @@ function reportHomeRow(exportPath: string, firmware: WiredFirmware, check: HomeR
  * Then compare the Sofle `ADJ` layer with the Corne `ADJ` layer, and look for
  * a route to the Sofle `ADJ`. Last, check the home row mods of both wireless
  * keyboards against the tap-hold settings of the export, and the hand of each
- * key in the `keyboard.json` of the wired Sofle firmware under `root`.
+ * key in the `keyboard.json` of the wired Sofle firmware.
  *
  * The run reads and compares everything before it prints a line. So a keymap
  * that it cannot read or understand stops the run with one line and no half
  * report.
  *
- * @param root The directory that holds `vial/` and `vial-qmk/`.
- * @param keymapPath The `corne.keymap` file to compare against.
- * @param sofleKeymapPath The `sofle.keymap` file of the wireless Sofle.
+ * @param where The path of each input: the Vial exports, the two wireless
+ *   keymaps, and the two files of the wired firmware.
  * @param print True to name every wireless-only binding that the comparison
  *   keeps.
  * @returns `EXIT_MATCH` when both wireless keymaps agree with the wired keymap
@@ -8514,9 +8691,10 @@ function reportHomeRow(exportPath: string, firmware: WiredFirmware, check: HomeR
  *   which is never `EXIT_DIFFER`: a broken script must not read as parted
  *   keymaps.
  */
-function run(root: string, keymapPath: string, sofleKeymapPath: string, print: boolean): number {
+function run(where: Locations, print: boolean): number {
+  const { keymapPath, sofleKeymapPath } = where;
   const read = (path: string): string => readFileSync(path, "utf8");
-  const exportPath = sofleExport(join(root, VIAL_DIR), read);
+  const exportPath = sofleExport(where.vialDir, read);
   const exported = readJson(exportPath, read, VIAL_EXPORT_WORDS);
   const layout = vialBlock(exported, LAYOUT_BLOCK);
   const encoderLayout = vialBlock(exported, ENCODER_LAYOUT_BLOCK);
@@ -8549,8 +8727,8 @@ function run(root: string, keymapPath: string, sofleKeymapPath: string, print: b
     ),
   }));
   const adj = compareAdj(keymap[ADJ_LAYER], sofle.layers[ADJ_LAYER]);
-  const wiredFirmwarePath = join(root, WIRED_KEYBOARD_JSON_PATH);
-  const wiredConfigPath = join(root, WIRED_KEYMAP_CONFIG_PATH);
+  const wiredFirmwarePath = where.wiredKeyboardJsonPath;
+  const wiredConfigPath = where.wiredKeymapConfigPath;
   const wiredFirmware: WiredFirmware = {
     path: wiredFirmwarePath,
     json: readJson(wiredFirmwarePath, read, WIRED_FIRMWARE_WORDS),
@@ -8596,13 +8774,14 @@ function main(): void {
   }
 
   try {
-    const root =
-      given.root !== undefined
-        ? resolve(given.root)
-        : resolve(dirname(fileURLToPath(import.meta.url)), "..");
-    const keymapPath = given.keymap !== undefined ? resolve(given.keymap) : join(root, KEYMAP_PATH);
-    const sofleKeymapPath =
-      given.sofleKeymap !== undefined ? resolve(given.sofleKeymap) : join(root, SOFLE_KEYMAP_PATH);
+    const repository = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+    const root = given.root !== undefined ? resolve(given.root) : repository;
+    const found = locations(repository, root);
+    const where: Locations = {
+      ...found,
+      keymapPath: given.keymap !== undefined ? resolve(given.keymap) : found.keymapPath,
+      sofleKeymapPath: given.sofleKeymap !== undefined ? resolve(given.sofleKeymap) : found.sofleKeymapPath,
+    };
 
     switch (given.mode) {
       case SELF_TEST_MODE:
@@ -8610,10 +8789,10 @@ function main(): void {
         process.exitCode = EXIT_MATCH;
         return;
       case CHECK_MODE:
-        process.exitCode = run(root, keymapPath, sofleKeymapPath, false);
+        process.exitCode = run(where, false);
         return;
       case PRINT_MODE:
-        process.exitCode = run(root, keymapPath, sofleKeymapPath, true);
+        process.exitCode = run(where, true);
         return;
       default:
         console.error(`unknown mode ${given.mode}`);

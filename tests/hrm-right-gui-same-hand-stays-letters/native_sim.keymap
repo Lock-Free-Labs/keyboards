@@ -1,0 +1,24 @@
+/*
+ * A tap on the same hand inside a held K stays two letters.
+ *
+ * Hold K, tap / while K is down, then keep K down until 300 ms after its
+ * press. / is on the right hand, as K is, and it comes up before the 200 ms
+ * tapping term. The keyboard must type "k/" and give no GUI.
+ *
+ * This is hrm-right-same-hand-stays-letters on GUI. K stays down past the
+ * tapping term, so only the trigger list of hmr makes K a tap. It proves that
+ * hmr has a trigger list, and that the list leaves out the right hand.
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_K, 40)
+        /* Tap /, on the same hand, while K is down. */
+        HRM_PRESS(POS_FSLH, 30)
+        HRM_RELEASE(POS_FSLH, 230)
+        /* Release K, 300 ms after its press. */
+        HRM_RELEASE(POS_K, 300)
+    >;
+};

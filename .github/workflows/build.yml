@@ -1,0 +1,168 @@
+name: Build ZMK firmware
+on: [push, pull_request, workflow_dispatch]
+
+# One workflow builds both wireless keyboards, the Corne and the Sofle, and runs
+# each check of their files. build.yaml lists each build target.
+
+jobs:
+  keymap-art:
+    name: Keymap art
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # Run the tool's own tests first. A broken tool and stale art fail in
+      # the same way, so prove the tool works before trusting its verdict.
+      - name: Test the tool
+        run: npx --yes tsx scripts/keymap-art.ts --self-test
+
+      - name: Check that the art of the Corne matches the bindings
+        run: npx --yes tsx scripts/keymap-art.ts --check
+
+  ste:
+    name: Simplified Technical English
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # Run the tool's own tests first. A broken tool and a real violation fail
+      # in the same way, so prove the tool works before trusting its verdict.
+      - name: Test the tool
+        run: npx --yes tsx scripts/ste-check.ts --self-test
+
+      - name: Check the prose for unapproved modals
+        run: npx --yes tsx scripts/ste-check.ts --check
+
+  hashes:
+    name: Commit hashes in prose
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # fetch-depth: 0 is required, not a preference. The default clones one
+      # commit, and every ancestry question then answers "no object of that
+      # name". The tool refuses a shallow checkout rather than report good
+      # citations as rotten, so the default turns this job red on every run.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # Run the tool's own tests first. A broken tool and a real violation fail
+      # in the same way, so prove the tool works before trusting its verdict.
+      - name: Test the tool
+        run: npx --yes tsx scripts/hash-check.ts --self-test
+
+      - name: Check that HEAD reaches every cited commit
+        run: npx --yes tsx scripts/hash-check.ts --check
+
+  tool-test:
+    name: The tests of the scripts
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # keymap-image.ts runs keymap-drawer through uvx, and its self-test parses
+      # the real keymap. A self-test that skips when uvx is missing reports green
+      # and proves nothing, thus this job installs uv. The hash pins the action,
+      # and `version` pins uv to the version that the Mac ran the self-test with.
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          version: "0.9.13"
+          enable-cache: false
+
+      # This job runs the self-tests of get-firmware.ts, keymap-image.ts,
+      # flash.ts, scoped-files.ts, and bump-zmk.ts. It runs no download and no
+      # flash. A download needs the API, a token, and a disk. A broken script
+      # is what this job catches.
+      - name: Test get-firmware.ts
+        run: npx --yes tsx scripts/get-firmware.ts --self-test
+
+      # The self-test parses config/sofle.keymap with keymap-drawer.yaml, and it
+      # fails on each binding that shows raw. Shims replace rsvg-convert and ic,
+      # because this machine has no terminal that shows images.
+      - name: Test keymap-image.ts
+        run: npx --yes tsx scripts/keymap-image.ts --self-test
+
+      # The self-test of flash.ts makes a temporary directory for the drive and
+      # for firmware/. It never touches /Volumes or the firmware/ of the checkout.
+      - name: Test flash.ts
+        run: npx --yes tsx scripts/flash.ts --self-test
+
+      # scoped-files.ts holds the git listing that ste-check.ts and
+      # hash-check.ts share. Each of those tools has its own job above.
+      - name: Test scoped-files.ts
+        run: npx --yes tsx scripts/scoped-files.ts --self-test
+
+      # bump-zmk.ts loads the YAML parser from node_modules/ when it starts, in
+      # each mode. Thus this step installs the parser from pnpm-lock.yaml
+      # first. The version pins pnpm, thus each run installs in the same way.
+      - name: Install the packages of package.json
+        run: npx --yes pnpm@12.18.0 install --frozen-lockfile
+
+      # The self-test makes its git fixtures in a temporary directory, and its
+      # fork is a local repository. It needs no network.
+      - name: Test bump-zmk.ts
+        run: npx --yes tsx scripts/bump-zmk.ts --self-test
+
+  firmware-tests:
+    name: The firmware tests in ZMK
+    runs-on: ubuntu-latest
+    # 60 minutes holds the run of each case with room to spare: each tests/hrm-*
+    # case runs once for each keyboard, and each other case runs once.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # Run the tool's own tests first. A broken tool and a real fault fail in
+      # the same way, so prove the tool works before trusting its verdict. The
+      # self-test holds the mutation tests. They make an empty tests directory
+      # and an empty snapshot fail.
+      - name: Test the tool
+        run: npx --yes tsx scripts/firmware-test.ts --self-test
+
+      # Each case builds the real ZMK code with the files in config/. The home
+      # row mod cases run on each keyboard. The trackpad cases and the build
+      # cases run on the Sofle.
+      - name: Run each firmware test case
+        run: npx --yes tsx scripts/firmware-test.ts
+
+  # This job waits for no other job. The art is a comment and the prose is
+  # prose, so a red check must never stop me from getting firmware. A red
+  # firmware test is a real fault, but it can also come from a new commit of the
+  # Zephyr branch that ZMK names, and a firmware to try by hand is worth more
+  # than no firmware. scripts/get-firmware.ts obeys the same rule when it picks
+  # a run to download: it reads the build jobs, and it reads them alone.
+  build:
+    # The same hash as the zmk project in config/west.yml. The fork
+    # timmattison/zmk holds that hash on its main branch. Then the build tools
+    # match the source. With @main, a new ZMK commit can change the build with
+    # no change in this repository. scripts/bump-zmk.ts moves the two together.
+    uses: timmattison/zmk/.github/workflows/build-user-config.yml@128d801693cd986eeb4b941b6fcf5177c88e41d7

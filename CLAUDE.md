@@ -5,14 +5,16 @@
 When I do not name a keyboard, I mean the wireless Sofle with the trackpad.
 Do not ask me which keyboard I mean.
 
-- The wireless Sofle runs ZMK. Its repository is `zmk-config-sofle/`.
+- The wireless Sofle runs ZMK. Its ZMK config is in this repository
+  (`config/sofle.keymap`).
 - The trackpad is the Azoteq TPS43 on the right half.
 - "The keyboard", "the keymap", "the firmware", and "the trackpad" all mean
   this keyboard.
-- Read [`zmk-config-sofle/NOTES.md`](zmk-config-sofle/NOTES.md) before a change.
+- Read [`notes/sofle.md`](notes/sofle.md) before a change. For a home row mod
+  change, read [`notes/home-row-mods.md`](notes/home-row-mods.md) too.
 
 Change a different keyboard only when I name it. The table in
-[`README.md`](README.md#which-repository-do-i-want) gives the repository of
+[`README.md`](README.md#which-repository-do-i-want) gives the place of
 each keyboard.
 
 ## Keep the keyboards in sync
@@ -25,10 +27,12 @@ rule is a change to every keyboard that can carry it, not to one keyboard.
   same change on each other keyboard that can carry it, in the same piece of
   work. Tell me which keyboards the change touches before you start.
 - If a firmware cannot carry a setting, tell me, and write the reason in the
-  `NOTES.md` of that repository.
-- The wireless Sofle and the wireless Corne keep their home row mods in
-  `config/homerow-mods.dtsi`. Keep the two files the same, except the key
-  positions. Keep their `tests/hrm-*` cases the same too.
+  note of that keyboard: `notes/corne.md` or `notes/sofle.md`.
+- The wireless Sofle and the wireless Corne keep their home row mods in one
+  file, `config/homerow-mods.dtsi`. Each keyboard gives its own key positions
+  in one more file: `config/sofle-homerow-mods.dtsi` or
+  `config/corne-homerow-mods.dtsi`. The keymap and the hrm tests of that
+  keyboard include it. Each `tests/hrm-*` case runs on both keyboards.
 - The keymap and the settings of the wired Sofle change only through the Vial
   GUI. Give me the steps, and ask me to export a new `.vil` file into `vial/`.
   A rule that Vial cannot hold, such as the hand of each key for Chordal Hold,

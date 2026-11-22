@@ -1,0 +1,23 @@
+/*
+ * GUI held for the tapping term gives GUI, also with a tap that comes sooner.
+ *
+ * Press K, tap E on the other hand 40 ms later, then hold K until 250 ms after
+ * its press. The keyboard must send GUI+E. The tap of E comes before the
+ * 200 ms tapping term, and K stays down past it.
+ *
+ * This is hrm-alt-held-over-a-tap on the other hand. It proves that the
+ * trigger list of hmr includes the left hand.
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_K, 40)
+        /* Tap E, on the other hand, while K is down. */
+        HRM_PRESS(POS_E, 30)
+        HRM_RELEASE(POS_E, 180)
+        /* Release K, 250 ms after its press. */
+        HRM_RELEASE(POS_K, 300)
+    >;
+};

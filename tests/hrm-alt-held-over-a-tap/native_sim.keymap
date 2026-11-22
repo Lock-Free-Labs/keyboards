@@ -1,0 +1,25 @@
+/*
+ * Alt held for the tapping term gives Alt, also with a tap that comes sooner.
+ *
+ * Press S, tap M on the other hand 40 ms later, then hold S until 250 ms after
+ * its press. The keyboard must send Alt+M. The tap of M comes before the
+ * 200 ms tapping term, and S stays down past it.
+ *
+ * Control, Alt, and GUI give their modifier only after the tapping term. This
+ * case is a guard: it passes on the balanced flavor and on the tap-preferred
+ * flavor.
+ * hrm-alt-over-a-fast-tap-stays-letters releases S at 100 ms and gets "sm".
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_S, 40)
+        /* Tap M, on the other hand, while S is down. */
+        HRM_PRESS(POS_M, 30)
+        HRM_RELEASE(POS_M, 180)
+        /* Release S, 250 ms after its press. */
+        HRM_RELEASE(POS_S, 300)
+    >;
+};
