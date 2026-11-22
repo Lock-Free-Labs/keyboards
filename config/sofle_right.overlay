@@ -29,7 +29,15 @@
         reg = <0x74>;
         status = "okay";
 
-        rst-gpios = <&gpio0 6 GPIO_ACTIVE_HIGH>;
+        // The reset pin is open drain. The pin pulls NRST low for the reset,
+        // and the permanent pull-up of the chip (30 to 60 kOhm, IQS5xx-B000
+        // datasheet section 10.2.8) gives the high level. In deep sleep, ZMK
+        // turns off VCC, and the nRF52840 keeps each GPIO output in System
+        // OFF. A push-pull pin then drove 3.3 V into NRST of the unpowered
+        // chip all night. An open-drain pin drives no high level, so it sends
+        // no current. tests/tps43-reset-open-drain fails if the flag goes.
+        // A change here needs a flash of the right half.
+        rst-gpios = <&gpio0 6 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
         rdy-gpios = <&gpio0 22 GPIO_ACTIVE_HIGH>;
 
         enable-power-management;

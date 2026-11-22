@@ -671,7 +671,7 @@ See [Which method reaches which half](#which-method-reaches-which-half).
 | The combo D+L = Delete (positions 27 and 33) | D and L are home row mods too, so the combo turns a GUI+Alt chord into Delete. |
 | The combo A+B = Escape (positions 25 and 41) | A is a home row mod, so the combo turns a fast Control+B into Escape. |
 | The `caps` behavior | No layer bound it. |
-| The `ext_power.h` include and the `&ext_power EP_TOG` key | The Corne `ADJ` has no such key. The keyboard has no display and no light for it to switch. |
+| The `ext_power.h` include and the `&ext_power EP_TOG` key | The Corne `ADJ` has no such key. The trackpad gets its power from VCC on the display header of the right half. A push of `EP_TOG` turns off VCC on both halves (`BEHAVIOR_LOCALITY_GLOBAL` in `app/src/behaviors/behavior_ext_power.c` of ZMK `5b51501`), thus it turns off the trackpad. See [The reset pin is open drain](#the-reset-pin-is-open-drain). |
 | `BT_SEL 3`, `BT_SEL 4`, and `&caps_word` on `ADJUST` | The Corne `ADJ` replaces that layer. |
 | Mute and Play/Pause on the encoder pushes | The `.vil` gives the pushes no function. |
 | The arrow and page keys on the encoders of the other layers | The `.vil` binds the encoders on layer 0 only. |
@@ -701,7 +701,8 @@ rdy-gpios = <&gpio0 22 GPIO_ACTIVE_HIGH>;
 ```
 
 RST is on D1, and RDY is on D4. `config/sofle_right.overlay` at `2d3502e`
-already holds both values. This port does not change that file.
+already holds both values. This port keeps both pins. It adds
+`GPIO_OPEN_DRAIN` to RST. See [The reset pin is open drain](#the-reset-pin-is-open-drain).
 
 The Lily58 and Corne trackpad builds put RDY on D21. The Sofle cannot, because
 D20 and D21 are the pins of the right encoder.
@@ -748,6 +749,51 @@ right half. It fails if `swipes` or `three-finger-swipe` comes back. See
 
 A change of these properties needs a flash of the right half. See
 [Procedure: flash the right half](#procedure-flash-the-right-half).
+
+### The reset pin is open drain
+
+The right half needed a charge each day or each second day. The battery
+decreased more when the power switch stayed on overnight. On 2026-11-19, the
+keyboard stayed 20 minutes with no use and no USB cable. A touch of the
+trackpad then did not move the cursor until a key push. Thus ZMK reached deep
+sleep, and the drain occurred in deep sleep.
+
+The reset pin of the trackpad is the cause that the code shows:
+
+1. In deep sleep, ZMK suspends each device that has a power-management hook
+   (`zmk_pm_suspend_devices` in `app/src/pm.c`). The `EXT_POWER` device of the
+   nice!nano v2 then turns off VCC, through P0.13. The TPS43 gets its power
+   from the display header. On a standard Sofle PCB, that pin is VCC, so the
+   TPS43 has no power in deep sleep.
+2. `tps43_init` in `drivers/input/tps43.c`, at `c329f30`, pulls RST low for
+   10 ms and then sets it high. The driver has no power-management hook, so the
+   pin stays an output at 3.3 V.
+3. The nRF52840 keeps the configuration and the output of each GPIO in System
+   OFF.
+4. Thus in deep sleep, P0.06 drove 3.3 V into NRST of a chip with 0 V on its
+   supply. The current goes through the pull-up of NRST and the input
+   protection of the pin into the supply of the chip. The IQS5xx-B000 datasheet
+   (section 10.1) calls this current "positive injection".
+
+`config/sofle_right.overlay` gives RST the flag `GPIO_OPEN_DRAIN`. An
+open-drain pin can only pull low. NRST has a permanent pull-up of 30 to 60 kΩ
+(section 10.2.8 of the datasheet), so the pin needs no external part. The
+reset at start still works: the pin pulls NRST low for 10 ms, and the pull-up
+gives the high level. In deep sleep, the pin drives no high level, so no
+current flows into the chip.
+
+I did not measure the current before or after the change. Do
+[the sleep drain test](#procedure-the-sleep-drain-test) to find the result.
+
+The change does not change the current during use. `idle-sleep` is not set,
+so the trackpad stays on in the ZMK idle state, after 30 seconds, and it
+suspends only at deep sleep, after 15 minutes. With `idle-sleep`, the trackpad
+does not respond after 30 seconds with no activity until a key push, because a
+suspended trackpad gives no RDY interrupt.
+
+The devicetree case `tests/tps43-reset-open-drain` reads the pin and the flags
+of `rst-gpios`. It fails if `GPIO_OPEN_DRAIN` goes. A change of `rst-gpios`
+needs a flash of the right half.
 
 ### The scroll speed
 
@@ -1057,7 +1103,10 @@ kinds of case, with no flash:
 | Devicetree case | `devicetree.json` | The trackpad settings that the driver of the right half compiles in. The script configures the real build of one shield, as GitHub Actions does, and stops after CMake. It then compares the properties of one node in the generated devicetree header with the values in the file. |
 | Build case | `build-case.json` | The Kconfig values of one half. The script configures the shield with the real ZMK build (`west build --cmake-only`), with the board and the snippet that `build.yaml` gives it. It then compares `zephyr/.config` with the expected values. |
 
-`tests/tps43-gestures` is a devicetree case. The build cases
+`tests/tps43-gestures` and `tests/tps43-reset-open-drain` are devicetree
+cases. The second one reads two cells of the phandle array `rst-gpios`: the
+pin and the flags. The
+build cases
 `tests/sofle-right-central` and `tests/sofle-left-peripheral` test which half is
 the central half. Only the build knows the role, so the case asks the build and
 reads no source text. The build cases `tests/sofle-right-radio` and
@@ -1110,9 +1159,12 @@ listener does with the same overlay, or which value a half gets.
 8. To write a new devicetree case, make `tests/<name>/devicetree.json` with
    the keys `board`, `shield`, `compatible`, and `properties`. Copy the
    board and the shield from `build.yaml`. Name each property as the binding of
-   its driver names it, and give `true`, `false`, or an integer. Run the case
-   before the change that it tests, and make sure that it fails. An unknown key,
-   a misspelt property, and an empty `properties` each make the case fail.
+   its driver names it, and give `true`, `false`, or an integer. To name one
+   cell of a phandle array, write `name[index].cell`, for example
+   `rst-gpios[0].flags`. Run the case before the change that it tests, and make
+   sure that it fails. An unknown key, a misspelt property, an empty
+   `properties`, and a key with a bracket in a different form each make the
+   case fail.
 9. To write a new build case, make `tests/<name>/build-case.json`. It holds a
    `description`, the `shield`, and `kconfig`, an object of symbol names and
    expected values. The value `n` means that the symbol is not set. Kconfig
@@ -1248,6 +1300,49 @@ See
 | --- | --- | --- | --- |
 | Not done yet | The 2M PHY, before the flash of timmattison/keyboards#20 | Not done yet | Not done yet. Do the test before the flash. |
 | 2026-10-09 | The 1M PHY, `firmware/sofle/2026-10-09-8b50040/`, from run 37941628828 | 0. Both legs were between the halves, and they blocked the line of sight. The number of words typed is not recorded. | Pass. No word came out of order, with two legs. The procedure uses one leg. No count before the flash exists, but before the flash one leg changed the order of the keys. |
+
+Add a row for each test. Keep the old rows.
+
+## Procedure: the sleep drain test
+
+This test shows how much battery the right half uses in deep sleep. Do it for
+one night before the flash of the open-drain reset pin, if possible, and for
+one night after it. See [The reset pin is open drain](#the-reset-pin-is-open-drain).
+
+The right half is the central half, so macOS shows its battery level in
+System Settings > Bluetooth. ZMK calculates the level from the voltage of the
+battery with a linear formula. In that formula, 1 point of the level is 7.5 mV
+(`lithium_ion_mv_to_pct` in ZMK `5b51501`). The voltage also changes with the
+load and the temperature. Thus a difference of 5 points or less is not a
+result.
+
+1. In the evening, write down the battery level of the right half.
+2. Leave the power switch of each half on. Do not connect a USB cable.
+3. Do not touch the keyboard for at least 8 hours.
+4. In the morning, push a key on the right half. The first key push only wakes
+   the half, and it types nothing. Wait until the keyboard connects.
+5. Write down the battery level again.
+6. Record the date, the firmware, the hours, the two levels, and the verdict
+   in the table below.
+
+Give each night one verdict:
+
+| Night | The level decreases by more than 5 points | The level decreases by 5 points or less |
+| --- | --- | --- |
+| Before the flash | Drain | No drain |
+| After the flash | Fail | Pass |
+
+A Pass shows that the change stopped the drain only if the drain occurred
+before the change. If the table holds nights before the flash, but none of
+them is Drain, write No result in place of Pass. With no night before the
+flash, the history in [The reset pin is open drain](#the-reset-pin-is-open-drain)
+shows the drain.
+
+### The result of the sleep drain test
+
+| Date | Firmware | Hours | Level in the evening | Level in the morning | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| Not done yet | The push-pull reset pin, before the flash | Not done yet | Not done yet | Not done yet | Not done yet. Do the test before the flash. |
 
 Add a row for each test. Keep the old rows.
 
@@ -1987,6 +2082,15 @@ Compare each key with the wired Sofle.
 - [ ] Flick one finger fast across the trackpad, 20 times in each direction.
       Only the cursor moves. Mission Control, the application windows, and the
       Spaces do not change.
+- [ ] After the open-drain reset pin: set the power switch of the right half
+      off, and then on. Do not connect a USB cable. The trackpad moves the
+      cursor. Thus the reset at start still works.
+- [ ] After the open-drain reset pin: do not touch the keyboard for 20 minutes,
+      with no USB cable. Push a key, and wait until the keyboard connects. The
+      trackpad moves the cursor. Thus the trackpad starts after deep sleep.
+- [ ] After the open-drain reset pin: do
+      [the sleep drain test](#procedure-the-sleep-drain-test), and add a row to
+      its result table.
 - [ ] After a change of the home row mods, do these home row checks in a
       text editor, with Karabiner-EventViewer open to see the modifiers. Stop
       the dictation software first.
@@ -2147,6 +2251,7 @@ The commit messages and the issues of timmattison/keyboards are the record.
 | The flash of both halves, timmattison/keyboards#28 | Add `./scripts/flash.ts both`. It flashes the left half, then the right half, with the files of one build, and it never waits for a key press, because a person cannot type while a half is in its bootloader. The left half is first, because the right half is the central half and still types during the flash of the left half. Do every check for both halves before the first copy, so a fault in the right file cannot leave the halves on two builds. After a stop that follows the copy to the left half, keep the row of the left half when the tool wrote it. If the left half took its file, or part of it, tell which half runs the build, and give the command that finishes the work. If the drive of the left half does not close, no half changed, thus give only the message of the stop. Refuse `--settings-reset` and `--already-flashed` with `both`. Show each wait at the time of the wait: the drive, the half, the reset button, and the bound, then the seconds that remain each 10 seconds, then the wait for the drive to close. |
 | The read-back, timmattison/keyboards#27 | Prove the firmware of a half from the bytes on the chip, not from the log. `./scripts/flash.ts --identify` reads `CURRENT.UF2` from the bootloader drive, and it compares the payload of each image of each build in `firmware/sofle/` address by address, over the addresses that the image covers. It names every directory that matches, because different builds often hold the same bytes. It fails closed: a block that does not parse, or an image that the read-back does not cover when nothing matches, stops it. It keeps the read-back in memory only, because the read-back holds the first page of the settings. It never adds a row and never writes to the drive. It reads through a child `cat` with a bound of 30 seconds, because a read in the thread pool of Node also blocks the exit of the process. |
 | One `flash.ts` for both wireless keyboards, timmattison/keyboards#38 | Flash the Corne and the Sofle with one `scripts/flash.ts`. Each command names the keyboard, `corne` or `sofle`, and the tool picks no keyboard, because a default keyboard is how a half gets the firmware of the other keyboard. Each keyboard has its own `firmware/<keyboard>/`, flash log, and links, and git tracks both directories. `both` flashes the peripheral half first and the central half last: left, then right on the Sofle, and right, then left on the Corne. Each half of both keyboards shows the same `NICENANO` drive and board ID, thus the tool reads `CURRENT.UF2` before each copy, and it stops when the half runs a left or a right image of a build of the other keyboard. `--identify` compares the half with the builds of both keyboards. |
+| The reset pin of the trackpad, timmattison/keyboards#48 | The right half needed a charge each day or each second day, and the drain was larger with the power switch on overnight. Deep sleep worked. In deep sleep, ZMK turns off VCC, but the reset pin of the TPS43 stayed a push-pull output at 3.3 V into the unpowered chip. Give `rst-gpios` the flag `GPIO_OPEN_DRAIN`, because NRST has a permanent pull-up. Let a devicetree case name one cell of a phandle array, `name[index].cell`, and add `tests/tps43-reset-open-drain`. Keep `idle-sleep` off, because with it the trackpad does not respond until a key push after 30 seconds with no activity. Flash the right half only. Measure the result with [the sleep drain test](#procedure-the-sleep-drain-test). |
 
 Each change merges into `main` as one commit, so this table names the issue of
 each change and no commit of its branch. `git log --oneline 2d3502e..main`

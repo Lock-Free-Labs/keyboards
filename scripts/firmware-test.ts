@@ -25,7 +25,8 @@
  *   script configures the real build of the shield and reads the devicetree
  *   header that Zephyr generates. That header holds the value that the driver
  *   compiles in. Thus a case can test the trackpad settings of the right half,
- *   which no `native_sim` build can run.
+ *   which no `native_sim` build can run. A key of the form `name[index].cell`
+ *   names one cell of a phandle array, for example `rst-gpios[0].flags`.
  * - A **build case** holds `build-case.json`. The file names a shield and the
  *   Kconfig values that its build must have. The script configures that shield
  *   with the real ZMK build (`west build --cmake-only`), with the board, the
@@ -219,7 +220,10 @@ export interface DevicetreeSpec {
   readonly shield: string;
   /** The compatible of the node, for example `azoteq,tps43`. */
   readonly compatible: string;
-  /** Each property, by its devicetree name, and the value that it must have. */
+  /**
+   * Each property, by its devicetree name, and the value that it must have. A
+   * name of the form `name[index].cell` names one cell of a phandle array.
+   */
   readonly properties: ReadonlyMap<string, boolean | number>;
 }
 
@@ -457,6 +461,34 @@ export function devicetreeToken(name: string): string {
   return name.toLowerCase().replace(/[-,.@/+]/g, "_");
 }
 
+/** The form of a key that names one cell of a phandle array, for example `rst-gpios[0].flags`. */
+const PHANDLE_CELL = /^([^[\]]+)\[(\d+)\]\.([A-Za-z0-9_-]+)$/;
+
+/**
+ * Turn a property key of `devicetree.json` into the part of the macro name after `<node>_P_`.
+ *
+ * A plain key, for example `three-finger-swipe`, names a property. Its part is
+ * the token of the name. A key of the form `name[index].cell`, for example
+ * `rst-gpios[0].flags`, names one cell of one entry of a phandle array. Zephyr
+ * writes that cell as `<name>_IDX_<index>_VAL_<cell>`, and `DT_INST_GPIO_FLAGS`
+ * reads that macro.
+ *
+ * @param property The key from `devicetree.json`.
+ * @returns The part of the macro name, for example `rst_gpios_IDX_0_VAL_flags`.
+ * @throws If the key holds `[` or `]` but does not have the form `name[index].cell`.
+ *   Such a key would give a macro that no header holds, and that failure names no cause.
+ */
+export function propertyMacroSuffix(property: string): string {
+  const cell = PHANDLE_CELL.exec(property);
+  if (cell !== null) {
+    return `${devicetreeToken(cell[1])}_IDX_${cell[2]}_VAL_${devicetreeToken(cell[3])}`;
+  }
+  if (/[[\]]/.test(property)) {
+    throw new Error(`the property ${property} must have the form name[index].cell, for example rst-gpios[0].flags`);
+  }
+  return devicetreeToken(property);
+}
+
 /**
  * Tell if a JSON value is an object, and not an array or null.
  *
@@ -508,6 +540,11 @@ export function parseDevicetreeSpec(text: string, source: string): DevicetreeSpe
   if (!isJsonObject(listed)) throw new Error(`${source}: properties must be a JSON object`);
   const properties = new Map<string, boolean | number>();
   for (const [property, value] of Object.entries(listed)) {
+    try {
+      propertyMacroSuffix(property);
+    } catch (error) {
+      throw new Error(`${source}: ${error instanceof Error ? error.message : String(error)}`);
+    }
     if (typeof value === "boolean" || (typeof value === "number" && Number.isSafeInteger(value))) {
       properties.set(property, value);
     } else {
@@ -546,6 +583,9 @@ function headerMacros(header: string): Map<string, string> {
  * `DT_N_INST_0_<compatible>` and then to `<node>_P_<name>`. This function reads
  * the same two macros. Thus it sees the value that the driver compiles in, after
  * the board, the shield, and each overlay of this repository add their parts.
+ * For a key of the form `name[index].cell`, the second macro is
+ * `<node>_P_<name>_IDX_<index>_VAL_<cell>`, which `DT_INST_GPIO_PIN` and
+ * `DT_INST_GPIO_FLAGS` read. {@link propertyMacroSuffix} gives that name.
  *
  * @param header The text of `devicetree_generated.h`.
  * @param spec The expectations of the case.
@@ -564,7 +604,7 @@ export function devicetreeProblems(header: string, spec: DevicetreeSpec): string
   }
   const problems: string[] = [];
   for (const [property, expected] of spec.properties) {
-    const macro = `${node}_P_${devicetreeToken(property)}`;
+    const macro = `${node}_P_${propertyMacroSuffix(property)}`;
     const actual = macros.get(macro);
     const wanted = typeof expected === "boolean" ? (expected ? "1" : "0") : String(expected);
     if (actual === undefined) {
@@ -1717,6 +1757,20 @@ function selfTest(): void {
   );
   // MUTATION TEST: a misspelt key must fail. It must not drop the properties and pass.
   assert.throws(() => parseDevicetreeSpec(sampleWith({ propertes: {} }), "x.json"), /propertes/, "an unknown key is refused");
+  assert.deepEqual(
+    [...parseDevicetreeSpec(sampleWith({ properties: { "rst-gpios[0].flags": 6 } }), "x.json").properties],
+    [["rst-gpios[0].flags", 6]],
+    "a cell of a phandle array is a property",
+  );
+  // MUTATION TEST: a cell with a bad form must fail when the file is read. It must not become a
+  // macro name that the header does not hold, because that failure names no cause.
+  for (const bad of ["rst-gpios[0]", "rst-gpios[x].flags", "rst-gpios[0].", "rst-gpios]0[.flags"]) {
+    assert.throws(
+      () => parseDevicetreeSpec(sampleWith({ properties: { [bad]: 6 } }), "x.json"),
+      /name\[index\]\.cell/,
+      `the bad cell ${bad} is refused`,
+    );
+  }
 
   // The comparison with the generated header.
   const node = "DT_N_S_soc_S_i2c_40003000_S_trackpad_74";
@@ -1728,6 +1782,8 @@ function selfTest(): void {
     `#define ${node}_P_swipes_EXISTS 1`,
     `#define ${node}_P_scroll 1`,
     `#define ${node}_P_sensitivity 100`,
+    `#define ${node}_P_rst_gpios_IDX_0_VAL_pin 6`,
+    `#define ${node}_P_rst_gpios_IDX_0_VAL_flags 6`,
     `#define ${node}_FOREACH_PROP_ELEM(fn) fn(${node}, swipes, 0)`,
   ].join("\n");
   const expecting = (properties: Record<string, boolean | number>): DevicetreeSpec => ({
@@ -1748,6 +1804,24 @@ function selfTest(): void {
     devicetreeProblems(header, expecting({ sensitivity: 50 }))[0] ?? "",
     /sensitivity .*is 100, expected 50/,
     "a wrong number fails",
+  );
+  assert.deepEqual(
+    devicetreeProblems(header, expecting({ "rst-gpios[0].flags": 6, "rst-gpios[0].pin": 6 })),
+    [],
+    "a cell of a phandle array that matches passes",
+  );
+  // MUTATION TEST: a cell with the wrong value must fail. A reset pin with no open-drain flag is
+  // the defect that drained the battery of the right half in deep sleep.
+  assert.match(
+    devicetreeProblems(header, expecting({ "rst-gpios[0].flags": 0 }))[0] ?? "",
+    /rst-gpios\[0\]\.flags .*is 6, expected 0/,
+    "a wrong cell fails, and the problem names the cell and both values",
+  );
+  // MUTATION TEST: a cell that the header does not hold must fail. It must not pass.
+  assert.match(
+    devicetreeProblems(header, expecting({ "rst-gpios[1].flags": 6 }))[0] ?? "",
+    /no property rst-gpios\[1\]\.flags/,
+    "a cell at an index that the header does not hold fails",
   );
   // MUTATION TEST: a misspelt property must fail. It must not pass.
   assert.match(
