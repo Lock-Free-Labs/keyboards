@@ -4879,8 +4879,8 @@ function selfTest(): void {
   assert.equal(translate("LCTL_T(KC_A)"), "hml LCTRL A", "a home row mod of the left hand");
   assert.equal(translate("RGUI_T(KC_K)"), "hmr RIGHT_GUI K", "a home row mod of the right hand");
   // L sends left Alt, not right Alt. WezTerm on macOS sends Alt for the left
-  // Option key only, and types a special character for the right one
-  // (timmattison/keyboards#45). An old export with right Alt on L must fail.
+  // Option key only, and types a special character for the right one (issue
+  // timmattison/keyboards#45). An old export with right Alt on L must fail.
   assert.equal(translate("LALT_T(KC_L)"), "hmr LEFT_ALT L", "left Alt on L, a key of the right hand");
   assert.throws(() => translate("RALT_T(KC_L)"), /no translation for the QMK keycode RALT_T\(KC_L\)/);
   assert.equal(translate("LSFT_T(KC_F)"), "hsl LEFT_SHIFT F", "the Shift home row mod of the left hand");

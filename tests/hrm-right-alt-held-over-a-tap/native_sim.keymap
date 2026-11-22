@@ -8,7 +8,8 @@
  *
  * L sends left Alt, not right Alt. macOS gives the same special characters to
  * both Option keys, but WezTerm sends Alt for the left Option key only. With
- * right Alt, L+X typed "≈" in WezTerm, not Alt+X (timmattison/keyboards#45).
+ * right Alt, L+X typed "≈" in WezTerm, not Alt+X (issue
+ * timmattison/keyboards#45).
  */
 
 #include "../hrm-keymap.dtsi"

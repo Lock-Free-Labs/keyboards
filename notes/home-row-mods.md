@@ -301,9 +301,10 @@ guard that the comment of its keymap names:
 - The case `hrm-same-hand-arrow-types-the-letter` came after the fix. It pins a
   cost, not a rule. It passed at once. A mutation that removed
   `hold-trigger-key-positions` from `hml` made it fail.
-- On the commit before timmattison/keyboards#45 changed `L` to Left Alt,
-  `hrm-right-alt-held-over-a-tap` and `hrm-chord-soon-after-a-letter` failed.
-  `L` sent Right Alt (`0xE6`), and their snapshots expect Left Alt (`0xE2`).
+- On the commit before the fix of issue timmattison/keyboards#45 changed `L`
+  to Left Alt, `hrm-right-alt-held-over-a-tap` and
+  `hrm-chord-soon-after-a-letter` failed. `L` sent Right Alt (`0xE6`), and
+  their snapshots expect Left Alt (`0xE2`).
 
 ### How to add a test
 
