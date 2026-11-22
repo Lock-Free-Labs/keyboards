@@ -166,6 +166,12 @@ is 6–11, 18–23, and 30–35, and the thumbs are 36–41.
 the costs, the tests, the board test of this keyboard, and the way back to the
 old rules.
 
+`L` sends Left Alt, not Right Alt, as on both Sofles. By default, WezTerm on
+macOS sends Alt for Left Option, and it types a special character for Right
+Option. Thus `L`+`X` with Right Alt typed `≈`, not Alt+X. The Corne has no thumb
+Alt key, so no key of the Corne sends Right Alt. [Why `L` sends Left
+Alt](home-row-mods.md#why-l-sends-left-alt) gives the details.
+
 ### The keys that are not on a normal Corne
 
 The outer columns hold `TAB`, `ESCAPE`, and `GRAVE` on the left. They hold
