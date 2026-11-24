@@ -22,3 +22,5 @@ row with the source `by hand` later, when a person runs `--already-flashed`.
 | 2026-11-22T15:24:52Z | right | `sofle_right` | `2026-11-19-829a4e4` | `829a4e4702ab40c73687eee37d894acdf9405c3e` | `7c0e63790832120219baa6ec39c49697583ea91ed5e7156b11340131ec423b0b` | tool |
 | 2026-11-22T15:27:44Z | left | `sofle_left` | `2026-11-22-b17b378` | `b17b37890e7be6badca7affba7d0528ba6099b51` | `db5460b1392185a007edcc1f81cd63a64055d3f76475c49ac78e45cfe63e18b0` | tool |
 | 2026-11-22T15:27:59Z | right | `sofle_right` | `2026-11-22-b17b378` | `b17b37890e7be6badca7affba7d0528ba6099b51` | `fd1a2ff2993dae9674c0853b953054ff2d88068493ab6fa6ba224736aaad657a` | tool |
+| 2026-11-24T13:04:33Z | left | `sofle_left` | `2026-11-22-b17b378` | `b17b37890e7be6badca7affba7d0528ba6099b51` | `db5460b1392185a007edcc1f81cd63a64055d3f76475c49ac78e45cfe63e18b0` | tool |
+| 2026-11-24T13:04:48Z | right | `sofle_right` | `2026-11-22-b17b378` | `b17b37890e7be6badca7affba7d0528ba6099b51` | `fd1a2ff2993dae9674c0853b953054ff2d88068493ab6fa6ba224736aaad657a` | tool |
