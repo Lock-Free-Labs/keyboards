@@ -50,23 +50,30 @@
  * `compareAdj` gives the details.
  *
  * The Bluetooth keys are of no use when nothing turns `ADJ` on. So the script
- * also looks for a route to the Sofle `ADJ`, from `DEF`, the base layer. A
- * route is a sequence of presses and releases that turns `ADJ` on. The search
- * follows the layer state of ZMK. A key resolves from the highest layer that is
- * on, a key that is held cannot be pressed again, and the conditional layers
- * settle after each change. The layer state of ZMK `main` holds a lock for
- * each layer, because zmkfirmware/zmk#2717 added it. This model follows ZMK
- * commit `5b51501` on ZMK `main`. This repository pins `128d801` of the fork
- * in `config/west.yml`, which adds only a fix of the hold-tap to `5b51501`. The
- * layer keys are `&mo`, `&lt`, `&tog`, `&to`, and `&sl`. `&tog` and `&to` lock
- * their layer, and `&mo` does not. The wireless Sofle has no `&mo 3` key. A
- * conditional layer turns `ADJ` on when `NAV` and `SYM` are both on, so the
- * gesture is the same as on the Corne. No route is a difference. The search
- * waits after each step, which defeats each combo of two or more positions. It
- * never presses a position that a combo of one position takes. So it never
- * gives a false route. It can give a false "no route", for example when a layer
- * key stands inside a behavior or in the bindings of a combo. `routeTo` gives
- * the details.
+ * also looks for a route to `ADJ` on each wireless keyboard, from `DEF`, the
+ * base layer. A route is a sequence of presses and releases that turns `ADJ`
+ * on. The search follows the layer state of ZMK. A key resolves from the
+ * highest layer that is on, a key that is held cannot be pressed again, and
+ * the conditional layers settle after each change. A conditional layer turns
+ * its then-layer off when its if-layers are not all on, also when `&mo` turned
+ * that layer on, as `conditional_layer_deactivate` in
+ * `app/src/conditional_layer.c` of ZMK does. The layer state of ZMK `main`
+ * holds a lock for each layer, because zmkfirmware/zmk#2717 added it. This
+ * model follows ZMK commit `5b51501` on ZMK `main`. This repository pins
+ * `128d801` of the fork in `config/west.yml`, which adds only a fix of the
+ * hold-tap to `5b51501`. The layer keys are `&mo`, `&lt`, `&tog`, `&to`, and
+ * `&sl`. `&tog` and `&to` lock their layer, and `&mo` does not. Neither
+ * wireless keyboard has a `&mo 3` key. On each one, a conditional layer turns
+ * `ADJ` on when `NAV` and `SYM` are both on: hold the left inner thumb, and
+ * then hold the right inner thumb. A `&mo 3` key on `NAV` is no route when
+ * that conditional layer exists, because the conditional layer turns `ADJ` off
+ * again at once while `SYM` is off. That fault left the Corne with no route
+ * (issue #34). No route on either keyboard is a difference. The search waits
+ * after each step, which defeats each combo of two or more positions. It never
+ * presses a position that a combo of one position takes. So it never gives a
+ * false route. It can give a false "no route", for example when a layer key
+ * stands inside a behavior or in the bindings of a combo. `routeTo` gives the
+ * details.
  *
  * The script also checks the rules of the home row mods, because I keep the
  * keyboards the same in their settings too, as far as the firmwares let me.
@@ -141,9 +148,10 @@
  * as `enc L cw`. The comparison of the two `ADJ` layers comes after the
  * wireless Sofle, under its own heading. Each of its lines of differences
  * starts with `Sofle ADJ`, and it names the binding of the Corne and the
- * binding of the Sofle. The route to
- * the Sofle `ADJ` follows on stdout, as the key or the conditional layer that
- * turns `ADJ` on. When no route exists, one line on stderr says so. The check
+ * binding of the Sofle. The route to the `ADJ` of the Corne, and then of the
+ * Sofle, follows on stdout, as the key or the conditional layer that turns
+ * `ADJ` on. When no route exists on a keyboard, one line on stderr names that
+ * keyboard. The check
  * of the home row mods comes last, under its own heading. It gives the five
  * settings, the place of each node, the `keyboard.json` of the wired Sofle, and
  * the `config.h` of the wired keymap with the state of
@@ -167,11 +175,11 @@
  *
  *   0   Both wireless keymaps match the export at every compared position, the
  *       two `ADJ` layers match at every shared position, a route reaches the
- *       Sofle `ADJ`, each home row mod node agrees with each setting, and
- *       each wired hand is right for Chordal Hold.
+ *       `ADJ` of each wireless keyboard, each home row mod node agrees with
+ *       each setting, and each wired hand is right for Chordal Hold.
  *   1   One of the comparisons differs, or more than one does, no route
- *       reaches the Sofle `ADJ`, a home row mod node differs from a
- *       setting, or a wired key has the wrong hand for Chordal Hold. The
+ *       reaches the `ADJ` of a wireless keyboard, a home row mod node differs
+ *       from a setting, or a wired key has the wrong hand for Chordal Hold. The
  *       positions, the missing route, the nodes, and the keys stand on stderr.
  *   2   The script could not answer, so nobody knows whether they match. Bad
  *       usage, a keymap of another shape, a missing or unreadable file, a
@@ -2028,9 +2036,9 @@ interface KeymapTree extends KeymapSource {
  * The Corne keymap defines `DEF` and names a layer `DEF`, and the layer stays
  * `DEF`.
  *
- * `parseKeymap` reads the Corne through `readKeymap`, and `parseSofleKeymap`
- * reads the wireless Sofle through this function. A keymap of another keyboard
- * gives its own layer names and its own count.
+ * `parseKeymap` reads the Corne through this function, and `parseSofleKeymap`
+ * reads the wireless Sofle through it too. A keymap of another keyboard gives
+ * its own layer names and its own count.
  *
  * @param source The whole text of the keymap file, comments and all.
  * @param layerNames Every layer name that the keymap must hold, in file order.
@@ -2108,8 +2116,21 @@ function readKeymap(
   return readKeymapTree(source, layerNames, perLayer, place).bindings;
 }
 
+/** What the Corne keymap holds. */
+export interface CorneKeymap {
+  /** The 42 bindings of each layer, by layer name, without a leading `&`. */
+  readonly layers: Readonly<Record<string, readonly string[]>>;
+  /**
+   * The last step of a shortest route from `DEF` that turns `ADJ` on: a layer
+   * key, or a conditional layer. It is undefined when no sequence of presses
+   * and releases turns `ADJ` on, so the Bluetooth keys are out of reach, as far
+   * as the search can tell. `routeTo` gives the rules.
+   */
+  readonly adjRoute: LayerRoute | undefined;
+}
+
 /**
- * Read every layer of the Corne keymap.
+ * Read every layer of the Corne keymap, and find a route from `DEF` to `ADJ`.
  *
  * The devicetree reader removes the comments of both forms, as the C
  * preprocessor does, before it reads a binding. The keymap draws its layers as
@@ -2117,19 +2138,30 @@ function readKeymap(
  * form can stand between two bindings, where its text can join a binding or
  * count as one.
  *
+ * The route is a sequence of presses and releases that the keyboard can do,
+ * and that turns on `ADJ`, the layer of the Bluetooth keys. The search is the
+ * one that the wireless Sofle uses. `routeTo` gives the rules.
+ *
  * @param source The whole text of `corne.keymap`, comments and all.
  * @param place Where the keymap file stands. A reader of a real keymap file
  *   must give it, so that a block in a file that the keymap includes in quotes
  *   stops the run too. Without it, the reader sees the source alone, and only
  *   a test of one file does that.
- * @returns The bindings of each layer, by layer name, without a leading `&`.
+ * @returns The bindings of each layer, and the last step of the route that
+ *   turns `ADJ` on.
  * @throws If the layers are not the 5 layers this keyboard has, with 42
  *   bindings each, if the file is not devicetree that the reader can read, or
- *   if another block can change the keymap or a layer, in the keymap file or in
- *   an included file. If an included file cannot be read.
+ *   if another block can change the keymap, a layer, the conditional layers, or
+ *   the combos, in the keymap file or in an included file. If the conditional
+ *   layers or the combos stand in an included file, or if an included file
+ *   cannot be read. If the route search cannot resolve a layer argument or read
+ *   a conditional layer or a combo, if the conditional layers never settle, or
+ *   if the search does not finish. No route is no error: it gives an undefined
+ *   `adjRoute`.
  */
-export function parseKeymap(source: string, place?: KeymapPlace): Record<string, string[]> {
-  return readKeymap(source, CORNE_LAYERS, SHARED_PER_LAYER, place);
+export function parseKeymap(source: string, place?: KeymapPlace): CorneKeymap {
+  const keymap = readKeymapTree(source, CORNE_LAYERS, SHARED_PER_LAYER, place);
+  return { layers: keymap.bindings, adjRoute: routeTo(keymap, ADJ_LAYER, POSITION_NAMES) };
 }
 
 /** One sensor behavior, as a node of the keymap or ZMK itself defines it. */
@@ -4367,9 +4399,9 @@ const USAGE = [
   `use ${CHECK_MODE}, ${PRINT_MODE}, or ${SELF_TEST_MODE}, ` +
     `with ${ROOT_OPTION} DIR, ${KEYMAP_OPTION} FILE, and ${SOFLE_KEYMAP_OPTION} FILE as you need`,
   `exit ${EXIT_MATCH}: both wireless keymaps match the wired keymap, the two ${ADJ_LAYER} layers match, ` +
-    `a route reaches the ${SOFLE} ${ADJ_LAYER}, each home row mod node agrees with each setting, ` +
+    `a route reaches the ${ADJ_LAYER} of each wireless keyboard, each home row mod node agrees with each setting, ` +
     `and each wired hand is right for Chordal Hold. ` +
-    `exit ${EXIT_DIFFER}: a comparison differs, no route reaches ${ADJ_LAYER}, ` +
+    `exit ${EXIT_DIFFER}: a comparison differs, no route reaches the ${ADJ_LAYER} of a wireless keyboard, ` +
     `a home row mod node differs from a setting, or a wired hand is wrong. ` +
     `exit ${EXIT_BROKEN}: the script could not answer.`,
   `set ${STACK_VARIABLE} to see the stack of a failure.`,
@@ -5096,7 +5128,7 @@ function selfTest(): void {
   );
 
   // MUTATION: a keymap that is not this keyboard's must throw, not compare.
-  assert.deepEqual(Object.keys(parseKeymap(keymapFixture())), [...CORNE_LAYERS], "all 5 layers");
+  assert.deepEqual(Object.keys(parseKeymap(keymapFixture()).layers), [...CORNE_LAYERS], "all 5 layers");
   assert.throws(() => parseKeymap("nothing here"), /did the keymap format change/);
   assert.throws(() => parseKeymap(keymapFixture(["DEF", "NAV"])), /expected the layers/);
   assert.throws(() => parseKeymap(keymapFixture(CORNE_LAYERS, 41)), /expected 42 bindings, got 41/);
@@ -5116,7 +5148,7 @@ function selfTest(): void {
   ];
   for (const [what, keys, comment] of blockComments) {
     assert.deepEqual(
-      parseKeymap(keymapFixture(CORNE_LAYERS, keys, comment)).DEF,
+      parseKeymap(keymapFixture(CORNE_LAYERS, keys, comment)).layers.DEF,
       blankLayer(),
       `a block comment ${what} is no binding`,
     );
@@ -5568,7 +5600,7 @@ function selfTest(): void {
     ["display-name after bindings", `${transparentBindings()}\ndisplay-name = "Base";`],
   ];
   for (const [what, text] of layerForms) {
-    const layers = parseKeymap(keymapWithLayers(() => text));
+    const { layers } = parseKeymap(keymapWithLayers(() => text));
     assert.deepEqual(Object.keys(layers), [...CORNE_LAYERS], `${what}: all 5 layers`);
     assert.deepEqual(layers.DEF, blankLayer(), `${what}: the layer gives its own 42 bindings`);
   }
@@ -5606,8 +5638,8 @@ function selfTest(): void {
       "",
     ].join("\n"),
   );
-  assert.deepEqual(Object.keys(parseKeymap(wholeFile)), [...CORNE_LAYERS], "the other nodes of the file are no layers");
-  assert.deepEqual(parseKeymap(wholeFile).NAV, blankLayer(), "a #define of a layer name leaves the layer alone");
+  assert.deepEqual(Object.keys(parseKeymap(wholeFile).layers), [...CORNE_LAYERS], "the other nodes of the file are no layers");
+  assert.deepEqual(parseKeymap(wholeFile).layers.NAV, blankLayer(), "a #define of a layer name leaves the layer alone");
 
   // MUTATION: a layer that holds no bindings must stop the run and name the
   // layer. It must never read `sensor-bindings` in place of `bindings`.
@@ -5708,15 +5740,14 @@ function selfTest(): void {
   }
 
   // A key the Corne holds where the Sofle is transparent is correct, not a
-  // mismatch. `&mo 3` on the NAV thumb is one route to the Bluetooth keys. The
-  // conditional layer of the Corne is the other.
+  // mismatch. `&mo 4` at the NAV thumb of SYM is the only route to EXTRA.
   const bare = blankLayer();
   const richer = blankLayer();
-  richer[39] = "mo 3";
-  const kept = compare("NAV", bare, richer);
+  richer[38] = "mo 4";
+  const kept = compare("SYM", bare, richer);
   assert.deepEqual(kept.mismatches, [], "an extra is not a mismatch");
   assert.equal(kept.extras.length, 1, "an extra is reported");
-  assert.equal(kept.extras[0].position, "thumb R1", "the extra is named");
+  assert.equal(kept.extras[0].position, "thumb L3", "the extra is named");
 
   // MUTATION: the scan must cover all 42 positions. A comparison that reads
   // none of them reports "clean" for the wrong reason.
@@ -6502,7 +6533,7 @@ function selfTest(): void {
   const corneAdjOf = (keys: Readonly<Record<number, string>>): readonly string[] =>
     parseKeymap(
       keymapWithLayers((n) => (n === ADJ_LAYER ? sofleLayer(keys, SHARED_PER_LAYER) : transparentBindings())),
-    )[ADJ_LAYER];
+    ).layers[ADJ_LAYER];
   const sofleAdjOf = (keys: Readonly<Record<number, string>>): readonly string[] =>
     parseSofleKeymap(sofleKeymap((n) => sofleLayer(n === ADJ_LAYER ? keys : {}))).layers[ADJ_LAYER];
   const corneAdj = corneAdjOf(corneAdjKeys);
@@ -8355,7 +8386,7 @@ function selfTest(): void {
   });
   const sofleWith = (keymap: string, extra: string | null): SofleKeymap =>
     parseSofleKeymap(keymap, placeOf(keymap, extra));
-  const corneWith = (keymap: string, extra: string | null): Record<string, string[]> =>
+  const corneWith = (keymap: string, extra: string | null): CorneKeymap =>
     parseKeymap(keymap, placeOf(keymap, extra));
   const expectRefusal = (what: string, run: () => unknown, message: RegExp): void => {
     assert.throws(run, message, `${what} stops the run`);
@@ -8656,29 +8687,38 @@ function routeText(route: LayerRoute): string {
   return `the conditional layer ${route.node}, when ${route.ifLayers.join(" and ")} ${verb} on`;
 }
 
+/** The route to the `ADJ` layer of one wireless keyboard. */
+interface AdjRoute {
+  /** The keyboard, such as `Corne`. */
+  readonly keyboard: string;
+  /** The step that turns its `ADJ` on, or undefined when no route reaches it. */
+  readonly route: LayerRoute | undefined;
+}
+
 /**
  * Print what the comparison of the Sofle `ADJ` layer with the Corne `ADJ`
- * layer found, and the route to the Sofle `ADJ`, under their own heading.
+ * layer found, and the route to the `ADJ` of each wireless keyboard, under
+ * their own heading.
  *
  * Each line of differences on stderr starts with `Sofle ADJ` and names the
  * binding of each keyboard, so a reader can tell it from a line of the two
  * comparisons with the export. A route that exists stands on stdout. A route
  * that does not exist stands on stderr, because it leaves the Bluetooth keys
- * out of reach.
+ * of that keyboard out of reach. Each line of a route names its keyboard.
  *
  * @param keymapPath The `corne.keymap` file.
  * @param sofleKeymapPath The `sofle.keymap` file.
  * @param adj The comparison of the two `ADJ` layers.
- * @param route The step that turns the Sofle `ADJ` on, or undefined when no
- *   route reaches it.
+ * @param routes The route to the `ADJ` of each wireless keyboard, in the order
+ *   of the report.
  * @returns True when the two layers match at every shared position, and a
- *   route reaches the Sofle `ADJ`.
+ *   route reaches the `ADJ` of each keyboard.
  */
 function reportAdj(
   keymapPath: string,
   sofleKeymapPath: string,
   adj: AdjComparison,
-  route: LayerRoute | undefined,
+  routes: readonly AdjRoute[],
 ): boolean {
   const matches = adj.mismatches.length === 0;
   console.log(`\n${ADJ_HEADING}`);
@@ -8686,7 +8726,9 @@ function reportAdj(
   console.log(`${SOFLE}: ${sofleKeymapPath}`);
   console.log(`\ncompared ${adj.compared} shared positions on the ${ADJ_LAYER} layer`);
   if (matches) console.log(`the ${SOFLE} ${ADJ_LAYER} and the ${CORNE} ${ADJ_LAYER} match at every shared position`);
-  if (route !== undefined) console.log(`route to the ${SOFLE} ${ADJ_LAYER}: ${routeText(route)}`);
+  for (const { keyboard, route } of routes) {
+    if (route !== undefined) console.log(`route to the ${keyboard} ${ADJ_LAYER}: ${routeText(route)}`);
+  }
 
   if (!matches) {
     console.error(
@@ -8699,13 +8741,14 @@ function reportAdj(
       );
     }
   }
-  if (route === undefined) {
+  const missing = routes.filter(({ route }) => route === undefined);
+  for (const { keyboard } of missing) {
     console.error(
-      `\nno key and no conditional layer reaches the ${SOFLE} ${ADJ_LAYER} layer, ` +
+      `\nno key and no conditional layer reaches the ${keyboard} ${ADJ_LAYER} layer, ` +
         "so the Bluetooth keys are out of reach",
     );
   }
-  return matches && route !== undefined;
+  return matches && missing.length === 0;
 }
 
 /**
@@ -8768,9 +8811,9 @@ function reportHomeRow(exportPath: string, firmware: WiredFirmware, check: HomeR
 /**
  * Read the three keymaps and compare each wireless keymap with the wired one.
  * Then compare the Sofle `ADJ` layer with the Corne `ADJ` layer, and look for
- * a route to the Sofle `ADJ`. Last, check the home row mods of both wireless
- * keyboards against the tap-hold settings of the export, and the hand of each
- * key in the `keyboard.json` of the wired Sofle firmware.
+ * a route to the `ADJ` of each wireless keyboard. Last, check the home row
+ * mods of both wireless keyboards against the tap-hold settings of the export,
+ * and the hand of each key in the `keyboard.json` of the wired Sofle firmware.
  *
  * The run reads and compares everything before it prints a line. So a keymap
  * that it cannot read or understand stops the run with one line and no half
@@ -8782,11 +8825,11 @@ function reportHomeRow(exportPath: string, firmware: WiredFirmware, check: HomeR
  *   keeps.
  * @returns `EXIT_MATCH` when both wireless keymaps agree with the wired keymap
  *   at every compared position, the two `ADJ` layers agree at every shared
- *   position, a route reaches the Sofle `ADJ`, and the home row mods agree
- *   with the tap-hold settings, and each wired hand is right for Chordal Hold.
- *   `EXIT_DIFFER` when any position differs, when no route reaches the Sofle
- *   `ADJ`, when a home row mod node differs from a setting, or when a wired
- *   hand is wrong.
+ *   position, a route reaches the `ADJ` of each wireless keyboard, and the home
+ *   row mods agree with the tap-hold settings, and each wired hand is right for
+ *   Chordal Hold. `EXIT_DIFFER` when any position differs, when no route
+ *   reaches the `ADJ` of a wireless keyboard, when a home row mod node differs
+ *   from a setting, or when a wired hand is wrong.
  * @throws If the comparison cannot be made: a directory with no export of this
  *   keyboard, a keymap of another shape, a keycode with no translation, an
  *   export with no valid tap-hold settings, a home row mod node that the
@@ -8802,7 +8845,10 @@ function run(where: Locations, print: boolean): number {
   const exported = readJson(exportPath, read, VIAL_EXPORT_WORDS);
   const layout = vialBlock(exported, LAYOUT_BLOCK);
   const encoderLayout = vialBlock(exported, ENCODER_LAYOUT_BLOCK);
-  const keymap = parseKeymap(read(keymapPath), { path: keymapPath, read });
+  const keymap = withContext(
+    () => parseKeymap(read(keymapPath), { path: keymapPath, read }),
+    (message) => `the wireless ${CORNE} keymap: ${message}`,
+  );
   const sofle = withContext(
     () => parseSofleKeymap(read(sofleKeymapPath), { path: sofleKeymapPath, read }),
     (message) => `the wireless ${SOFLE} keymap: ${message}`,
@@ -8818,7 +8864,7 @@ function run(where: Locations, print: boolean): number {
 
   const corneResults: LayerResult[] = LAYER_PAIRS.map(([sofleLayer, name]) => ({
     layer: name,
-    keys: compare(name, sharedBindings(layout[sofleLayer]), keymap[name]),
+    keys: compare(name, sharedBindings(layout[sofleLayer]), keymap.layers[name]),
   }));
   const sofleResults: SofleLayerResult[] = LAYER_PAIRS.map(([sofleLayer, name]) => ({
     layer: name,
@@ -8830,7 +8876,7 @@ function run(where: Locations, print: boolean): number {
       ENCODER_NAMES,
     ),
   }));
-  const adj = compareAdj(keymap[ADJ_LAYER], sofle.layers[ADJ_LAYER]);
+  const adj = compareAdj(keymap.layers[ADJ_LAYER], sofle.layers[ADJ_LAYER]);
   const wiredFirmwarePath = where.wiredKeyboardJsonPath;
   const wiredConfigPath = where.wiredKeymapConfigPath;
   const wiredFirmware: WiredFirmware = {
@@ -8844,7 +8890,7 @@ function run(where: Locations, print: boolean): number {
   };
   const homeRow = checkHomeRowMods(
     exported,
-    { path: keymapPath, layers: keymap },
+    { path: keymapPath, layers: keymap.layers },
     { path: sofleKeymapPath, layers: sofle.layers },
     read,
     wiredFirmware,
@@ -8852,7 +8898,10 @@ function run(where: Locations, print: boolean): number {
 
   const corneMatches = reportCorne(exportPath, keymapPath, corneResults, print);
   const sofleMatches = reportSofle(exportPath, sofleKeymapPath, sofleResults, print);
-  const adjMatches = reportAdj(keymapPath, sofleKeymapPath, adj, sofle.adjRoute);
+  const adjMatches = reportAdj(keymapPath, sofleKeymapPath, adj, [
+    { keyboard: CORNE, route: keymap.adjRoute },
+    { keyboard: SOFLE, route: sofle.adjRoute },
+  ]);
   const homeRowMatches = reportHomeRow(exportPath, wiredFirmware, homeRow);
   return corneMatches && sofleMatches && adjMatches && homeRowMatches ? EXIT_MATCH : EXIT_DIFFER;
 }
