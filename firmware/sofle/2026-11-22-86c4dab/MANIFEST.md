@@ -14,7 +14,7 @@ build that a half ran.
 | Run id | 45038565054 |
 | Artifact | `firmware`, id 14760966519 |
 | Repository | timmattison/keyboards |
-| The checkout at the download | HEAD is this commit, but the working tree holds changes that this firmware does not carry |
+| The checkout at the download | HEAD is 52ba510, which is not this firmware, and the working tree holds changes as well |
 
 ## Flash these files
 
