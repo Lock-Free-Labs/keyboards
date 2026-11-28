@@ -1,0 +1,21 @@
+// The typecheck of the scripts. `pnpm typecheck` runs it, and so does the
+// `tool-test` job of .github/workflows/build.yml. tsx runs each script, and it
+// removes the types with no check of them. Thus this file is the only check.
+{
+  "compilerOptions": {
+    "strict": true,
+    // Only a check. tsx runs the .ts files, thus tsc writes no file.
+    "noEmit": true,
+    // The scripts import each other as "./name.ts", in the form that tsx reads.
+    "allowImportingTsExtensions": true,
+    "target": "es2022",
+    // tsx resolves an import as a bundler does. Do not use "nodenext" here:
+    // the resolution must agree with tsx, not with node alone.
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    "skipLibCheck": true
+  },
+  // A glob, not a list of files, thus each new script gets the check.
+  "include": ["scripts/**/*.ts"]
+}
