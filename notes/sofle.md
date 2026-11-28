@@ -1191,10 +1191,10 @@ pin adds one.
 1. List the volumes with `docker volume ls --filter name=keyboards-west-`.
 2. Remove an old volume with `docker volume rm <name>`.
 
-The volumes of the two old repositories stay on the disk too. The Sofle runner
+The runners of the two old repositories used other volumes. The Sofle runner
 made the volumes `zmk-config-sofle-west-` with a hash, and the Corne runner made
-`zmk-config-corne-west`. `docker volume ls` lists them. Remove each one with
-`docker volume rm <name>`, for example `docker volume rm zmk-config-corne-west`.
+`zmk-config-corne-west`. Issue timmattison/keyboards#39 removed them on
+2026-11-22.
 
 ## Procedure: the test before the flash
 
