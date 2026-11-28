@@ -1365,13 +1365,18 @@ result in use in place of it:
 - After the flash, the trackpad started after a power cycle and after a wake
   from deep sleep.
 
-The verdict is that the drain decreased. The result has two limits:
+The verdict is that the drain decreased. The result has three limits:
 
 - The run did not continue until the battery was empty, so the time on one
   charge is not known.
 - Each flash needs a USB cable, and the cable charges the battery. The flashes
   of 2026-11-24 thus gave the battery some charge during the run. The flash log
   does not show how long the cable stayed in.
+- The flash log limits the time on the open-drain build with no cable. The
+  right half got that build at 2026-11-22T15:27:59Z. The next cable came with
+  the flash at 2026-11-24T13:04:48Z. The time between the two flashes is less
+  than 1 day 22 hours. That time is inside the old range of a charge each
+  second day.
 
 If the right half again needs a charge each day, do the sleep drain test.
 
