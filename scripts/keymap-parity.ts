@@ -4787,6 +4787,42 @@ function comboBlock(properties: string, child = "combo_a", parent = "combos"): s
   ].join("\n");
 }
 
+/** What one call wrote on stdout and on stderr, and the value that it gave. */
+interface Captured<T> {
+  readonly value: T;
+  /** Each line of `console.log`, joined with a newline. */
+  readonly out: string;
+  /** Each line of `console.error`, joined with a newline. */
+  readonly err: string;
+}
+
+/**
+ * Run one call with `console.log` and `console.error` caught, so a test can
+ * read what a report writes, and the self-test prints none of it.
+ *
+ * @param action The call to run.
+ * @returns The value of the call, and what it wrote on each stream.
+ * @throws What the call throws. The console comes back first.
+ */
+function captured<T>(action: () => T): Captured<T> {
+  const { log, error } = console;
+  const out: string[] = [];
+  const err: string[] = [];
+  console.log = (...parts: unknown[]): void => {
+    out.push(parts.join(" "));
+  };
+  console.error = (...parts: unknown[]): void => {
+    err.push(parts.join(" "));
+  };
+  try {
+    const value = action();
+    return { value, out: out.join("\n"), err: err.join("\n") };
+  } finally {
+    console.log = log;
+    console.error = error;
+  }
+}
+
 /**
  * Read a wireless Sofle keymap fixture whose one layer holds the given
  * `sensor-bindings` text, and whose other layers hold none.
@@ -6854,6 +6890,74 @@ function selfTest(): void {
   ];
   for (const [what, layers, before, after, message] of unfinishedRoutes) {
     assert.throws(() => routeOf(layers, before, after), message, `${what} stops the run`);
+  }
+
+  // A route must reach the Corne ADJ too, or its Bluetooth keys are out of
+  // reach. The search is the same as on the Sofle. The Corne holds &mo 1 and
+  // &mo 2 on its inner thumbs, at positions 38 and 39, a conditional layer of
+  // NAV and SYM, and &mo 4 at the NAV thumb of SYM, as `config/corne.keymap`
+  // does.
+  const corneNavThumb = 38;
+  const corneSymThumb = 39;
+  const corneDef: Readonly<Record<number, string>> = { [corneNavThumb]: "mo 1", [corneSymThumb]: "mo 2" };
+  const corneSym: Readonly<Record<number, string>> = { [corneNavThumb]: "mo 4" };
+  const corneRouteOf = (layers: RouteLayers, after: string): LayerRoute | undefined =>
+    parseKeymap(keymapWithLayers((n) => sofleLayer(layers[n] ?? {}, SHARED_PER_LAYER), "", after)).adjRoute;
+  assert.deepEqual(
+    corneRouteOf({ DEF: corneDef, SYM: corneSym }, adjLayer),
+    byConditional,
+    "the Corne with &trans at the SYM thumb of NAV reaches ADJ through the conditional layer, and the run names it",
+  );
+  assert.deepEqual(
+    corneRouteOf({ DEF: corneDef, NAV: { [corneSymThumb]: "mo 3" }, SYM: corneSym }, ""),
+    byKey("NAV", "thumb R1", "mo 3"),
+    "the Corne with &mo 3 at the SYM thumb of NAV, and no conditional layer, reaches ADJ through that key",
+  );
+  // MUTATION: the fault of issue #34. &mo 3 at the SYM thumb of NAV turns ADJ
+  // on, and the conditional layer turns it off at once, because SYM is off.
+  // &mo 4 at the NAV thumb of SYM turns EXTRA on, not NAV. So no sequence
+  // turns NAV and SYM on together, and no key keeps ADJ on.
+  assert.equal(
+    corneRouteOf({ DEF: corneDef, NAV: { [corneSymThumb]: "mo 3" }, SYM: corneSym }, adjLayer),
+    undefined,
+    "the Corne with &mo 3 at the SYM thumb of NAV and a conditional layer of NAV and SYM is no route to ADJ",
+  );
+
+  // The report of the ADJ layers fails when no route reaches the ADJ of one
+  // wireless keyboard, and it names that keyboard. A route on the other
+  // keyboard must not hide it. One fixture for each keyboard that can miss
+  // its route.
+  const sameAdj: AdjComparison = { compared: SHARED_PER_LAYER, mismatches: [] };
+  const adjReport = (corne: LayerRoute | undefined, sofle: LayerRoute | undefined): Captured<boolean> =>
+    captured(() =>
+      reportAdj(KEYMAP_PATH, SOFLE_KEYMAP_PATH, sameAdj, [
+        { keyboard: CORNE, route: corne },
+        { keyboard: SOFLE, route: sofle },
+      ]),
+    );
+  const bothRoutes = adjReport(byConditional, byConditional);
+  assert.equal(bothRoutes.value, true, "a route to the ADJ of each keyboard passes the report");
+  for (const keyboard of [CORNE, SOFLE]) {
+    assert.ok(
+      bothRoutes.out.includes(
+        `route to the ${keyboard} ${ADJ_LAYER}: the conditional layer adj_layer, when NAV and SYM are on`,
+      ),
+      `the report names the route to the ${keyboard} ${ADJ_LAYER}`,
+    );
+  }
+  assert.equal(bothRoutes.err, "", "a route to the ADJ of each keyboard writes nothing on stderr");
+  const missingRoutes: readonly (readonly [string, LayerRoute | undefined, LayerRoute | undefined])[] = [
+    [CORNE, undefined, byConditional],
+    [SOFLE, byConditional, undefined],
+  ];
+  for (const [keyboard, corne, sofle] of missingRoutes) {
+    const report = adjReport(corne, sofle);
+    assert.equal(report.value, false, `no route to the ${keyboard} ${ADJ_LAYER} fails the report`);
+    assert.match(
+      report.err,
+      new RegExp(`no key and no conditional layer reaches the ${keyboard} ${ADJ_LAYER} layer`),
+      `the report names the ${keyboard} as the keyboard with no route`,
+    );
   }
 
   // A conditional layer locks its then-layer when each of its if-layers is
