@@ -381,9 +381,10 @@ worktree. The worktree then needs no folder of symlinks.
 `--keymap` changes the Corne keymap alone, and `--sofle-keymap` changes the
 wireless Sofle keymap alone. Neither one removes the need for `--root`.
 
-No CI job runs the parity check. The check reads `vial-qmk`, a separate private
-repository, and a CI job needs a checkout of it. Run `./check-parity.sh` by hand
-after each change of a keymap.
+No CI job runs the parity check. The check reads `vial-qmk`, a separate
+repository, and a CI job needs a checkout of it. `vial-qmk` is public, thus a
+checkout needs no credentials. Run `./check-parity.sh` by hand after each change
+of a keymap.
 
 ### The rules of the home row mods
 
