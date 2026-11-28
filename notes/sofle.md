@@ -1355,9 +1355,10 @@ Nobody did a night of this test. Issue timmattison/keyboards#49 records the
 result in use in place of it:
 
 - The right half got the open-drain firmware on 2026-11-22, build
-  `2026-11-22-b17b378`. The image of the right half in build
-  `2026-11-22-86c4dab` is the same, so the flash of that build on 2026-11-24
-  changed no code.
+  `2026-11-22-b17b378`. On 2026-11-24, both halves got the same build again,
+  as `firmware/sofle/flash-log.md` shows, so that flash changed no code. Build
+  `2026-11-22-86c4dab` came after that flash. Its images of the two halves are
+  the same as the images of `2026-11-22-b17b378`.
 - On 2026-11-24, the right half still had charge after 2 to 3 days of use with
   the power switch on. Before the flash, it needed a charge each day or each
   second day.
