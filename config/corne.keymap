@@ -50,14 +50,14 @@
             // │   ▽    │   ▽    │   ←    │   ↓    │   →    │  PGDN  │   │   0    │   1    │   2    │   3    │   ▽    │   ▽    │
             // ╰────────┴────────┴────────┴────────┴────────┴────────╯   ╰────────┴────────┴────────┴────────┴────────┴────────╯
             //                             ╭────────┬────────┬────────╮   ╭────────┬────────┬────────╮
-            //                             │   ▽    │   ▽    │   ▽    │   │ MO ADJ │   ▽    │   ▽    │
+            //                             │   ▽    │   ▽    │   ▽    │   │   ▽    │   ▽    │   ▽    │
             //                             ╰────────┴────────┴────────╯   ╰────────┴────────┴────────╯
 
             bindings = <
 &kp GRAVE  &kp N1  &kp N2    &kp N3        &kp N4           &kp N5           &kp N6  &kp N7  &kp N8  &kp N9  &kp N0  &kp F12
 &trans     &trans  &kp HOME  &kp UP_ARROW  &kp END          &kp PAGE_UP      &kp N0  &kp N4  &kp N5  &kp N6  &trans  &trans
 &trans     &trans  &kp LEFT  &kp DOWN      &kp RIGHT_ARROW  &kp PAGE_DOWN    &kp N0  &kp N1  &kp N2  &kp N3  &trans  &trans
-                             &trans        &trans           &trans           &mo 3   &trans  &trans
+                             &trans        &trans           &trans           &trans  &trans  &trans
             >;
         };
 
@@ -128,6 +128,11 @@
         };
     };
 
+    // Hold the two inner thumbs, NAV and then SYM, and ADJ comes on. This is
+    // the only route to ADJ and the Bluetooth keys. No key holds &mo 3: while
+    // SYM is off, this conditional layer turns ADJ off again at once, so a
+    // &mo 3 key on NAV gives no ADJ (issue #34). Thus the right inner thumb
+    // of NAV is &trans, and it falls through to the &mo 2 of DEF.
     conditional_layers {
         compatible = "zmk,conditional-layers";
 
