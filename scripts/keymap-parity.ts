@@ -4878,11 +4878,22 @@ function selfTest(): void {
   assert.equal(translate("LSFT(KC_LBRACKET)"), "kp LBRC", "a shifted keycode");
   assert.equal(translate("LCTL_T(KC_A)"), "hml LCTRL A", "a home row mod of the left hand");
   assert.equal(translate("RGUI_T(KC_K)"), "hmr RIGHT_GUI K", "a home row mod of the right hand");
-  // L sends left Alt, not right Alt. WezTerm on macOS sends Alt for the left
-  // Option key only, and types a special character for the right one (issue
-  // timmattison/keyboards#45). An old export with right Alt on L must fail.
-  assert.equal(translate("LALT_T(KC_L)"), "hmr LEFT_ALT L", "left Alt on L, a key of the right hand");
-  assert.throws(() => translate("RALT_T(KC_L)"), /no translation for the QMK keycode RALT_T\(KC_L\)/);
+  // The wireless keyboards send left Alt on L (issue timmattison/keyboards#45),
+  // but the wired Sofle still sends right Alt (RALT_T(KC_L)) until the Vial
+  // step of the follow-up issue of issue #45. Thus the export must give a named
+  // difference at L, and the run must continue to the other positions.
+  assert.equal(translate("RALT_T(KC_L)"), "hmr RIGHT_ALT L", "right Alt on L, a key of the right hand");
+  {
+    const wiredLayer = vilLayer();
+    wiredLayer[7][2] = "RALT_T(KC_L)";
+    const wired = sofleBindings(wiredLayer);
+    const wireless = wired.map((binding) => (binding === "hmr RIGHT_ALT L" ? "hmr LEFT_ALT L" : binding));
+    assert.deepEqual(
+      compare("DEF", wired, wireless, SOFLE_POSITION_NAMES).mismatches,
+      [{ layer: "DEF", position: "home L", wired: "hmr RIGHT_ALT L", wireless: "hmr LEFT_ALT L" }],
+      "right Alt on L in the export is one named difference at L",
+    );
+  }
   assert.equal(translate("LSFT_T(KC_F)"), "hsl LEFT_SHIFT F", "the Shift home row mod of the left hand");
   assert.equal(translate("RSFT_T(KC_J)"), "hsr RIGHT_SHIFT J", "the Shift home row mod of the right hand");
   assert.equal(translate("KC_TRNS"), TRANSPARENT, "transparent");
