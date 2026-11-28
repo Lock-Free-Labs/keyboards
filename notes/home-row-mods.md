@@ -142,10 +142,20 @@ macOS gives the same special characters to both Option keys. Option+X types
 WezTerm on macOS sends Alt for Left Option, and it types the special character
 for Right Option. Thus `S`+`X` gave Alt+X in WezTerm, and `L`+`X` typed `≈`.
 
-Now `L` sends Left Alt on all three keyboards: `&hmr LEFT_ALT L` on both
-wireless keyboards, and `LALT_T(KC_L)` on the wired Sofle. The node stays
-`hmr`, so `L` keeps the timing and the trigger keys of the right hand. The test
-`hrm-right-alt-held-over-a-tap` expects `0xE2`, the code of Left Alt.
+Now `L` sends Left Alt on the wireless Sofle and the wireless Corne:
+`&hmr LEFT_ALT L`. The node stays `hmr`, so `L` keeps the timing and the
+trigger keys of the right hand. The test `hrm-right-alt-held-over-a-tap`
+expects `0xE2`, the code of Left Alt.
+
+The wired Sofle still sends Right Alt on `L` (`RALT_T(KC_L)`) until the Vial
+step. The follow-up issue of issue timmattison/keyboards#45 holds that step,
+and issue timmattison/keyboards#45 gives the number of the follow-up issue. In
+the Vial app, the follow-up issue sets `L` to `LALT_T(KC_L)` and exports a new
+`.vil` file (step 7). Then it changes the name of the export in
+`config/sofle.keymap`, `notes/sofle.md`, and `notes/corne.md` (step 8), and it
+maps `LALT_T(KC_L)` to `hmr LEFT_ALT L` again in `scripts/keymap-parity.ts`.
+Until then, `./check-parity.sh` names `home L` as a difference on both wireless
+keyboards.
 
 `K` stays Right GUI, and `;` stays Right Control. Command and Control type no
 special characters, so the side of these keys does not change what a program
