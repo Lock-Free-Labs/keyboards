@@ -9,7 +9,8 @@
  * NAV and SYM are both on, and the conditional layer of corne.keymap turns on
  * ADJ. When NAV holds &mo ADJ at that key, ADJ comes on, and the conditional
  * layer turns it off again at once, because SYM is off. The tap then sends 1
- * (0x1E) from NAV, and no key reaches the Bluetooth keys (issue #34).
+ * (0x1E) from NAV, and no key reaches the Bluetooth keys
+ * (timmattison/keyboards#34).
  *
  * This case includes config/corne.keymap itself, not a copy.
  * tests/keyboards/corne/hrm-keymap.dtsi holds no SYM layer, no ADJ layer, and

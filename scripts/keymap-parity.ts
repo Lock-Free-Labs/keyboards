@@ -68,12 +68,12 @@
  * then hold the right inner thumb. A `&mo 3` key on `NAV` is no route when
  * that conditional layer exists, because the conditional layer turns `ADJ` off
  * again at once while `SYM` is off. That fault left the Corne with no route
- * (issue #34). No route on either keyboard is a difference. The search waits
- * after each step, which defeats each combo of two or more positions. It never
- * presses a position that a combo of one position takes. So it never gives a
- * false route. It can give a false "no route", for example when a layer key
- * stands inside a behavior or in the bindings of a combo. `routeTo` gives the
- * details.
+ * (timmattison/keyboards#34). No route on either keyboard is a difference. The
+ * search waits after each step, which defeats each combo of two or more
+ * positions. It never presses a position that a combo of one position takes.
+ * So it never gives a false route. It can give a false "no route", for example
+ * when a layer key stands inside a behavior or in the bindings of a combo.
+ * `routeTo` gives the details.
  *
  * The script also checks the rules of the home row mods, because I keep the
  * keyboards the same in their settings too, as far as the firmwares let me.
@@ -6944,10 +6944,10 @@ function selfTest(): void {
     byKey("NAV", "thumb R1", "mo 3"),
     "the Corne with &mo 3 at the SYM thumb of NAV, and no conditional layer, reaches ADJ through that key",
   );
-  // MUTATION: the fault of issue #34. &mo 3 at the SYM thumb of NAV turns ADJ
-  // on, and the conditional layer turns it off at once, because SYM is off.
-  // &mo 4 at the NAV thumb of SYM turns EXTRA on, not NAV. So no sequence
-  // turns NAV and SYM on together, and no key keeps ADJ on.
+  // MUTATION: the fault of timmattison/keyboards#34. &mo 3 at the SYM thumb of
+  // NAV turns ADJ on, and the conditional layer turns it off at once, because
+  // SYM is off. &mo 4 at the NAV thumb of SYM turns EXTRA on, not NAV. So no
+  // sequence turns NAV and SYM on together, and no key keeps ADJ on.
   assert.equal(
     corneRouteOf({ DEF: corneDef, NAV: { [corneSymThumb]: "mo 3" }, SYM: corneSym }, adjLayer),
     undefined,
