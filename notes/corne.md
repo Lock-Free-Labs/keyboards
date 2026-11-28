@@ -284,7 +284,7 @@ nobody knows if it reads a repository with two keymaps. The reasons:
 - A save changes one keyboard only. `CLAUDE.md` makes a change of one keyboard
   a change of each keyboard that can carry it.
 - It reads and writes the repository through a GitHub App. Thus a server of a
-  third party gets access to this private repository.
+  third party can write to this repository.
 
 To change a key, edit `config/corne.keymap` and the keymap of each other
 keyboard. To try a key before that, use
