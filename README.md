@@ -3,7 +3,7 @@
 This repository holds the firmware work for every keyboard that I use.
 Start here. The full path is `~/code/keyboards`.
 
-It is a private repository, `git@github.com:timmattison/keyboards.git`.
+It is a public repository, `git@github.com:Lock-Free-Labs/keyboards.git`.
 It holds the ZMK config of both wireless keyboards, the Vial exports of the
 wired Sofle, the notes, the checks, and the scripts. The folders are:
 
