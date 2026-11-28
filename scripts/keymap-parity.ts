@@ -548,8 +548,11 @@ const TRANSLATIONS: Record<string, string> = {
   "LSFT_T(KC_F)": "hsl LEFT_SHIFT F",
   "RSFT_T(KC_J)": "hsr RIGHT_SHIFT J",
   "RGUI_T(KC_K)": "hmr RIGHT_GUI K",
-  // L sends left Alt. WezTerm on macOS sends Alt for the left Option key only.
-  "LALT_T(KC_L)": "hmr LEFT_ALT L",
+  // The wired Sofle still sends right Alt on L until the Vial step of the
+  // follow-up issue of issue #45. The wireless keyboards send left Alt, so the
+  // export gives a named difference at L. That follow-up issue puts back
+  // "LALT_T(KC_L)": "hmr LEFT_ALT L" with the new export.
+  "RALT_T(KC_L)": "hmr RIGHT_ALT L",
   "RCTL_T(KC_SCOLON)": "hmr RCTRL SEMI",
 };
 
