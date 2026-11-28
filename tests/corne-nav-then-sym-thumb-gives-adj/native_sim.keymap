@@ -1,0 +1,41 @@
+/*
+ * The gesture of the ADJ layer of the wireless Corne gives a key of ADJ.
+ *
+ * Hold the left inner thumb key, which turns on NAV. Then hold the right inner
+ * thumb key. Then tap the Q position. ADJ holds F1 at the Q position, and NAV
+ * holds 1. The keyboard must send F1 (0x3A).
+ *
+ * The right inner thumb key must fall through NAV to the &mo SYM of DEF. Then
+ * NAV and SYM are both on, and the conditional layer of corne.keymap turns on
+ * ADJ. When NAV holds &mo ADJ at that key, ADJ comes on, and the conditional
+ * layer turns it off again at once, because SYM is off. The tap then sends 1
+ * (0x1E) from NAV, and no key reaches the Bluetooth keys (issue #34).
+ *
+ * This case includes config/corne.keymap itself, not a copy.
+ * tests/keyboards/corne/hrm-keymap.dtsi holds no SYM layer, no ADJ layer, and
+ * no conditional layer, so it cannot show this fault.
+ *
+ * The mock matrix has 1 row of 42 columns, as in the hrm cases. Thus the column
+ * of each mock event is a key position of the Corne.
+ */
+
+#include <dt-bindings/zmk/kscan_mock.h>
+#include "../../config/corne.keymap"
+
+/* The Corne positions that this case presses. */
+#define POS_Q 1
+#define POS_NAV_THUMB 38
+#define POS_SYM_THUMB 39
+
+&kscan {
+    rows = <1>;
+    columns = <42>;
+    events = <
+        ZMK_MOCK_PRESS(0, POS_NAV_THUMB, 50)
+        ZMK_MOCK_PRESS(0, POS_SYM_THUMB, 50)
+        ZMK_MOCK_PRESS(0, POS_Q, 50)
+        ZMK_MOCK_RELEASE(0, POS_Q, 50)
+        ZMK_MOCK_RELEASE(0, POS_SYM_THUMB, 50)
+        ZMK_MOCK_RELEASE(0, POS_NAV_THUMB, 50)
+    >;
+};
