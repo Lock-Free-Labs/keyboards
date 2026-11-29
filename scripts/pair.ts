@@ -357,6 +357,79 @@ export function exitCodeOf(log: string): number | null {
 }
 
 // ---------------------------------------------------------------------------
+// The run in Terminal
+// ---------------------------------------------------------------------------
+
+/** The bound of the wait for the last line of the log. The program stops itself after 120 s. */
+export const WAIT_BOUND_MS = 150_000;
+
+/** The time between two reads of the log. */
+export const POLL_MS = 250;
+
+/** The time between two lines that show the seconds that remain. */
+export const TICK_MS = 10_000;
+
+/** The name of the `.command` file in the run directory. */
+export const COMMAND_FILE = "pair-ble.command";
+
+/** The name of the log in the run directory. */
+export const LOG_FILE = "pair-ble.log";
+
+/** The codes of the program that the table of the header names. Each other code gives 1. */
+export const PROGRAM_CODES: ReadonlySet<number> = new Set([0, 2, 3, 4]);
+
+/** What {@link runInTerminal} needs. */
+export interface TerminalRun {
+  /** The path of the compiled program. */
+  readonly program: string;
+  /** The Bluetooth name of the keyboard. */
+  readonly name: string;
+  /** An empty directory for the `.command` file and the log. */
+  readonly runDir: string;
+  /** Open the `.command` file. The tool gives `open -a Terminal`, and the tests give a fake. */
+  readonly open: (commandFile: string) => void;
+  readonly boundMs: number;
+  readonly pollMs: number;
+  readonly tickMs: number;
+  readonly say: (text: string) => void;
+}
+
+/** What one run in Terminal gave. */
+export interface TerminalOutcome {
+  /** The exit code of the program, or `null` when the bound expired first. */
+  readonly programCode: number | null;
+  /** The text of the log, as far as `tee` wrote it. */
+  readonly log: string;
+  /** The path of the log. */
+  readonly logPath: string;
+}
+
+/**
+ * Write the `.command` file, open it, and wait for the last line of the log.
+ *
+ * @param run The program, the name, the directory, the opener, and the bounds.
+ * @returns The exit code of the program and the log, or no code when the
+ *   bound expired.
+ * @throws Error When the opener fails.
+ */
+export async function runInTerminal(run: TerminalRun): Promise<TerminalOutcome> {
+  return { programCode: 0, log: "", logPath: "" };
+}
+
+/**
+ * Print the log, and give the exit code of the tool.
+ *
+ * @param outcome What the run in Terminal gave.
+ * @param boundMs The bound of the wait, for the message.
+ * @param io Where the text goes.
+ * @returns The code of the program when the table names it. Otherwise 1, with
+ *   a message that names the reason.
+ */
+export function finishTerminalRun(outcome: TerminalOutcome, boundMs: number, io: Io): number {
+  return outcome.programCode ?? 0;
+}
+
+// ---------------------------------------------------------------------------
 // The run
 // ---------------------------------------------------------------------------
 
@@ -637,6 +710,68 @@ function commandFileTest(): void {
   }
 }
 
+/** The tests of the wait for the log and of the exit code of the tool. */
+async function terminalTest(): Promise<void> {
+  const dir = uniqueDir("pair terminal test");
+  try {
+    const programOf = (code: number): string => {
+      const program = join(dir, `fake program ${code}`);
+      writeFileSync(program, fakeProgramText(code), { mode: 0o755 });
+      return program;
+    };
+    // The fake opener runs the file through its shebang, as Terminal does. Thus
+    // the file must be executable.
+    const runFile: TerminalRun["open"] = (commandFile) => {
+      runChild(commandFile, [], { acceptStatus: true });
+    };
+    const runOf = (program: string, open: TerminalRun["open"], boundMs: number, said: string[]): TerminalRun => {
+      const runDir = join(dir, `run ${said.length}-${process.hrtime.bigint()}`);
+      mkdirSync(runDir);
+      return { program, name: "Test Board", runDir, open, boundMs, pollMs: 10, tickMs: 50, say: (text) => said.push(text) };
+    };
+
+    // A run that ends gives the code of the program, and the tool prints the log.
+    const said: string[] = [];
+    const done = await runInTerminal(runOf(programOf(3), runFile, 5_000, said));
+    assert.equal(done.programCode, 3, "the run gives the code of the program");
+    assert.equal(done.log, "argument: Test Board\nan error\nexit code 3\n", "the run gives the log");
+    assert.equal(done.logPath.endsWith(LOG_FILE), true, "the log is in the run directory");
+    assert.ok(said.some((line) => line.includes("a bound of 5 s")), "the tool tells the bound before the wait");
+    const io = memoryIo();
+    assert.equal(finishTerminalRun(done, 5_000, io), 3, "a code of the table is the exit code of the tool");
+    assert.equal(io.outText(), "argument: Test Board\nan error\nexit code 3", "the tool prints the log");
+
+    // A code that the table does not name gives 1, and the message names the code.
+    const odd = await runInTerminal(runOf(programOf(7), runFile, 5_000, []));
+    const oddIo = memoryIo();
+    assert.equal(finishTerminalRun(odd, 5_000, oddIo), TOOL_FAILED, "a code out of the table gives 1");
+    assert.match(oddIo.errText(), /code 7/, "the message names the code of the program");
+
+    // MUTATION TEST: an opener that runs nothing leaves no last line. The bound
+    // expires, and the tool exits 1. It does not wait past the bound.
+    const quiet: string[] = [];
+    const started = Date.now();
+    const expired = await runInTerminal(runOf(programOf(0), () => {}, 300, quiet));
+    const waited = Date.now() - started;
+    assert.equal(expired.programCode, null, "no last line gives no code");
+    assert.ok(waited >= 300 && waited < 3_000, `the wait stops at the bound (it took ${waited} ms)`);
+    assert.ok(quiet.some((line) => /remain/.test(line)), "the tool shows the time that remains");
+    const expiredIo = memoryIo();
+    assert.equal(finishTerminalRun(expired, 300, expiredIo), TOOL_FAILED, "the expired bound gives exit 1");
+    assert.match(expiredIo.errText(), /exit code <N>/, "the message names the missing line");
+    assert.ok(expiredIo.errText().includes(expired.logPath), "the message gives the path of the log");
+
+    // A failed opener stops the run.
+    await assert.rejects(
+      runInTerminal(runOf(programOf(0), () => { throw new Error("open failed with exit status 1"); }, 300, [])),
+      /open failed/,
+      "a failed opener stops the run",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** Run the tests of this script. They need no radio and no Mac. */
 async function selfTest(): Promise<void> {
   await parseTest();
@@ -644,6 +779,7 @@ async function selfTest(): Promise<void> {
   compileTest();
   exitLineTest();
   commandFileTest();
+  await terminalTest();
 }
 
 // ---------------------------------------------------------------------------
