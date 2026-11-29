@@ -2097,6 +2097,30 @@ const FIXTURE_HOLD_TAP_DTSI = `/ {
 };
 `;
 
+/** The fixture include, with one combo more. keymap-drawer shows a combo, thus its parse differs from the parse of `FIXTURE_HOLD_TAP_DTSI`. */
+const FIXTURE_HOLD_TAP_COMBO_DTSI = `/ {
+    behaviors {
+        ${FIXTURE_HOLD_TAP}: fixture_hold_tap {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            tapping-term-ms = <200>;
+            bindings = <&kp>, <&kp>;
+        };
+    };
+    combos {
+        compatible = "zmk,combos";
+        fixture_combo {
+            timeout-ms = <50>;
+            key-positions = <0 1>;
+            bindings = <&kp ESC>;
+        };
+    };
+};
+`;
+
+/** A second file name for the fixture include, as a renamed include. */
+const RENAMED_INCLUDE = "renamed-hold-tap.dtsi";
+
 /**
  * Change the first key of a keymap to the hold-tap of the fixture include, and
  * add a local include at the end of the text.
@@ -2545,19 +2569,18 @@ function testFindKeymap(f: Fixture): void {
   const shorterTerm = FIXTURE_HOLD_TAP_DTSI.replace("<200>", "<150>");
   assert.notEqual(shorterTerm, FIXTURE_HOLD_TAP_DTSI);
 
-  // 34: two commits with one keymap blob and different local includes stop the scan.
+  // 34: two commits with one keymap blob and includes that differ only in the tapping term. The image shows no tapping term, thus keymap-drawer parses the same keymap, and the scan accepts both commits.
   const htKeymap = holdTapKeymap(f.keymap, FIXTURE_INCLUDE);
   const htA = sideCommit(f, { "sofle.keymap": htKeymap, [FIXTURE_INCLUDE]: FIXTURE_HOLD_TAP_DTSI });
   const htB = sideCommit(f, { "sofle.keymap": htKeymap, [FIXTURE_INCLUDE]: shorterTerm });
   const htBuilds = twinBuilds([htA, htB], "left ht");
   try {
-    const htDiffer = noKeymap(() => find(path(outsideFile("ht-differ", "left ht"))), /differ/);
-    for (const commit of [htA, htB]) assert.match(htDiffer.message, new RegExp(shortSha(commit)));
+    assert.deepEqual(find(path(outsideFile("ht-same", "left ht"))).commits, [htA, htB]);
   } finally {
     for (const build of htBuilds) rmSync(build, { recursive: true, force: true });
   }
 
-  // 35: the walk follows a nested include. The inner file differs, the outer file does not.
+  // 35: the walk follows a nested include. The inner file differs, the outer file does not. The inner file of B adds a combo, thus the parses differ, and the scan refuses.
   const nestedKeymap = holdTapKeymap(f.keymap, "outer.dtsi");
   const nestedA = sideCommit(f, {
     "sofle.keymap": nestedKeymap,
@@ -2567,7 +2590,7 @@ function testFindKeymap(f: Fixture): void {
   const nestedB = sideCommit(f, {
     "sofle.keymap": nestedKeymap,
     "outer.dtsi": '#include "inner.dtsi"\n',
-    "inner.dtsi": shorterTerm,
+    "inner.dtsi": FIXTURE_HOLD_TAP_COMBO_DTSI,
   });
   const nestedBuilds = twinBuilds([nestedA, nestedB], "left nested");
   try {
@@ -2590,6 +2613,17 @@ function testFindKeymap(f: Fixture): void {
     assert.deepEqual(find(path(outsideFile("conf-differ", "left conf"))).commits, [confA, confB]);
   } finally {
     for (const build of confBuilds) rmSync(build, { recursive: true, force: true });
+  }
+
+  // 37: two commits whose keymaps include one hold-tap under two file names, as
+  // beb32b9 and 16eebbf did on the Corne. The text of the keymaps differs, the parse does not.
+  const renamedA = sideCommit(f, { "sofle.keymap": holdTapKeymap(f.keymap, FIXTURE_INCLUDE), [FIXTURE_INCLUDE]: FIXTURE_HOLD_TAP_DTSI });
+  const renamedB = sideCommit(f, { "sofle.keymap": holdTapKeymap(f.keymap, RENAMED_INCLUDE), [RENAMED_INCLUDE]: FIXTURE_HOLD_TAP_DTSI });
+  const renamedBuilds = twinBuilds([renamedA, renamedB], "left renamed");
+  try {
+    assert.deepEqual(find(path(outsideFile("renamed-same", "left renamed"))).commits, [renamedA, renamedB]);
+  } finally {
+    for (const build of renamedBuilds) rmSync(build, { recursive: true, force: true });
   }
 }
 
@@ -2774,7 +2808,7 @@ function testDescribe(f: Fixture): void {
     `keymap  config/sofle.keymap`,
     `commit  ${shortSha(f.c1)}  first subject`,
     `commit  ${shortSha(f.c2)}  second subject`,
-    "note    these commits hold the same config/sofle.keymap",
+    "note    these commits give the same image of config/sofle.keymap",
     `route   SHA-256 ${sha256Hex("left 1")} of ${left}, in firmware/sofle/2026-01-01-${shortSha(f.c1)}/MANIFEST.md, ` +
       `firmware/sofle/2026-01-02-${shortSha(f.c2)}/MANIFEST.md`,
   ]);
@@ -2799,7 +2833,7 @@ function testDescribe(f: Fixture): void {
     `keymap  config/corne.keymap`,
     `commit  ${shortSha(f.c1)}  first subject`,
     `commit  ${shortSha(f.c2)}  second subject`,
-    "note    these commits hold the same config/corne.keymap",
+    "note    these commits give the same image of config/corne.keymap",
   ]);
 
   // A commit with no subject is an error.
