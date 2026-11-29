@@ -1469,16 +1469,22 @@ export function requireLayers(json: unknown, layers: readonly string[], commit: 
  *
  * @param args The command line after the name of the script.
  * @returns The work that the command line asks for.
+ * A word that `isKeyboard` accepts (`corne` or `sofle`) names the keyboard. It
+ * can stand at any place. Each other argument without a dash is a path, thus
+ * `./corne` is a path. With no word, the keyboard is `DEFAULT_KEYBOARD`.
+ *
  * @throws Error When an option is unknown, when an option has no value or
  *   stands twice (`--layer` can repeat), when more than one path stands there,
- *   when a path and `--commit` stand together, or when `--self-test` does not
- *   stand alone.
+ *   when a path and `--commit` stand together, when `--self-test` does not
+ *   stand alone, when the keyboard word stands twice, or when the keyboard word
+ *   and a path stand together.
  */
 export function parseArgs(args: readonly string[]): Command {
   if (args.length === 1 && args[0] === SELF_TEST_OPTION) return { kind: "self-test" };
 
   let commit: string | null = null;
   let path: string | null = null;
+  let word: Keyboard | null = null;
   let out: string | null = null;
   const layers: string[] = [];
 
@@ -1512,6 +1518,11 @@ export function parseArgs(args: readonly string[]): Command {
       );
     } else if (arg === "") {
       throw new Error("an argument is empty. Give a path, or leave the argument out.");
+    } else if (isKeyboard(arg)) {
+      if (word !== null) {
+        throw new Error(`the command names a keyboard twice. Give ${KEYBOARDS.join(" or ")} one time.`);
+      }
+      word = arg;
     } else {
       if (path !== null) throw new Error(`more than one path stands there (${path} and ${arg}). Give one path.`);
       path = arg;
@@ -1521,12 +1532,18 @@ export function parseArgs(args: readonly string[]): Command {
   if (path !== null && commit !== null) {
     throw new Error(`a path and ${COMMIT_OPTION} cannot stand together. Use one of them.`);
   }
+  if (path !== null && word !== null) {
+    throw new Error(
+      `a path names its own keyboard, through a firmware/<keyboard>/ part or its file name. Give ${KEYBOARDS.join(" or ")} only with no path, or with ${COMMIT_OPTION}.`,
+    );
+  }
+  const keyboard = word ?? DEFAULT_KEYBOARD;
   const target: Target =
     commit !== null
-      ? { kind: "commit", rev: commit, keyboard: DEFAULT_KEYBOARD }
+      ? { kind: "commit", rev: commit, keyboard }
       : path !== null
         ? { kind: "path", path }
-        : { kind: "latest", keyboard: DEFAULT_KEYBOARD };
+        : { kind: "latest", keyboard };
   return { kind: "show", target, layers, out };
 }
 
