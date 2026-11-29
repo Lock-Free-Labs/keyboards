@@ -1924,12 +1924,14 @@ function holdTapKeymap(keymap: string, include: string): string {
  * @param changes The new text of some files in `config/`, by file name.
  * @param top The text of some files at the root of the tree, by file name. Each
  *   entry adds a file or replaces the file of the same name.
+ * @param drop The names of some files in `config/` that the new commit does not hold.
  * @returns The full hash of the new commit.
  */
 function sideCommit(
   f: Fixture,
   changes: Readonly<Record<string, string>>,
   top: Readonly<Record<string, string>> = {},
+  drop: readonly string[] = [],
 ): string {
   const entries = new Map<string, string>();
   for (const line of fixtureGit(f.root, ["ls-tree", `${f.c1}:${CONFIG_DIR}`]).split("\n")) {
@@ -1939,6 +1941,7 @@ function sideCommit(
     const blob = runChild("git", ["hash-object", "-w", "--stdin"], { cwd: f.root, input: text }).stdout.trim();
     entries.set(name, `100644 blob ${blob}\t${name}`);
   }
+  for (const name of drop) entries.delete(name);
   const configTree = runChild("git", ["mktree"], { cwd: f.root, input: `${[...entries.values()].join("\n")}\n` })
     .stdout.trim();
   const rootEntries = new Map<string, string>();
@@ -2204,6 +2207,24 @@ function testFindKeymap(f: Fixture): void {
     "empty",
   ]);
   noKeymap(() => find({ kind: "commit", rev: empty, keyboard: SOFLE }), /config\/sofle\.keymap/);
+
+  // 22b: a commit that holds the keymap of the other keyboard gets a hint with the keyboard word.
+  const corneOnly = sideCommit(f, {}, {}, ["sofle.keymap"]);
+  const hint = noKeymap(() => find({ kind: "commit", rev: corneOnly, keyboard: SOFLE }), /holds no config\/sofle\.keymap/);
+  assert.match(hint.message, /It holds config\/corne\.keymap\. Give the word corne with --commit/);
+  const sofleOnly = sideCommit(f, {}, {}, ["corne.keymap"]);
+  const reverse = noKeymap(() => find({ kind: "commit", rev: sofleOnly, keyboard: CORNE }), /holds no config\/corne\.keymap/);
+  assert.match(reverse.message, /It holds config\/sofle\.keymap\. Give the word sofle with --commit/);
+  // A commit that holds neither keymap gets no hint. A commit that holds the keymap gets none either.
+  assert.doesNotMatch(
+    noKeymap(() => find({ kind: "commit", rev: empty, keyboard: CORNE }), /holds no config\/corne\.keymap/).message,
+    /It holds/,
+  );
+  assert.deepEqual(find({ kind: "commit", rev: corneOnly, keyboard: CORNE }).commits, [corneOnly]);
+  // The hint belongs to the commit route. A firmware directory that names the same commit gets none.
+  const corneOnlyBuild = outsideDir(f, "corne-only-build");
+  writeBuild(corneOnlyBuild, corneOnly, SOFLE, { sofle_left: "l", sofle_right: "r", settings_reset: "s" });
+  assert.doesNotMatch(noKeymap(() => find(path(corneOnlyBuild)), /holds no config\/sofle\.keymap/).message, /It holds/);
 
   // 23: the file of the central half is the only file that proves a keymap.
   assert.deepEqual(find(path(join(f.builds.c1, "sofle_left.uf2"))).commits, [f.c1]);
