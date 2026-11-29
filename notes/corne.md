@@ -398,8 +398,11 @@ gives the reasons for each step.
 | 4 | No pairing in 120 s. The message tells if the program found the keyboard. |
 
 A code of the program that the table does not give also gives exit code 1, and
-the message names that code. When the Mac already holds a bond, the read works
-with no dialog, and the tool exits 0.
+the message names that code. After exit code 1 for the bound of 150 seconds,
+the log stays in its directory, and the message gives its path.
+
+When the Mac already holds a bond, the read works with no dialog, and the tool
+exits 0. Thus a second run does no harm.
 
 `./scripts/pair.ts corne --here` runs the program in the current terminal, with
 no Terminal window. Use it only in a terminal app that has the Bluetooth
