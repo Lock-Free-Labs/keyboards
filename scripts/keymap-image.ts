@@ -1548,6 +1548,9 @@ function writeBuild<K extends Keyboard>(directory: string, commit: string, keybo
   writeFileSync(join(directory, MANIFEST_FILE), renderManifest(manifest));
 }
 
+/** The one file of `Fixture.cornePlain`. Its name is the name that the CI gives to a Corne build. */
+const CORNE_PLAIN_FILE = "corne_left nice_view_adapter nice_view-nice_nano@2.0.0__zmk-zmk.uf2";
+
 /** A git repository with three commits and a firmware tree, in a temporary directory. */
 interface Fixture {
   /** The real path of the temporary directory that holds everything. */
@@ -1576,6 +1579,8 @@ interface Fixture {
   readonly vendor: string;
   /** `<c3 short>`, a directory with no manifest. */
   readonly plain: string;
+  /** `firmware/corne/<c3 short>`, a Corne directory with no manifest. */
+  readonly cornePlain: string;
 }
 
 /** Read a file of the real checkout, for `keymapSources`. Null when it is no file. */
@@ -1699,6 +1704,10 @@ function makeFixture(): Fixture {
     mkdirSync(plain);
     writeFileSync(join(plain, "sofle_right-nice_nano_v2-zmk.uf2"), "old right");
 
+    const cornePlain = join(corneFirmware, shortSha(c3));
+    mkdirSync(cornePlain);
+    writeFileSync(join(cornePlain, CORNE_PLAIN_FILE), "old corne left");
+
     return {
       base,
       root,
@@ -1714,6 +1723,7 @@ function makeFixture(): Fixture {
       corneBuilds,
       vendor,
       plain,
+      cornePlain,
     };
   } catch (error) {
     rmSync(base, { recursive: true, force: true });
@@ -2435,6 +2445,99 @@ function testFindKeymap(f: Fixture): void {
   }
 }
 
+/** Test that a path names its keyboard, through `firmware/<keyboard>/` or its file name. */
+function testFindCorneKeymap(f: Fixture): void {
+  const find = (target: Target, root: string = f.root): Found => findKeymap(target, root);
+  const path = (value: string): Target => ({ kind: "path", path: value });
+  const manifestOf = (directory: string): string => join(directory, MANIFEST_FILE);
+  /** Run a function that must throw `NoKeymap`, which is exit code 1. */
+  const noKeymap = (run: () => unknown, pattern: RegExp): NoKeymap => {
+    const error = thrown(run);
+    assert.ok(error instanceof NoKeymap, `expected NoKeymap, but got: ${error.message}`);
+    assert.match(error.message, pattern);
+    return error;
+  };
+  /** Write a file with some bytes in a directory of its own, outside the root. */
+  const outsideFile = (directory: string, name: string, bytes: string): string => {
+    const file = join(outsideDir(f, directory), name);
+    writeFileSync(file, bytes);
+    return file;
+  };
+  const corneLatest = join(f.root, TEST_CORNE_FIRMWARE_DIR, LATEST_LINK);
+
+  // A Corne directory with a manifest, and the link to it.
+  assert.deepEqual(find(path(f.corneBuilds.c1)), {
+    commits: [f.c1],
+    keyboard: "corne",
+    route: { kind: "manifest", manifest: manifestOf(f.corneBuilds.c1) },
+  });
+  assert.deepEqual(find(path(corneLatest)), {
+    commits: [f.c3],
+    keyboard: "corne",
+    route: { kind: "manifest", manifest: manifestOf(f.corneBuilds.c3) },
+  });
+
+  // A Corne file beside its manifest.
+  assert.deepEqual(find(path(join(corneLatest, "corne_left.uf2"))), {
+    commits: [f.c3],
+    keyboard: "corne",
+    route: {
+      kind: "sha256",
+      file: join(f.corneBuilds.c3, "corne_left.uf2"),
+      sha256: sha256Hex("corne left 3"),
+      manifests: [manifestOf(f.corneBuilds.c3)],
+    },
+  });
+  const peripheral = noKeymap(() => find(path(join(corneLatest, "corne_right.uf2"))), /corne_right/);
+  assert.match(peripheral.message, /the central half is corne_left/);
+  noKeymap(() => find(path(join(corneLatest, "settings_reset.uf2"))), /the central half is corne_left/);
+
+  // A Corne file alone. The file name names the keyboard.
+  const lone = outsideFile("corne-lone-3", "corne_left.uf2", "corne left 3");
+  assert.deepEqual(find(path(lone)), {
+    commits: [f.c3],
+    keyboard: "corne",
+    route: { kind: "sha256", file: lone, sha256: sha256Hex("corne left 3"), manifests: [manifestOf(f.corneBuilds.c3)] },
+  });
+  const loneOld = outsideFile("corne-lone-1", "corne_left.uf2", "corne left 1");
+  assert.deepEqual(find(path(loneOld)), {
+    commits: [f.c1, f.c2],
+    keyboard: "corne",
+    route: {
+      kind: "sha256",
+      file: loneOld,
+      sha256: sha256Hex("corne left 1"),
+      manifests: [manifestOf(f.corneBuilds.c1), manifestOf(f.corneBuilds.c2)],
+    },
+  });
+  const nobody = noKeymap(() => find(path(outsideFile("corne-nobody", "corne_left.uf2", "nobody corne"))), /firmware\/corne/);
+  assert.match(nobody.message, new RegExp(sha256Hex("nobody corne")));
+
+  // A Corne directory whose file the manifest does not hold.
+  const tampered = join(outsideDir(f, "corne-tampered"), "copy");
+  cpSync(f.corneBuilds.c3, tampered, { recursive: true });
+  writeFileSync(join(tampered, "corne_left.uf2"), "other corne bytes");
+  noKeymap(() => find(path(join(tampered, "corne_left.uf2"))), /stands beside/);
+
+  // A Corne directory with no manifest. Its name starts with a commit hash.
+  assert.deepEqual(find(path(f.cornePlain)), {
+    commits: [f.c3],
+    keyboard: "corne",
+    route: { kind: "directory name", directory: f.cornePlain, hash: shortSha(f.c3) },
+  });
+
+  // Two rules name two keyboards.
+  const conflict = join(outsideDir(f, "firmware/sofle/b"), "corne_left.uf2");
+  writeFileSync(conflict, "corne left 3");
+  noKeymap(() => find(path(conflict)), /names more than one keyboard: corne and sofle/);
+
+  // A path with no keyboard still gives the Sofle.
+  assert.equal(find(path(outsideFile("plain-sofle", "file.uf2", "left 3"))).keyboard, "sofle");
+  const sofleCopy = join(outsideDir(f, "sofle-copy"), "copy");
+  cpSync(f.builds.c3, sofleCopy, { recursive: true });
+  assert.equal(find(path(sofleCopy)).keyboard, "sofle");
+}
+
 /** Test `shown` and `describe` against the fixture. */
 function testDescribe(f: Fixture): void {
   assert.equal(shown(join(f.builds.c1, MANIFEST_FILE), f.root), `firmware/sofle/2026-01-01-${shortSha(f.c1)}/MANIFEST.md`);
@@ -2899,6 +3002,7 @@ function selfTest(): void {
     testFixture(fixture);
     testCentralHalf(fixture);
     testFindKeymap(fixture);
+    testFindCorneKeymap(fixture);
     testDescribe(fixture);
     testLabelMap(fixture);
     testCorneDrawing(fixture);
