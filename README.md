@@ -11,7 +11,8 @@ wired Sofle, the notes, the checks, and the scripts. The folders are:
   of the wireless Corne and the wireless Sofle, and its tests.
 - `scripts/`: the tools. `keymap-parity.ts`, `readme-claims.ts`, and
   `bump-zmk.ts` work on the whole repository. The other scripts get firmware,
-  flash it, draw the keymaps, and run the checks and the firmware tests.
+  flash it, pair a wireless keyboard with the Mac, draw the keymaps, and run the
+  checks and the firmware tests.
 - `notes/`: [`corne.md`](notes/corne.md), [`sofle.md`](notes/sofle.md), and
   [`home-row-mods.md`](notes/home-row-mods.md).
 - `vial/`: the Vial exports of the wired Sofle.
@@ -89,6 +90,9 @@ Lock-Free-Labs/keyboards#38 moved it here, with its history. The tags
   because the left half is the central half. The same script flashes the
   Sofle, and each command names the keyboard. See
   [The wireless Sofle](#the-wireless-sofle--configsoflekeymap).
+- `scripts/pair.ts corne` pairs the keyboard with this Mac when System Settings
+  shows no Connect button. See
+  [the procedure](notes/corne.md#procedure-pair-when-macos-shows-no-connect-button).
 - The keymap is `config/corne.keymap`. The options are `config/corne.conf`.
   The home row mods are in `config/homerow-mods.dtsi`.
 
@@ -142,6 +146,9 @@ in from the vendor remote.
 - Each half of both wireless keyboards shows the same `NICENANO` drive. Before
   each copy, `scripts/flash.ts` reads the firmware back from the half. It stops
   when the half runs a build of the other keyboard in `firmware/`.
+- `scripts/pair.ts sofle` pairs the keyboard with this Mac when System Settings
+  shows no Connect button. See
+  [the procedure](notes/sofle.md#procedure-pair-when-macos-shows-no-connect-button).
 - The keymap is `config/sofle.keymap`. The options are `config/sofle.conf`.
   The home row mods are in `config/homerow-mods.dtsi`.
 
