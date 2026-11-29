@@ -61,7 +61,7 @@
 import assert from "node:assert/strict";
 
 import { runsAsEntryPoint } from "./firmware-test.ts";
-import { type Keyboard, KEYBOARDS, SOFLE } from "./get-firmware.ts";
+import { isKeyboard, type Keyboard, KEYBOARDS } from "./get-firmware.ts";
 
 /** The option that runs the tests of this script. */
 export const SELF_TEST_OPTION = "--self-test";
@@ -93,8 +93,29 @@ export type Command =
  *   `--self-test` does not stand alone. The message names each keyboard.
  */
 export function parseArgs(args: readonly string[]): Command {
-  if (args.includes(SELF_TEST_OPTION)) return { kind: "self-test" };
-  return { kind: "pair", keyboard: SOFLE, here: false };
+  const keyboards = KEYBOARDS.join(" or ");
+  let keyboard: Keyboard | null = null;
+  let here = false;
+  let selfTest = false;
+  for (const arg of args) {
+    if (arg === SELF_TEST_OPTION || arg === HERE_OPTION) {
+      const seen = arg === SELF_TEST_OPTION ? selfTest : here;
+      if (seen) throw new Error(`${arg} stands two times. ${USAGE}`);
+      if (arg === SELF_TEST_OPTION) selfTest = true;
+      else here = true;
+      continue;
+    }
+    if (arg.startsWith("-")) throw new Error(`${arg} is not an option of this script. ${USAGE}`);
+    if (!isKeyboard(arg)) throw new Error(`"${arg}" is not a keyboard. Name ${keyboards}. ${USAGE}`);
+    if (keyboard !== null) throw new Error(`the command names two keyboards, ${keyboard} and ${arg}. Name one. ${USAGE}`);
+    keyboard = arg;
+  }
+  if (selfTest) {
+    if (args.length !== 1) throw new Error(`${SELF_TEST_OPTION} stands alone. ${USAGE}`);
+    return { kind: "self-test" };
+  }
+  if (keyboard === null) throw new Error(`the command names no keyboard. Name ${keyboards}. ${USAGE}`);
+  return { kind: "pair", keyboard, here };
 }
 
 // ---------------------------------------------------------------------------
