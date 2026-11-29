@@ -179,6 +179,18 @@ is 6–11, 18–23, and 30–35, and the thumbs are 36–41.
 the costs, the tests, the board test of this keyboard, and the way back to the
 old rules.
 
+`L` sends Left Alt, not Right Alt, as on the wireless Sofle. By default,
+WezTerm on macOS sends Alt for Left Option, and it types a special character
+for Right Option. Thus `L`+`X` with Right Alt typed `≈`, not Alt+X. The Corne
+has no thumb Alt key, so no key of the Corne sends Right Alt. [Why `L` sends
+Left Alt](home-row-mods.md#why-l-sends-left-alt) gives the details.
+
+The wired Sofle still sends Right Alt on `L` (`RALT_T(KC_L)`) until the Vial
+step. The follow-up issue of issue timmattison/keyboards#45 holds that step:
+the Vial export with `LALT_T(KC_L)` (step 7), and the change of the name of the
+export in `config/sofle.keymap`, `notes/sofle.md`, and this file (step 8).
+Issue timmattison/keyboards#45 gives the number of the follow-up issue.
+
 ### The keys that are not on a normal Corne
 
 The outer columns hold `TAB`, `ESCAPE`, and `GRAVE` on the left. They hold

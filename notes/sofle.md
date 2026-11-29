@@ -585,6 +585,18 @@ shared file. `config/sofle.keymap` includes `sofle-homerow-mods.dtsi`.
 [Home row mods](home-row-mods.md) gives the rules, the reason for each value,
 the costs, the tests, and the way back to the old rules.
 
+`L` sends Left Alt, not Right Alt, on this keyboard and on the wireless Corne.
+By default, WezTerm on macOS sends Alt for Left Option, and it types a special
+character for Right Option. Thus `L`+`X` with Right Alt typed `≈`, not Alt+X.
+The right thumb key `RALT` still sends Right Alt. [Why `L` sends Left
+Alt](home-row-mods.md#why-l-sends-left-alt) gives the details.
+
+The wired Sofle still sends Right Alt on `L` (`RALT_T(KC_L)`) until the Vial
+step. The follow-up issue of issue timmattison/keyboards#45 holds that step:
+the Vial export with `LALT_T(KC_L)` (step 7), and the change of the name of the
+export in `config/sofle.keymap`, this file, and `notes/corne.md` (step 8).
+Issue timmattison/keyboards#45 gives the number of the follow-up issue.
+
 A change of `config/homerow-mods.dtsi` or of `config/sofle-homerow-mods.dtsi` is
 a keymap change, so flash the right half only. A move of the ZMK pin needs a
 flash of both halves. See [Procedure: flash both
