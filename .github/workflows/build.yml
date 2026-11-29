@@ -107,9 +107,9 @@ jobs:
           enable-cache: false
 
       # After the typecheck, this job runs the self-tests of get-firmware.ts,
-      # keymap-image.ts, flash.ts, scoped-files.ts, and bump-zmk.ts. It runs no
-      # download and no flash. A download needs the API, a token, and a disk. A
-      # broken script is what this job catches.
+      # keymap-image.ts, flash.ts, scoped-files.ts, bump-zmk.ts, and pair.ts. It
+      # runs no download, no flash, and no pairing. A download needs the API, a
+      # token, and a disk. A broken script is what this job catches.
       - name: Test get-firmware.ts
         run: npx --yes tsx scripts/get-firmware.ts --self-test
 
@@ -134,6 +134,42 @@ jobs:
       # fork is a local repository. It needs no network.
       - name: Test bump-zmk.ts
         run: npx --yes tsx scripts/bump-zmk.ts --self-test
+
+      # The self-test needs no radio and no Mac. It runs the real text of the
+      # .command file through sh, with a fake program, and it replaces Terminal
+      # with a fake opener. The job "The compile of the pair program" compiles
+      # the Swift program on macOS.
+      - name: Test pair.ts
+        run: npx --yes tsx scripts/pair.ts --self-test
+
+  # The Linux jobs cannot compile CoreBluetooth code, thus this job runs on
+  # macOS. It uses the compile command of scripts/pair.ts (compileArgs) and of
+  # issue #57. The compile embeds Info.plist, because macOS stops a program that
+  # uses Bluetooth with no NSBluetoothAlwaysUsageDescription. The job runs the
+  # program with no argument only: that run stops at the usage, before
+  # CoreBluetooth starts.
+  pair-compile:
+    name: The compile of the pair program
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compile scripts/pair/pair-ble.swift
+        working-directory: scripts/pair
+        run: swiftc -O -o "$RUNNER_TEMP/pair-ble" pair-ble.swift -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Info.plist
+
+      - name: Check that the program holds Info.plist
+        run: launchctl plist __TEXT,__info_plist "$RUNNER_TEMP/pair-ble" | grep -F NSBluetoothAlwaysUsageDescription
+
+      # A usage with no Bluetooth name exits 1, and pair.ts maps 1 to a
+      # failure of the tool.
+      - name: Check that a run with no name stops at the usage
+        run: |
+          status=0
+          "$RUNNER_TEMP/pair-ble" || status=$?
+          test "$status" -eq 1
 
   firmware-tests:
     name: The firmware tests in ZMK
