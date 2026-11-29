@@ -304,17 +304,21 @@ The `ADJ` layer holds the Bluetooth keys, and the export holds no such layer.
 So the script compares the Sofle `ADJ` layer with the Corne `ADJ` layer, at the
 42 positions that the two share. This comparison is strict: each position where
 the two layers hold different bindings is a difference. Then the script looks
-for a route to the Sofle `ADJ`: a sequence of presses and releases that turns
-`ADJ` on. The search follows the layer state of ZMK `5b51501`. The wireless
-Sofle pins `128d801`, which adds only a fix of the hold-tap to that commit. A
-key resolves from the highest layer that is on, a held key cannot be pressed
-again, and the conditional layers settle after each change. `&tog` and `&to`
-lock their layer, and a release of `&mo` cannot turn a locked layer off. The
-search waits after each step, which defeats each combo of two or more positions,
-and it never presses a position that a combo of one position takes. So a route
-that it finds is real. The search can miss a route, such as a layer key in the
-bindings of a combo, and then the check fails loudly. No route is a difference,
-because the Bluetooth keys are then out of reach.
+for a route to `ADJ` on each wireless keyboard, the Corne first: a sequence of
+presses and releases that turns `ADJ` on. The search follows the layer state of
+ZMK `5b51501`. Both wireless keyboards pin `128d801`, which adds only a fix of
+the hold-tap to that commit. A key resolves from the highest layer that is on, a
+held key cannot be pressed again, and the conditional layers settle after each
+change. A conditional layer turns its then-layer off when its if-layers are not
+all on, also when `&mo` turned that layer on. Thus a `&mo 3` key on `NAV` is no
+route beside a conditional layer of `NAV` and `SYM`, and that fault left the
+Corne with no route until timmattison/keyboards#34. `&tog` and `&to` lock their
+layer, and a release of `&mo` cannot turn a locked layer off. The search waits
+after each step, which defeats each combo of two or more positions, and it never
+presses a position that a combo of one position takes. So a route that it finds
+is real. The search can miss a route, such as a layer key in the bindings of a
+combo, and then the check fails loudly. No route on either keyboard is a
+difference, because the Bluetooth keys of that keyboard are then out of reach.
 
 Three places of this repository hold the keymaps of that rule: `vial/`,
 `config/corne.keymap`, and `config/sofle.keymap`. This script reads all three and
@@ -325,7 +329,7 @@ repository, for the hand of each key of the wired Sofle, in
 lands in `vial-qmk/`. The script never changes a file, because it only names the
 positions, the nodes, and the keys that differ.
 
-The Corne comparison is green. It compares 126 positions and keeps 21
+The Corne comparison is green. It compares 126 positions and keeps 20
 wireless-only keys.
 
 The wireless Sofle comparison is green too. It compares 180 positions and 12
@@ -441,8 +445,8 @@ the wireless Sofle did not change the meaning of a code:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Each comparison matches, a route reaches the Sofle `ADJ`, each home row mod node agrees with each setting, and each wired hand is right for Chordal Hold. |
-| 1 | A comparison differs, no route reaches the Sofle `ADJ`, a home row mod node differs from a setting, or a wired hand is wrong. The positions, the nodes, and the keys stand on stderr. |
+| 0 | Each comparison matches, a route reaches the `ADJ` of each wireless keyboard, each home row mod node agrees with each setting, and each wired hand is right for Chordal Hold. |
+| 1 | A comparison differs, no route reaches the `ADJ` of a wireless keyboard, a home row mod node differs from a setting, or a wired hand is wrong. The positions, the missing route, the nodes, and the keys stand on stderr. |
 | 2 | The script could not answer. Bad usage, bad input, or a file it cannot read. |
 
 A caller must be able to tell 1 from 2. Parted keymaps are a keyboard to fix, and
@@ -521,12 +525,12 @@ AN EXPORT OF ANOTHER KEYBOARD IS NEVER COMPARED, BECAUSE THE `uid` KEEPS IT OUT.
 A Sofle export with no date stops the run and names the file. An undated name
 sorts after every dated one, so it would take the newest place by accident.
 
-The 21 positions where the wired Sofle is transparent and the Corne holds a key
-are correct, and the script prints them as kept. Two of them are layer keys.
-`&mo 4` on the left inner thumb of `SYM` is the only route to `EXTRA`. `&mo 3`
-on the right inner thumb of `NAV` is one route to `ADJ`. The other route is a
-conditional layer: `NAV` and `SYM` together turn on `ADJ`. `notes/corne.md`
-gives the route to each layer.
+The 20 positions where the wired Sofle is transparent and the Corne holds a key
+are correct, and the script prints them as kept. One of them is a layer key:
+`&mo 4` on the left inner thumb of `SYM` is the only route to `EXTRA`. The only
+route to `ADJ` is a conditional layer: `NAV` and `SYM` together turn on `ADJ`.
+The right inner thumb of `NAV` is `&trans` on all three keyboards, so it falls
+through to `&mo 2`. `notes/corne.md` gives the route to each layer.
 
 ## The claims of this README — `scripts/readme-claims.ts`
 
