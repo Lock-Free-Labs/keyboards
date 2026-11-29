@@ -444,8 +444,8 @@ the wireless Sofle did not change the meaning of a code:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Each comparison matches, a route reaches the Sofle `ADJ`, each home row mod node agrees with each setting, and each wired hand is right for Chordal Hold. |
-| 1 | A comparison differs, no route reaches the Sofle `ADJ`, a home row mod node differs from a setting, or a wired hand is wrong. The positions, the nodes, and the keys stand on stderr. |
+| 0 | Each comparison matches, a route reaches the `ADJ` of each wireless keyboard, each home row mod node agrees with each setting, and each wired hand is right for Chordal Hold. |
+| 1 | A comparison differs, no route reaches the `ADJ` of a wireless keyboard, a home row mod node differs from a setting, or a wired hand is wrong. The positions, the missing route, the nodes, and the keys stand on stderr. |
 | 2 | The script could not answer. Bad usage, bad input, or a file it cannot read. |
 
 A caller must be able to tell 1 from 2. Parted keymaps are a keyboard to fix, and
