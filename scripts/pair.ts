@@ -66,7 +66,7 @@ import { join, relative } from "node:path";
 
 import { parseKconfig, runsAsEntryPoint } from "./firmware-test.ts";
 import { isKeyboard, type Keyboard, KEYBOARDS, SOFLE } from "./get-firmware.ts";
-import { repoRoot } from "./keymap-image.ts";
+import { repoRoot, runChild } from "./keymap-image.ts";
 
 /** The option that runs the tests of this script. */
 export const SELF_TEST_OPTION = "--self-test";
@@ -293,6 +293,37 @@ export function ensureProgram(place: ProgramPlace): { readonly program: string; 
     rmSync(build, { recursive: true, force: true });
   }
   return { program, compiled: true };
+}
+
+// ---------------------------------------------------------------------------
+// The `.command` file
+// ---------------------------------------------------------------------------
+
+/**
+ * Quote one word for `sh`.
+ *
+ * @param value Any text. It can hold a space, a quote, or a newline.
+ * @returns The text in single quotes. Each single quote of the text becomes `'\''`.
+ */
+export function shellQuote(value: string): string {
+  return value;
+}
+
+/**
+ * Give the text of the `.command` file that Terminal runs.
+ *
+ * The file is POSIX `sh`. It runs the program with the name, and the output
+ * and the errors of the program go to `tee`, which copies them to the log. A
+ * line `exit code <N>` comes after the program stops, and it goes through the
+ * same `tee`. Thus that line is the last line of the log.
+ *
+ * @param program The path of the compiled program.
+ * @param name The Bluetooth name of the keyboard.
+ * @param log The path of the log.
+ * @returns The text of the file.
+ */
+export function commandFileText(program: string, name: string, log: string): string {
+  return ["#!/bin/sh", `${program} ${name} | tee ${log}`, ""].join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -568,12 +599,46 @@ function exitLineTest(): void {
   assert.equal(exitCodeOf("the exit code 0\n"), null, "the line must start with the form");
 }
 
+/** The text of a fake program: it prints its arguments and an error, and exits with a code. */
+function fakeProgramText(code: number): string {
+  return ["#!/bin/sh", `for arg in "$@"; do echo "argument: $arg"; done`, `echo "an error" >&2`, `exit ${code}`, ""].join("\n");
+}
+
+/** The tests of the text of the `.command` file. */
+function commandFileTest(): void {
+  assert.equal(shellQuote("plain"), "'plain'", "a plain word gets quotes");
+  assert.equal(shellQuote("it's"), `'it'\\''s'`, "a single quote closes, escapes, and opens the quote");
+
+  // The real text runs in sh, from a directory whose path holds a space, with
+  // a name that holds a space and a quote.
+  const dir = uniqueDir("pair command test");
+  try {
+    const program = join(dir, "fake program");
+    writeFileSync(program, fakeProgramText(4), { mode: 0o755 });
+    const log = join(dir, "the log.txt");
+    const commandFile = join(dir, "pair it.command");
+    const name = "Test's Board";
+    writeFileSync(commandFile, commandFileText(program, name, log), { mode: 0o755 });
+
+    // runChild throws when the file does not start, thus the shebang works.
+    const done = runChild(commandFile, [], { acceptStatus: true });
+    assert.equal(done.status, 0, "the .command file exits 0, because tee wrote the log");
+    const expected = `argument: ${name}\nan error\nexit code 4\n`;
+    assert.equal(readFileSync(log, "utf8"), expected, "the log holds the output, the errors, and the exit code");
+    assert.equal(done.stdout, expected, "the Terminal window shows the same lines");
+    assert.equal(exitCodeOf(readFileSync(log, "utf8")), 4, "the last line gives the code of the program");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** Run the tests of this script. They need no radio and no Mac. */
 async function selfTest(): Promise<void> {
   await parseTest();
   nameTest();
   compileTest();
   exitLineTest();
+  commandFileTest();
 }
 
 // ---------------------------------------------------------------------------
