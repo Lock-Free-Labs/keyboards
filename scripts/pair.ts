@@ -59,9 +59,13 @@
  *      keyboard.
  */
 import assert from "node:assert/strict";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
 
-import { runsAsEntryPoint } from "./firmware-test.ts";
-import { isKeyboard, type Keyboard, KEYBOARDS } from "./get-firmware.ts";
+import { parseKconfig, runsAsEntryPoint } from "./firmware-test.ts";
+import { isKeyboard, type Keyboard, KEYBOARDS, SOFLE } from "./get-firmware.ts";
+import { repoRoot } from "./keymap-image.ts";
 
 /** The option that runs the tests of this script. */
 export const SELF_TEST_OPTION = "--self-test";
@@ -116,6 +120,41 @@ export function parseArgs(args: readonly string[]): Command {
   }
   if (keyboard === null) throw new Error(`the command names no keyboard. Name ${keyboards}. ${USAGE}`);
   return { kind: "pair", keyboard, here };
+}
+
+// ---------------------------------------------------------------------------
+// The Bluetooth name
+// ---------------------------------------------------------------------------
+
+/** The Kconfig symbol that holds the Bluetooth name of a keyboard. */
+export const NAME_SYMBOL = "CONFIG_ZMK_KEYBOARD_NAME";
+
+/**
+ * Find the `.conf` file of a keyboard.
+ *
+ * @param root The root of the checkout.
+ * @param keyboard The keyboard.
+ * @returns The path of `config/<keyboard>.conf`.
+ */
+export function confPathOf(root: string, keyboard: Keyboard): string {
+  return join(root, "config", `${keyboard}.conf`);
+}
+
+/**
+ * Read the Bluetooth name of a keyboard from its `.conf` file.
+ *
+ * The value of `CONFIG_ZMK_KEYBOARD_NAME` is the name that the keyboard
+ * advertises. This function is the one source of the name in this script.
+ *
+ * @param root The root of the checkout.
+ * @param keyboard The keyboard.
+ * @returns The Bluetooth name, with no quotes.
+ * @throws Error When the file is missing, when it does not set the symbol,
+ *   when the name is empty, or when the name holds a quote or a backslash.
+ *   Kconfig reads those two characters as an escape, and this script does not.
+ */
+export function bluetoothNameOf(root: string, keyboard: Keyboard): string {
+  return "";
 }
 
 // ---------------------------------------------------------------------------
@@ -214,9 +253,66 @@ async function parseTest(): Promise<void> {
   }
 }
 
+/**
+ * Make a directory that is unique to this process and this call.
+ *
+ * @param label The start of the name. It can hold a space.
+ * @returns The path of the new, empty directory. The caller removes it.
+ */
+function uniqueDir(label: string): string {
+  const dir = join(tmpdir(), `${label}-${process.pid}-${process.hrtime.bigint()}`);
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/** The tests of the read of the Bluetooth name. */
+function nameTest(): void {
+  const root = uniqueDir("pair-conf");
+  try {
+    mkdirSync(join(root, "config"));
+    const conf = confPathOf(root, SOFLE);
+    assert.equal(conf, join(root, "config", "sofle.conf"), "the path is config/<keyboard>.conf");
+
+    const readWith = (text: string): string => {
+      writeFileSync(conf, text);
+      return bluetoothNameOf(root, SOFLE);
+    };
+    const fixture = [
+      "# A comment names CONFIG_ZMK_KEYBOARD_NAME=\"Not This\"",
+      "CONFIG_ZMK_SLEEP=y",
+      `${NAME_SYMBOL}="Test Board"`,
+      "CONFIG_ZMK_STUDIO=y",
+      "",
+    ].join("\n");
+    assert.equal(readWith(fixture), "Test Board", "the name comes from the symbol, with no quotes");
+
+    // Kconfig takes the last value of a symbol, and so does this script.
+    assert.equal(readWith(`${NAME_SYMBOL}="First"\n${NAME_SYMBOL}="Last"\n`), "Last", "the last value wins");
+
+    const refused = (text: string, pattern: RegExp, what: string): void => {
+      assert.throws(() => readWith(text), pattern, what);
+    };
+    refused("CONFIG_ZMK_SLEEP=y\n", new RegExp(`sofle\\.conf sets no ${NAME_SYMBOL}`), "a file with no name stops");
+    refused(`${NAME_SYMBOL}=""\n`, /empty/, "an empty name stops");
+    refused(`${NAME_SYMBOL}="A\\"B"\n`, /quote or a backslash/, "an escape stops");
+
+    rmSync(conf);
+    assert.throws(() => bluetoothNameOf(root, SOFLE), /sofle\.conf/, "a missing file stops, and names the file");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  // The real files give one name for each keyboard. The test does not write
+  // the names: config/<keyboard>.conf is their one source.
+  const names = KEYBOARDS.map((keyboard) => bluetoothNameOf(repoRoot(), keyboard));
+  for (const name of names) assert.ok(name.length > 0, "each real keyboard has a name");
+  assert.equal(new Set(names).size, KEYBOARDS.length, "each keyboard has its own name");
+}
+
 /** Run the tests of this script. They need no radio and no Mac. */
 async function selfTest(): Promise<void> {
   await parseTest();
+  nameTest();
 }
 
 // ---------------------------------------------------------------------------
