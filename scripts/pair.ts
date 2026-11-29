@@ -886,6 +886,48 @@ async function terminalTest(): Promise<void> {
   }
 }
 
+/** The workflow that holds the compile job of CI, relative to the root. */
+const WORKFLOW_FILE = join(".github", "workflows", "build.yml");
+
+/** The job of the workflow that compiles the program on macOS. */
+const COMPILE_JOB = "pair-compile";
+
+/** The step of that job that runs `swiftc`. */
+const COMPILE_STEP = "Compile scripts/pair/pair-ble.swift";
+
+/** The output path that the compile step of CI gives, as the text of the step. */
+const CI_PROGRAM = `"$RUNNER_TEMP/${PROGRAM_NAME}"`;
+
+/**
+ * The test that CI compiles with the arguments of {@link compileArgs}.
+ *
+ * The workflow holds a copy of the compile command, because the job runs no
+ * Node. This test keeps the copy equal to the command of this script.
+ */
+async function workflowTest(): Promise<void> {
+  // The parser loads here only, thus a pair run needs no node_modules/.
+  const { parse } = await import("yaml");
+  const workflow: unknown = parse(readFileSync(join(repoRoot(), WORKFLOW_FILE), "utf8"));
+  const field = (value: unknown, key: string): unknown => {
+    assert.ok(typeof value === "object" && value !== null && !Array.isArray(value), `the parent of ${key} is a map`);
+    return (value as Record<string, unknown>)[key];
+  };
+  const job = field(field(workflow, "jobs"), COMPILE_JOB);
+  assert.equal(field(job, "runs-on"), "macos-latest", `the job ${COMPILE_JOB} runs on macOS`);
+  const steps = field(job, "steps");
+  assert.ok(Array.isArray(steps), `the job ${COMPILE_JOB} has steps`);
+  const step: unknown = steps.find((each: unknown) => typeof each === "object" && each !== null && field(each, "name") === COMPILE_STEP);
+  assert.ok(step !== undefined, `the job ${COMPILE_JOB} has the step "${COMPILE_STEP}"`);
+  assert.equal(field(step, "working-directory"), PAIR_DIR, `the step runs in ${PAIR_DIR}`);
+  const run = field(step, "run");
+  assert.ok(typeof run === "string", "the step runs a command");
+  assert.deepEqual(
+    run.trim().split(/\s+/),
+    ["swiftc", ...compileArgs(SWIFT_FILE, PLIST_FILE, CI_PROGRAM)],
+    `the compile of CI is the compile of ${SCRIPT_COMMAND}`,
+  );
+}
+
 /** Run the tests of this script. They need no radio and no Mac. */
 async function selfTest(): Promise<void> {
   await parseTest();
@@ -894,6 +936,7 @@ async function selfTest(): Promise<void> {
   exitLineTest();
   commandFileTest();
   await terminalTest();
+  await workflowTest();
 }
 
 // ---------------------------------------------------------------------------
