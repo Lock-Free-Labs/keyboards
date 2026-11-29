@@ -692,9 +692,9 @@ label map. These facts are different on the Corne:
   of `2026-11-22-b17b378` is the same. Between the two builds, commits
   `beb32b9` and `16eebbf` gave the key positions of the home row mods their own
   file, `config/corne-homerow-mods.dtsi`. The bytes of the build did not
-  change, but the text of the keymap files did. Thus the tool refuses a copy
-  of that left file with exit code 1. Give the firmware directory, or
-  `--commit`.
+  change, but the text of the keymap files did. keymap-drawer parses the same
+  keymap from both commits. Thus a copy of that left file shows the keymap, and
+  the header names both commits.
 - **The old keymaps.** 49 commits change `config/corne.keymap`, and 46 of them
   parse. None of the 46 shows a raw binding. Some old keymaps name no layer.
   At `f1773d9`, keymap-drawer names the layers `0`, `1`, `2`, and `3`, thus

@@ -45,9 +45,11 @@
  *   - A `.uf2` file: the manifest in the same directory decides. If the
  *     directory has no manifest, the script looks for the SHA-256 of the file in
  *     every `firmware/<keyboard>/*\/MANIFEST.md`. Builds of different commits can
- *     share a file. The script then accepts the match only if each commit holds
- *     the same `config/<keyboard>.keymap` and the same local files that it
- *     includes. The file must be the file of the central half at its commit.
+ *     share a file. The script then accepts the match only if keymap-drawer
+ *     parses the same keymap from each commit, thus each commit gives the same
+ *     image. When each commit holds the same text of `config/<keyboard>.keymap`
+ *     and of the local files that it includes, the script needs no parse for
+ *     that proof. The file must be the file of the central half at its commit.
  *     ZMK compiles the keymap into the central half only. The file of the other
  *     half and `settings_reset.uf2` hold no keymap, and their bytes stay the
  *     same across builds that hold different keymaps. The script finds the
@@ -289,7 +291,7 @@ export type Route =
 
 /** The answer of the lookup. */
 export interface Found {
-  /** Full hashes, one or more. Each one holds the same keymap of `keyboard` and the same local files that it includes. */
+  /** Full hashes, one or more. keymap-drawer parses the same keymap of `keyboard` from each one, thus each one gives the same image. */
   readonly commits: readonly string[];
   /** The keyboard whose keymap the commits hold. */
   readonly keyboard: Keyboard;
@@ -490,10 +492,9 @@ export function keyboardOfPath(real: string, isFile: boolean, root: string): Key
  * keyboard (`config/<keyboard>.keymap`). A `latest` target and a `commit` target
  * name their keyboard. A `path` target names its keyboard through its path
  * (`keyboardOfPath`). A path that names no keyboard gets the Sofle.
- * When a `.uf2` file matches the manifests of more than one commit, the keymaps
- * of those commits, and the local files that the keymaps include, must be the
- * same. If they differ, the script cannot tell which keymap the file holds, and
- * it stops. A `.uf2` file must also be the
+ * When a `.uf2` file matches the manifests of more than one commit, keymap-drawer
+ * must parse the same keymap from each commit (`prove`). If the parses differ,
+ * the script cannot tell which keymap the file holds, and it stops. A `.uf2` file must also be the
  * file of the central half at each commit that it matches. Any other file holds
  * no keymap, and the script stops.
  *
@@ -505,7 +506,8 @@ export function keyboardOfPath(real: string, isFile: boolean, root: string): Key
  *   A `.uf2` file that holds no keymap is one such case. A path that names more
  *   than one keyboard is another.
  * @throws Error When the input is not usable: a path that does not exist, a
- *   file that is not a `.uf2` file, or a missing `firmware/<keyboard>/latest`.
+ *   file that is not a `.uf2` file, a missing `firmware/<keyboard>/latest`, or
+ *   a failure of keymap-drawer in the proof.
  */
 export function findKeymap(target: Target, root: string): Found {
   const realRoot = realpathSync(root);
@@ -1132,8 +1134,13 @@ function otherKeymapHint(root: string, keyboard: Keyboard, commit: string, route
 }
 
 /**
- * Check that each commit holds the keymap, and that all keymaps, with the local
- * files that they include, are the same.
+ * Check that each commit holds the keymap, and that each commit gives the same image.
+ *
+ * The proof first compares the text of the keymap and of the local files that
+ * it includes (`keymapSources`). When the text differs, keymap-drawer parses the
+ * keymap of each commit (`sameParse`), and the parses must be the same. The text
+ * can change while the image stays the same, for example through a renamed
+ * include, a comment, or a tapping term.
  *
  * When a commit of the `commit` route holds no keymap of the keyboard, but it
  * holds the keymap of another keyboard, the message says so (`otherKeymapHint`).
@@ -1144,23 +1151,25 @@ function otherKeymapHint(root: string, keyboard: Keyboard, commit: string, route
  * @param route How the lookup found them.
  * @returns The commits, the keyboard, and the route.
  * @throws NoKeymap When a commit holds no keymap of the keyboard, or when the
- *   keymaps or their local includes differ.
+ *   parses differ.
+ * @throws Error When git or keymap-drawer fails in the parse.
  */
 function prove(root: string, keyboard: Keyboard, candidates: readonly Candidate[], route: Route): Found {
-  const distinct = new Set<string>();
+  const firstOfGroup = new Map<string, string>();
   for (const { commit } of candidates) {
     const sources = keymapSources(keyboard, (path) => readAt(root, commit, path));
     const keymapPath = filesOf(keyboard).keymapPath;
     if (sources.get(keymapPath) === null) {
       throw new NoKeymap(`the commit ${commit} holds no ${keymapPath}.${otherKeymapHint(root, keyboard, commit, route)}`);
     }
-    distinct.add(JSON.stringify([...sources]));
+    const key = JSON.stringify([...sources]);
+    if (!firstOfGroup.has(key)) firstOfGroup.set(key, commit);
   }
-  if (distinct.size > 1) {
+  if (firstOfGroup.size > 1 && !sameParse(root, keyboard, [...firstOfGroup.values()])) {
     const lines = candidates.map(({ commit, manifests }) => `  ${commit}  ${manifests.join(", ")}`);
     throw new NoKeymap(
       [
-        `The file matches the manifests of ${candidates.length} commits, and their keymaps or the local files that the keymaps include differ:`,
+        `The file matches the manifests of ${candidates.length} commits, and the keymaps that keymap-drawer parses from them differ:`,
         ...lines,
         `The script cannot tell which keymap the file holds.`,
         `Give the firmware directory, or use ${COMMIT_OPTION} to name the commit.`,
@@ -1168,6 +1177,34 @@ function prove(root: string, keyboard: Keyboard, candidates: readonly Candidate[
     );
   }
   return { commits: candidates.map(({ commit }) => commit), keyboard, route };
+}
+
+/**
+ * Tell whether keymap-drawer parses the same keymap from each commit.
+ *
+ * The parse is the parse that draws the image (`parseKeymap`), with the label
+ * map of the checkout that holds the script, as `main` uses it. Thus the same
+ * parse gives the same image.
+ *
+ * @param root The real path of the checkout.
+ * @param keyboard The keyboard. The parse reads `config/<keyboard>.keymap`.
+ * @param commits The full hashes of the commits, two or more.
+ * @returns True when the YAML text of each parse is the same.
+ * @throws Error When the label map is missing, or when git, tar, or keymap-drawer fails.
+ */
+function sameParse(root: string, keyboard: Keyboard, commits: readonly string[]): boolean {
+  const labelMap = requireLabelMap(repoRoot());
+  const scratch = mkdtempSync(join(tmpdir(), scratchName("keymap-image-proof") + "-"));
+  try {
+    const parses = commits.map((commit, index) => {
+      const directory = join(scratch, String(index));
+      mkdirSync(directory);
+      return readFileSync(parseKeymap(root, commit, keyboard, labelMap, directory), "utf8");
+    });
+    return parses.every((parse) => parse === parses[0]);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1210,7 +1247,7 @@ export function describe(found: Found, root: string, subjects: ReadonlyMap<strin
     lines.push(`commit  ${shortSha(commit)}  ${subject}`);
   }
   if (found.commits.length > 1) {
-    lines.push(`note    these commits hold the same ${keymapPath}`);
+    lines.push(`note    these commits give the same image of ${keymapPath}`);
   }
 
   const route = found.route;

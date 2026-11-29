@@ -1036,9 +1036,10 @@ for each commit, because a build needs Docker and minutes.
 
 Two builds can give the same file. For example, the left file of `c588d45`,
 `65c1aa3`, and `96964e1` is the same. At those commits the left half is
-central, and each commit holds the same `config/sofle.keymap` and the same
-local files that it includes. The tool then
-shows that keymap and names each commit.
+central, and keymap-drawer parses the same keymap from each commit. The tool
+then shows that keymap and names each commit. The text of the keymap files can
+differ between the commits, for example through a renamed include. The tool then
+parses the keymap of each commit, and it compares the parses.
 
 The tool reads `MANIFEST.md` with `parseManifest` of `get-firmware.ts`, the
 inverse of the function that writes it. A round-trip test in the self-test of
@@ -1058,8 +1059,8 @@ It then shows no image:
   `firmware/sofle/` for the scan. The scan does not skip a bad manifest.
 - The file stands beside a manifest that does not hold its SHA-256. The file
   is not the firmware that the manifest names.
-- The manifests of two commits hold the SHA-256, and the keymaps, or the local
-  files that they include, are different. Give the firmware directory, or `--commit`.
+- The manifests of two commits hold the SHA-256, and keymap-drawer parses
+  different keymaps from them. Give the firmware directory, or `--commit`.
 - The file is `settings_reset.uf2` or the file of the peripheral half. Those
   files hold no keymap. Give the file of the central half of the same build,
   the firmware directory, or `--commit`. The message names the central half
