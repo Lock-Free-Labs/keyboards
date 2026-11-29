@@ -32,7 +32,7 @@ manifest:
     # of a module changes the firmware with no change in this repository.
     # To move a pin, change the hash and get a green build. Then flash the
     # right half of the Sofle. Both modules act on the right half of the
-    # Sofle, the central half since timmattison/keyboards#15. See
+    # Sofle, the central half since Lock-Free-Labs/keyboards#15. See
     # notes/sofle.md. The Corne build also gets the two modules, and it uses
     # neither, because no node of the Corne names their drivers.
     - name: zmk_driver_azoteq

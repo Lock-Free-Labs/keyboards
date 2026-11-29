@@ -21,7 +21,10 @@ same.
 | Left | `hml` | `A` = Control, `S` = Alt, `D` = GUI | `tap-preferred` |
 | Left | `hsl` | `F` = Shift | `balanced` |
 | Right | `hsr` | `J` = Shift | `balanced` |
-| Right | `hmr` | `K` = GUI, `L` = Alt, `;` = Control | `tap-preferred` |
+| Right | `hmr` | `K` = GUI, `L` = Left Alt, `;` = Control | `tap-preferred` |
+
+`L` sends Left Alt, not Right Alt. [Why `L` sends Left Alt](#why-l-sends-left-alt)
+gives the reason.
 
 The four nodes have the same values, except the flavor and the trigger
 positions.
@@ -72,7 +75,7 @@ The include must come after `<behaviors.dtsi>`, because the nodes use `&kp`.
 ## The wired Sofle
 
 The wired Sofle has the same rules after its Vial steps in `TODO.md`. It needs
-new firmware with PR timmattison/vial-qmk#10 (branch `issue-35`), Permissive
+new firmware with PR Lock-Free-Labs/vial-qmk#10 (branch `issue-35`), Permissive
 Hold and Chordal Hold on, and no Flow Tap. Vial holds one Permissive Hold
 switch for the whole keyboard. The `bertotrackpad` keymap, which the wired Sofle
 builds, defines `PERMISSIVE_HOLD_SHIFT_ONLY` in its `config.h`. Then
@@ -88,7 +91,7 @@ of both hands on all three keyboards. The parity check of this repository
 
 ## Why Shift and the other modifiers have different flavors
 
-Issue timmattison/keyboards#11 gave each home row key the `balanced` flavor, so
+Issue Lock-Free-Labs/keyboards#11 gave each home row key the `balanced` flavor, so
 that a fast `J`+`1` types "!". It left one decision open: what to do when a
 roll across the hands gives a modifier too often. On 2026-11-17, a fast "smile"
 typed Alt+M on the wireless Sofle, about once in a few tries. `M` went down and
@@ -96,8 +99,8 @@ came up while `S` was still down, and `balanced` made that a hold. The wireless
 Corne still ran the old `tap-preferred` rules at that time, and it never typed
 Alt+M.
 
-Each fault that issue timmattison/keyboards#11 and issue
-timmattison/keyboards#10 fixed came from Shift or from the idle rule. The Alt+M
+Each fault that issue Lock-Free-Labs/keyboards#11 and issue
+Lock-Free-Labs/keyboards#10 fixed came from Shift or from the idle rule. The Alt+M
 fault came from Control, Alt, and GUI. So each group got the flavor that suits
 it:
 
@@ -113,7 +116,7 @@ The tests `hrm-alt-over-a-fast-tap-stays-letters` and
 
 ## Why the home row mods have no idle rule
 
-Until issue timmattison/keyboards#10, the `hm` node held `global-quick-tap`
+Until issue Lock-Free-Labs/keyboards#10, the `hm` node held `global-quick-tap`
 with `quick-tap-ms = <180>`. ZMK reads that deprecated property as
 `require-prior-idle-ms` with the same value. Thus a home row key was a tap at
 once when it came less than 180 ms after the press of another key.
@@ -128,6 +131,46 @@ Two things broke on that rule:
 
 The wired Sofle has no idle rule either. Its Flow Tap term, Vial setting 27,
 is 0.
+
+## Why `L` sends Left Alt
+
+Until issue Lock-Free-Labs/keyboards#45, `L` sent Right Alt. The modifiers of the
+right hand were a mirror of the left hand.
+
+macOS gives the same special characters to both Option keys. Option+X types
+`≈`. But some programs give the two Option keys different jobs. By default,
+WezTerm on macOS sends Alt for Left Option, and it types the special character
+for Right Option. Thus `S`+`X` gave Alt+X in WezTerm, and `L`+`X` typed `≈`.
+
+Now `L` sends Left Alt on the wireless Sofle and the wireless Corne:
+`&hmr LEFT_ALT L`. The node stays `hmr`, so `L` keeps the timing and the
+trigger keys of the right hand. The test `hrm-right-alt-held-over-a-tap`
+expects `0xE2`, the code of Left Alt.
+
+The wired Sofle still sends Right Alt on `L` (`RALT_T(KC_L)`) until the Vial
+step. The follow-up issue of issue Lock-Free-Labs/keyboards#45 holds that step,
+and issue Lock-Free-Labs/keyboards#45 gives the number of the follow-up issue. In
+the Vial app, the follow-up issue sets `L` to `LALT_T(KC_L)` and exports a new
+`.vil` file (step 7). Then it changes the name of the export in
+`config/sofle.keymap`, `notes/sofle.md`, and `notes/corne.md` (step 8), and it
+maps `LALT_T(KC_L)` to `hmr LEFT_ALT L` again in `scripts/keymap-parity.ts`.
+Until then, `./check-parity.sh` names `home L` as a difference on both wireless
+keyboards.
+
+`K` stays Right GUI, and `;` stays Right Control. Command and Control type no
+special characters, so the side of these keys does not change what a program
+gets. The right thumb key of both Sofles still sends Right Alt, for a program
+that needs Right Alt. The wireless Corne has no thumb Alt key, so no key of the
+Corne sends Right Alt.
+
+The cost: `L`+`;` now gives Left Alt and Right Control. If the dictation
+software records the side of each modifier, the chord stops. Then record the
+hotkey again in the dictation software with `L`+`;`. Issue
+Lock-Free-Labs/keyboards#46 does a board test of this chord.
+
+A WezTerm setting, `send_composed_key_when_right_alt_is_pressed = false`, was
+rejected. It fixes WezTerm only, and each other program with the same split
+needs its own setting.
 
 ## The costs of these rules
 
@@ -224,6 +267,7 @@ Each case exists one time, and it runs on both keyboards:
 | `hrm-right-gui-over-a-fast-tap-stays-letters` | `K` held for 100 ms over a tap of `E` gives "ke", not GUI+E |
 | `hrm-alt-held-over-a-tap` | `S` held for 250 ms over a tap of `M` that comes before the tapping term gives Alt+M. It is a guard |
 | `hrm-right-gui-held-over-a-tap` | `K` held for 250 ms over a tap of `E` that comes before the tapping term gives GUI+E. It is a guard |
+| `hrm-right-alt-held-over-a-tap` | `L` held for 250 ms over a tap of `E` that comes before the tapping term gives Left Alt+E, not Right Alt+E |
 | `hrm-alt-over-a-fast-thumb-stays-letters` | `S` held for 100 ms over a tap of Backspace gives "s" and Backspace. It pins a known cost |
 | `hrm-rollover-then-shift` | A roll from `E` into `F`, then a tap of `/` inside `F`, gives "e?". The release of `E` does not count as a key tapped inside `F` |
 | `hrm-right-rollover-then-shift` | The same rule on `J`: a roll from `P` into `J`, then a tap of `E`, gives "pE" |
@@ -237,7 +281,7 @@ Each case exists one time, and it runs on both keyboards:
 Each case failed on the commit before the change that it tests, or it is a
 guard that the comment of its keymap names:
 
-- On the commit before the fix of timmattison/keyboards#10 and #11, the first
+- On the commit before the fix of Lock-Free-Labs/keyboards#10 and #11, the first
   four cases, `hrm-thumb-gives-the-mod`, and both two-mod cases failed.
   `hrm-same-hand-stays-letters`, `hrm-right-same-hand-stays-letters`,
   `hrm-roll-stays-letters`, and `hrm-tap-again-to-repeat` are guards, and they
@@ -252,7 +296,7 @@ guard that the comment of its keymap names:
 - The four guards `hrm-right-gui-same-hand-stays-letters`,
   `hrm-right-gui-held-over-a-tap`, `hrm-right-gui-thumb-gives-the-mod`, and
   `hrm-shift-thumb-gives-the-mod` came from the reviews of issue
-  timmattison/keyboards#35. Each one targets one mutant: no
+  Lock-Free-Labs/keyboards#35. Each one targets one mutant: no
   `hold-trigger-key-positions` in `hmr` (GUI+/), no `HRM_LEFT_HAND` in `hmr`
   ("ke"), no `HRM_THUMBS` in `hmr` ("k" and a space), and no `HRM_THUMBS` in
   `hsl` ("f" and Backspace).
@@ -267,6 +311,10 @@ guard that the comment of its keymap names:
 - The case `hrm-same-hand-arrow-types-the-letter` came after the fix. It pins a
   cost, not a rule. It passed at once. A mutation that removed
   `hold-trigger-key-positions` from `hml` made it fail.
+- On the commit before the fix of issue Lock-Free-Labs/keyboards#45 changed `L`
+  to Left Alt, `hrm-right-alt-held-over-a-tap` and
+  `hrm-chord-soon-after-a-letter` failed. `L` sent Right Alt (`0xE6`), and
+  their snapshots expect Left Alt (`0xE2`).
 
 ### How to add a test
 
@@ -318,14 +366,14 @@ modifiers. Stop the dictation software first.
 ## How to go back to the old rules
 
 Four tags of this repository mark the rules before issue
-timmattison/keyboards#35. A tag keeps the rules in git, not a firmware file.
+Lock-Free-Labs/keyboards#35. A tag keeps the rules in git, not a firmware file.
 This repository keeps the builds of the Sofle in `firmware/sofle/` and the
 builds of the Corne in `firmware/corne/`. Git tracks `firmware/corne/` from
-issue timmattison/keyboards#38 only, and GitHub keeps each build for 90 days
+issue Lock-Free-Labs/keyboards#38 only, and GitHub keeps each build for 90 days
 only. Thus this repository keeps no build of the old rules of the Corne.
 
 Each old repository had the two tags `hrm-original` and `hrm-before-split`.
-Issue timmattison/keyboards#38 moved both repositories into this one, and one
+Issue Lock-Free-Labs/keyboards#38 moved both repositories into this one, and one
 name cannot hold two tags. Thus each tag here starts with the name of its
 keyboard: `corne/hrm-original`, `corne/hrm-before-split`,
 `sofle/hrm-original`, and `sofle/hrm-before-split`. Each one keeps the message

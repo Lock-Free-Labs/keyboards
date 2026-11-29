@@ -68,7 +68,7 @@
  * then hold the right inner thumb. A `&mo 3` key on `NAV` is no route when
  * that conditional layer exists, because the conditional layer turns `ADJ` off
  * again at once while `SYM` is off. That fault left the Corne with no route
- * (timmattison/keyboards#34). No route on either keyboard is a difference. The
+ * (Lock-Free-Labs/keyboards#34). No route on either keyboard is a difference. The
  * search waits after each step, which defeats each combo of two or more
  * positions. It never presses a position that a combo of one position takes.
  * So it never gives a false route. It can give a false "no route", for example
@@ -83,7 +83,7 @@
  * file of its key positions. `hsl` and
  * `hsr` hold Shift, and `hml` and `hmr` hold Control, Alt, and GUI. The reader
  * names each quoted `#include`, so the script reads that file too. Each rule
- * must agree in both directions (timmattison/keyboards#10 and #11):
+ * must agree in both directions (Lock-Free-Labs/keyboards#10 and #11):
  *
  * - Flow Tap, Vial setting 27, of 0 means no idle rule: no `global-quick-tap`
  *   and no `require-prior-idle-ms` on any node. A term above 0 means one of
@@ -556,6 +556,10 @@ const TRANSLATIONS: Record<string, string> = {
   "LSFT_T(KC_F)": "hsl LEFT_SHIFT F",
   "RSFT_T(KC_J)": "hsr RIGHT_SHIFT J",
   "RGUI_T(KC_K)": "hmr RIGHT_GUI K",
+  // The wired Sofle still sends right Alt on L until the Vial step of the
+  // follow-up issue of issue #45. The wireless keyboards send left Alt, so the
+  // export gives a named difference at L. That follow-up issue puts back
+  // "LALT_T(KC_L)": "hmr LEFT_ALT L" with the new export.
   "RALT_T(KC_L)": "hmr RIGHT_ALT L",
   "RCTL_T(KC_SCOLON)": "hmr RCTRL SEMI",
 };
@@ -3336,7 +3340,7 @@ const THUMB_SIDE: Side = "thumb";
  * The Vial matrix column of the encoder push in the thumb row of each half:
  * `[4, 5]` on the left half and `[9, 5]` on the right half. `SOFLE_MATRIX_ORDER`
  * puts them at position 42 and position 43. An encoder push is no thumb key,
- * so it belongs to its hand, as timmattison/keyboards#11 decides.
+ * so it belongs to its hand, as Lock-Free-Labs/keyboards#11 decides.
  */
 const ENCODER_PUSH_COLUMN = SOFLE_COLUMNS - 1;
 
@@ -3415,7 +3419,7 @@ const SETTING_NAMES: Readonly<Record<string, string>> = {
  * from each other mod-tap. The QMK test
  * `tests/tap_hold_configurations/permissive_hold_shift_only` tests that
  * function. Thus a fast "sm" types "sm" on all three keyboards, and a fast J+1
- * still types "!" (issue timmattison/keyboards#35).
+ * still types "!" (issue Lock-Free-Labs/keyboards#35).
  *
  * The script reads whether the flag is defined, but it cannot read that C
  * function, so this list repeats its rule. When the function changes, change
@@ -3989,7 +3993,7 @@ function triggerDifferences(
  * directions too.
  *
  * - Flow Tap of 0 means no idle rule. A term above 0 means an idle rule
- *   (timmattison/keyboards#10).
+ *   (Lock-Free-Labs/keyboards#10).
  * - The flavor is one value. Hold On Other Key Press (Vial setting 23) on
  *   means `hold-preferred`. Else Permissive Hold (Vial setting 22) on means
  *   `balanced` for a node whose keys get Permissive Hold on the wired Sofle.
@@ -3997,11 +4001,11 @@ function triggerDifferences(
  *   (`wiredPermissiveHold`). With no flag, they are all nodes. Else the flavor
  *   is `tap-preferred`. The flavor of the node must equal it, so
  *   `tap-unless-interrupted`, and the ZMK default of a node with no flavor,
- *   differ where they do not equal it (timmattison/keyboards#11 and #35).
+ *   differ where they do not equal it (Lock-Free-Labs/keyboards#11 and #35).
  * - Retro Tapping (Vial setting 24) means `retro-tap` on the node.
  * - Chordal Hold means `hold-trigger-key-positions` and
  *   `hold-trigger-on-release`, with each key of the other hand and each thumb
- *   in the list, and no key of the own hand (timmattison/keyboards#11). The
+ *   in the list, and no key of the own hand (Lock-Free-Labs/keyboards#11). The
  *   wired side of that rule is the hand of each key in the firmware. See
  *   `wiredHandDifferences`.
  *
@@ -4925,6 +4929,22 @@ function selfTest(): void {
   assert.equal(translate("LSFT(KC_LBRACKET)"), "kp LBRC", "a shifted keycode");
   assert.equal(translate("LCTL_T(KC_A)"), "hml LCTRL A", "a home row mod of the left hand");
   assert.equal(translate("RGUI_T(KC_K)"), "hmr RIGHT_GUI K", "a home row mod of the right hand");
+  // The wireless keyboards send left Alt on L (issue Lock-Free-Labs/keyboards#45),
+  // but the wired Sofle still sends right Alt (RALT_T(KC_L)) until the Vial
+  // step of the follow-up issue of issue #45. Thus the export must give a named
+  // difference at L, and the run must continue to the other positions.
+  assert.equal(translate("RALT_T(KC_L)"), "hmr RIGHT_ALT L", "right Alt on L, a key of the right hand");
+  {
+    const wiredLayer = vilLayer();
+    wiredLayer[7][2] = "RALT_T(KC_L)";
+    const wired = sofleBindings(wiredLayer);
+    const wireless = wired.map((binding) => (binding === "hmr RIGHT_ALT L" ? "hmr LEFT_ALT L" : binding));
+    assert.deepEqual(
+      compare("DEF", wired, wireless, SOFLE_POSITION_NAMES).mismatches,
+      [{ layer: "DEF", position: "home L", wired: "hmr RIGHT_ALT L", wireless: "hmr LEFT_ALT L" }],
+      "right Alt on L in the export is one named difference at L",
+    );
+  }
   assert.equal(translate("LSFT_T(KC_F)"), "hsl LEFT_SHIFT F", "the Shift home row mod of the left hand");
   assert.equal(translate("RSFT_T(KC_J)"), "hsr RIGHT_SHIFT J", "the Shift home row mod of the right hand");
   assert.equal(translate("KC_TRNS"), TRANSPARENT, "transparent");
@@ -6925,7 +6945,7 @@ function selfTest(): void {
     byKey("NAV", "thumb R1", "mo 3"),
     "the Corne with &mo 3 at the SYM thumb of NAV, and no conditional layer, reaches ADJ through that key",
   );
-  // MUTATION: the fault of timmattison/keyboards#34. &mo 3 at the SYM thumb of
+  // MUTATION: the fault of Lock-Free-Labs/keyboards#34. &mo 3 at the SYM thumb of
   // NAV turns ADJ on, and the conditional layer turns it off at once, because
   // SYM is off. &mo 4 at the NAV thumb of SYM turns EXTRA on, not NAV. So no
   // sequence turns NAV and SYM on together, and no key keeps ADJ on.
@@ -7478,7 +7498,7 @@ function selfTest(): void {
 
   // -------------------------------------------------------------------------
   // The home row mods against the tap-hold settings of the wired Sofle
-  // (timmattison/keyboards#10 and #11).
+  // (Lock-Free-Labs/keyboards#10 and #11).
   // -------------------------------------------------------------------------
 
   // The five settings come from the `settings` block, by their Vial numbers.
@@ -7837,7 +7857,7 @@ function selfTest(): void {
   const corneBase = (): string[] => {
     const layer = Array<string>(SHARED_PER_LAYER).fill("kp X");
     ["hml LCTRL A", "hml LEFT_ALT S", "hml LEFT_GUI D", "hsl LEFT_SHIFT F"].forEach((b, i) => (layer[13 + i] = b));
-    ["hsr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr RIGHT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (layer[19 + i] = b));
+    ["hsr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr LEFT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (layer[19 + i] = b));
     return layer;
   };
   const triggersFor = (own: Side): number[] =>
@@ -7894,7 +7914,7 @@ function selfTest(): void {
 
   assert.deepEqual(differencesOf(), [], "nodes that agree with every setting");
 
-  // The flag of the wired firmware (issue timmattison/keyboards#35). With
+  // The flag of the wired firmware (issue Lock-Free-Labs/keyboards#35). With
   // PERMISSIVE_HOLD_SHIFT_ONLY, only the Shift nodes get Permissive Hold. With
   // no flag, the wired Sofle gives Permissive Hold to each key, so each node
   // needs balanced.
@@ -7971,11 +7991,11 @@ function selfTest(): void {
   // MUTATION: one fixture for each way to break each rule. Each one must name
   // the node and what to change.
   const broken: readonly (readonly [string, Partial<HomeRowNode>, TapHoldSettings, RegExp])[] = [
-    // timmattison/keyboards#10: Flow Tap and the idle rule.
+    // Lock-Free-Labs/keyboards#10: Flow Tap and the idle rule.
     ["global-quick-tap with no Flow Tap", { idle: ["global-quick-tap"] }, ON, /^Corne hml: holds global-quick-tap, but Flow Tap \(Vial setting 27\) is 0/],
     ["require-prior-idle-ms with no Flow Tap", { idle: ["require-prior-idle-ms"] }, ON, /^Corne hml: holds require-prior-idle-ms, but Flow Tap \(Vial setting 27\) is 0/],
     ["no idle rule with a Flow Tap term", {}, { ...ON, flowTapMs: 150 }, /^Corne hml: has no idle rule, but Flow Tap \(Vial setting 27\) is 150 ms/],
-    // timmattison/keyboards#11: Permissive Hold and the flavor. The wired Sofle
+    // Lock-Free-Labs/keyboards#11: Permissive Hold and the flavor. The wired Sofle
     // gives Permissive Hold to its Shift mod-taps only, so hml needs
     // tap-preferred also with Permissive Hold on.
     [
@@ -7993,7 +8013,7 @@ function selfTest(): void {
     // Retro Tapping and the retro-tap property.
     ["no retro-tap with Retro Tapping on", {}, { ...ON, retroTapping: true }, /^Corne hml: has no retro-tap, but Retro Tapping \(Vial setting 24\) is on$/],
     ["retro-tap with Retro Tapping off", { retroTap: true }, ON, /^Corne hml: has retro-tap, but Retro Tapping \(Vial setting 24\) is off$/],
-    // timmattison/keyboards#11: Chordal Hold and the trigger positions.
+    // Lock-Free-Labs/keyboards#11: Chordal Hold and the trigger positions.
     ["no trigger list with Chordal Hold on", { triggers: undefined }, ON, /^Corne hml: has no hold-trigger-key-positions, but Chordal Hold \(Vial setting 26\) is on/],
     ["no hold-trigger-on-release with Chordal Hold on", { onRelease: false }, ON, /^Corne hml: has no hold-trigger-on-release, but Chordal Hold \(Vial setting 26\) is on/],
     ["a trigger list with Chordal Hold off", { onRelease: false }, { ...ON, chordalHold: false }, /^Corne hml: has hold-trigger-key-positions, but Chordal Hold \(Vial setting 26\) is off/],
@@ -8124,7 +8144,7 @@ function selfTest(): void {
     [SOFLE_NODES_FIXTURE]: corneNodes,
   });
   ["hml LCTRL A", "hml LEFT_ALT S", "hml LEFT_GUI D", "hsl LEFT_SHIFT F"].forEach((b, i) => (sofleBase[25 + i] = b));
-  ["hsr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr RIGHT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (sofleBase[31 + i] = b));
+  ["hsr RIGHT_SHIFT J", "hmr RIGHT_GUI K", "hmr LEFT_ALT L", "hmr RCTRL SEMI"].forEach((b, i) => (sofleBase[31 + i] = b));
   // The hand of each wired key, as the firmware source gives it. Each key has
   // the hand that its side needs: `*` for a thumb, else `L` or `R`.
   const handFor = (side: Side): string => (side === THUMB_SIDE ? "*" : side === LEFT_SIDE ? "L" : "R");

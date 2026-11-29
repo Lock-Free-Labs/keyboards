@@ -157,7 +157,7 @@ the route are the same as on the wireless Sofle.
 
 A `&mo 3` key on `NAV` gives no `ADJ`. ZMK turns `ADJ` on, and then the
 conditional layer turns it off again at once, because `SYM` is off. Until
-timmattison/keyboards#34, the right inner thumb key of `NAV` held `&mo 3`, and
+Lock-Free-Labs/keyboards#34, the right inner thumb key of `NAV` held `&mo 3`, and
 no key reached `ADJ`.
 
 CAUTION: THE CONDITIONAL LAYER IS THE ONLY ROUTE TO `ADJ` AND THE BLUETOOTH KEYS.
@@ -178,6 +178,18 @@ is 6–11, 18–23, and 30–35, and the thumbs are 36–41.
 [Home row mods](home-row-mods.md) gives the rules, the reason for each value,
 the costs, the tests, the board test of this keyboard, and the way back to the
 old rules.
+
+`L` sends Left Alt, not Right Alt, as on the wireless Sofle. By default,
+WezTerm on macOS sends Alt for Left Option, and it types a special character
+for Right Option. Thus `L`+`X` with Right Alt typed `≈`, not Alt+X. The Corne
+has no thumb Alt key, so no key of the Corne sends Right Alt. [Why `L` sends
+Left Alt](home-row-mods.md#why-l-sends-left-alt) gives the details.
+
+The wired Sofle still sends Right Alt on `L` (`RALT_T(KC_L)`) until the Vial
+step. The follow-up issue of issue Lock-Free-Labs/keyboards#45 holds that step:
+the Vial export with `LALT_T(KC_L)` (step 7), and the change of the name of the
+export in `config/sofle.keymap`, `notes/sofle.md`, and this file (step 8).
+Issue Lock-Free-Labs/keyboards#45 gives the number of the follow-up issue.
 
 ### The keys that are not on a normal Corne
 
@@ -220,12 +232,12 @@ the `.vil` file is the keymap:
 - The `combo`, `key_override`, `alt_repeat_key`, and `macro` blocks are empty.
 
 The ZMK timing lives in `config/homerow-mods.dtsi` and in `corne.conf`. After
-timmattison/keyboards#19, `scripts/keymap-parity.ts`
+Lock-Free-Labs/keyboards#19, `scripts/keymap-parity.ts`
 compares the rules of the home row mods with the `settings` block of the
 export: Permissive Hold, Hold On Other Key Press, Retro Tapping, Chordal Hold,
 and Flow Tap. It compares no millisecond
 value, because QMK and ZMK count the times in different ways. Until the Vial
-steps of timmattison/keyboards#19, settings 22 and 26 of the export are off.
+steps of Lock-Free-Labs/keyboards#19, settings 22 and 26 of the export are off.
 Thus that check gives exit 1 with 12 differences: 6 against this keymap and 6
 against the keymap of the wireless Sofle.
 
@@ -244,7 +256,7 @@ shifted number row, the left hand arrows, `LSFT`, `` ` ``, `~`, `\`, and `|`.
 The right inner thumb of `NAV` is `&trans` on both keyboards. The conditional
 layer `l3` turns on `ADJ`, as
 [How to reach each layer](#how-to-reach-each-layer) tells. Until
-timmattison/keyboards#34, this keymap held `&mo 3` there, which gave no `ADJ`,
+Lock-Free-Labs/keyboards#34, this keymap held `&mo 3` there, which gave no `ADJ`,
 and the count of kept keys was 21.
 
 CAUTION: A LITERAL COPY OF THE SOFLE KEYMAP ERASES `&mo 4`.
@@ -384,6 +396,57 @@ To find the build that a half of the Corne runs, run
 [Procedure: find the firmware on a half](sofle.md#procedure-find-the-firmware-on-a-half)
 gives the output. The tool compares the half with the builds of both
 keyboards.
+
+## Procedure: pair when macOS shows no Connect button
+
+Do this procedure when System Settings > Bluetooth shows `CorneWireless` with no
+Connect button. The same tool pairs the Sofle.
+[How the tool pairs](sofle.md#how-the-tool-pairs) in the notes of the Sofle
+gives the reasons for each step.
+
+1. Turn on both halves. Hold `NAV`, then hold the right inner thumb key, to
+   reach `ADJ`. Press the `BT_SEL` key of the profile for this Mac. If that
+   profile holds the bond of a different computer, press `BT_CLR`.
+2. In a terminal of this Mac, in the checkout, run:
+
+   ```sh
+   ./scripts/pair.ts corne
+   ```
+
+   The first run compiles the program, and that takes some seconds.
+3. Terminal opens a window and runs the program. On the first run only, macOS
+   asks for the Bluetooth permission of Terminal. Click "Allow".
+4. macOS asks to pair `CorneWireless`. Click "Connect".
+5. Read the log that the tool prints. The tool waits at most 150 seconds for
+   the last line of the log, and it exits with the code of the program:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The encrypted read worked. The Mac and the keyboard are paired. |
+| 1 | The tool failed: the usage, the compile, `open`, or no last log line in 150 s. |
+| 2 | The keyboard connected, but the connection, the service discovery, or the Studio service failed. |
+| 3 | No Bluetooth permission, or Bluetooth is off. |
+| 4 | No pairing in 120 s. The message tells if the program found the keyboard. |
+
+A code of the program that the table does not give also gives exit code 1, and
+the message names that code. After exit code 1 for the bound of 150 seconds,
+the log stays in its directory, and the message gives its path.
+
+When the Mac already holds a bond, the read works with no dialog, and the tool
+exits 0. Thus a second run does no harm.
+
+`./scripts/pair.ts corne --here` runs the program in the current terminal, with
+no Terminal window. Use it only in a terminal app that has the Bluetooth
+permission. Under Zellij, macOS refuses the permission with no prompt, and the
+program exits 3.
+
+The Bluetooth permission of Terminal stays after the pairing. To remove it, open
+System Settings > Privacy & Security > Bluetooth, and turn off Terminal.
+
+The tool reads the name `CorneWireless` from `CONFIG_ZMK_KEYBOARD_NAME` in
+`config/corne.conf`. The program reads the encrypted value of the ZMK Studio
+service, and `config/corne.conf` turns on `CONFIG_ZMK_STUDIO`. The program
+writes nothing to the keyboard.
 
 ## Traps that the keymap file held
 
@@ -594,7 +657,7 @@ Git tracks `firmware/corne/`, as it tracks `firmware/sofle/`, because the
 flash log names each build that a half ran. `--identify` and the guard of
 `scripts/flash.ts` also compare each half with the builds on the disk. Commit
 each build that a half of the Corne runs, with its rows in the log. Before
-issue timmattison/keyboards#38, `.gitignore` kept `firmware/corne/` out. The
+issue Lock-Free-Labs/keyboards#38, `.gitignore` kept `firmware/corne/` out. The
 first tracked build is `2026-11-19-a328685`, which both halves got on
 2026-11-19.
 
@@ -747,7 +810,7 @@ row mod cases holds no `SYM` layer, no `ADJ` layer, and no conditional layer.
 It holds the left inner thumb key, then the right inner thumb key, and then it
 taps the `Q` position. It expects `F1` from `ADJ`. A `&mo 3` key at the right
 inner thumb of `NAV` gives `1` from `NAV`, which is the fault of
-timmattison/keyboards#34.
+Lock-Free-Labs/keyboards#34.
 
 | Command | Result |
 | --- | --- |
@@ -787,10 +850,10 @@ The commit messages are the record. The important ones:
 | `58dec5b` | Turn off the 2M PHY, to get better range |
 | `05b389d` | Remove the upstream files I do not use |
 | `7a5cf04` | Match the wired Sofle keymap at every shared key position |
-| `1f1cdb3` | Give each home row key the `balanced` flavor and no idle rule, so that "what?" and a fast "!" give Shift (issues timmattison/keyboards#10 and #11) |
-| issue timmattison/keyboards#35 | Give Control, Alt, and GUI the `tap-preferred` flavor again, and move Shift to `hsl` and `hsr` with `balanced`, because a fast "smile" typed Alt+M on the wireless Sofle |
-| issue timmattison/keyboards#34 | Put `&trans` at the right inner thumb of `NAV`, where `3938193` (2025-10-28) put `&mo 3`. `&mo 3` turned `ADJ` on, and the conditional layer `l3` turned it off again at once, because `SYM` was off. Thus no key reached the Bluetooth keys, `bootloader`, or `studio_unlock`. Now the key falls through to `&mo 2`, and `l3` turns on `ADJ`, as on the wireless Sofle. The parity check now looks for a route to the `ADJ` of the Corne too, and `tests/corne-nav-then-sym-thumb-gives-adj` presses the gesture in the real ZMK. The firmware with the fault cannot reach `bootloader`, so double-tap the reset button of the left half to flash the fix |
-| issue timmattison/keyboards#23 | Show the keymap of a Corne firmware with `scripts/keymap-image.ts corne`. One script and one label map serve both keyboards, and the Sofle is the default. A path names its keyboard through `firmware/<keyboard>/` or its file name, and each manifest must name the files of that keyboard. The mouse keys get the labels of the art. |
+| `1f1cdb3` | Give each home row key the `balanced` flavor and no idle rule, so that "what?" and a fast "!" give Shift (issues Lock-Free-Labs/keyboards#10 and #11) |
+| issue Lock-Free-Labs/keyboards#35 | Give Control, Alt, and GUI the `tap-preferred` flavor again, and move Shift to `hsl` and `hsr` with `balanced`, because a fast "smile" typed Alt+M on the wireless Sofle |
+| issue Lock-Free-Labs/keyboards#34 | Put `&trans` at the right inner thumb of `NAV`, where `3938193` (2025-10-28) put `&mo 3`. `&mo 3` turned `ADJ` on, and the conditional layer `l3` turned it off again at once, because `SYM` was off. Thus no key reached the Bluetooth keys, `bootloader`, or `studio_unlock`. Now the key falls through to `&mo 2`, and `l3` turns on `ADJ`, as on the wireless Sofle. The parity check now looks for a route to the `ADJ` of the Corne too, and `tests/corne-nav-then-sym-thumb-gives-adj` presses the gesture in the real ZMK. The firmware with the fault cannot reach `bootloader`, so double-tap the reset button of the left half to flash the fix |
+| issue Lock-Free-Labs/keyboards#23 | Show the keymap of a Corne firmware with `scripts/keymap-image.ts corne`. One script and one label map serve both keyboards, and the Sofle is the default. A path names its keyboard through `firmware/<keyboard>/` or its file name, and each manifest must name the files of that keyboard. The mouse keys get the labels of the art. |
 
 ## The upstream of this keyboard
 

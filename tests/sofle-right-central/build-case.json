@@ -1,5 +1,5 @@
 {
-  "description": "The right half is the central half (timmattison/keyboards#15). It holds the trackpad, so the trackpad events go to the computer directly and never use the link between the halves. It runs the keymap, the trackpad listener, and ZMK Studio over USB. No split proxy carries the trackpad: DT_HAS_ZMK_INPUT_SPLIT_ENABLED is n. The zoom processor exists only in config/tps43-listener.dtsi, so DT_HAS_ZMK_INPUT_PROCESSOR_ZOOM_ENABLED shows that the listener compiles into this half.",
+  "description": "The right half is the central half (Lock-Free-Labs/keyboards#15). It holds the trackpad, so the trackpad events go to the computer directly and never use the link between the halves. It runs the keymap, the trackpad listener, and ZMK Studio over USB. No split proxy carries the trackpad: DT_HAS_ZMK_INPUT_SPLIT_ENABLED is n. The zoom processor exists only in config/tps43-listener.dtsi, so DT_HAS_ZMK_INPUT_PROCESSOR_ZOOM_ENABLED shows that the listener compiles into this half.",
   "shield": "sofle_right",
   "kconfig": {
     "CONFIG_ZMK_SPLIT": "y",

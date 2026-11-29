@@ -77,17 +77,17 @@ The right half is the central half. It reads the trackpad, runs the keymap,
 holds the Bluetooth profiles, and talks to ZMK Studio. The left half is the
 peripheral half. It sends its keys and its encoder to the right half.
 [The right half is the central half](#the-right-half-is-the-central-half) gives
-the reason. Before timmattison/keyboards#15, the left half was the central half.
+the reason. Before Lock-Free-Labs/keyboards#15, the left half was the central half.
 
 ### The right half is the central half
 
 The sofle shield of ZMK makes the left half central by default.
 `config/sofle_right.conf` sets `CONFIG_ZMK_SPLIT_ROLE_CENTRAL=y`, and
-`config/sofle_left.conf` sets it to `n`. timmattison/keyboards#15 holds the
+`config/sofle_left.conf` sets it to `n`. Lock-Free-Labs/keyboards#15 holds the
 decisions.
 
 The reason is the lag of the trackpad. The cursor got slow and lagged at
-random. A USB log of the right half found the cause (timmattison/keyboards#8):
+random. A USB log of the right half found the cause (Lock-Free-Labs/keyboards#8):
 
 | Measure | Result, in 658 s of normal use on 2026-10-02 |
 | --- | --- |
@@ -214,7 +214,7 @@ not print is not set.
 | `CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE` | `64`, the default | `256` |
 | `CONFIG_INPUT_TPS43` | Not set | `y` |
 
-Until timmattison/keyboards#10, this config gave two build warnings: the
+Until Lock-Free-Labs/keyboards#10, this config gave two build warnings: the
 deprecated `label` and `global-quick-tap` properties of the old `hm` node. The
 home row mods in `config/homerow-mods.dtsi` hold neither property.
 
@@ -235,8 +235,8 @@ zmkfirmware/zmk#3110, "Use our managed queue for input report to avoid
 deadlock". The old `v0.3` build could freeze the right half. The input thread
 waited for a Bluetooth TX context, and the system work queue waited for the
 input thread. The fix sends the input reports of a peripheral from a queue of
-its own. timmattison/keyboards#8 gives the cause of the freeze. The decisions
-of the move are in timmattison/keyboards#9. The table below records them.
+its own. Lock-Free-Labs/keyboards#8 gives the cause of the freeze. The decisions
+of the move are in Lock-Free-Labs/keyboards#9. The table below records them.
 
 | Topic | Decision | Reason |
 | --- | --- | --- |
@@ -378,13 +378,13 @@ No half has an input-split node, so ZMK builds no
 queue for the input events of a peripheral half. When it was full, it discarded
 the oldest event. Before the switch of the central half, this queue held each
 trackpad event of the right half, and it discarded 7.1% of them in the log of
-timmattison/keyboards#8.
+Lock-Free-Labs/keyboards#8.
 
 ### The link between the halves uses the 1M PHY
 
 With a leg between the halves, the keys of the left half arrived late. They
 came out after the keys of the right half. The keys `W E M O` could give
-`M O W E`. timmattison/keyboards#20 holds the decisions.
+`M O W E`. Lock-Free-Labs/keyboards#20 holds the decisions.
 
 The cause is that a key event has no time. The left half is the peripheral half.
 Its key event holds only the key position and the press state
@@ -430,7 +430,7 @@ The issue rejected these options:
 
 3 dB can be too small, because a leg absorbs much of the signal at 2.4 GHz.
 [The leg test](#procedure-the-leg-test) shows the result. If the delays stay,
-timmattison/keyboards#21 tries the coded PHY.
+Lock-Free-Labs/keyboards#21 tries the coded PHY.
 
 The build cases `tests/sofle-left-radio` and `tests/sofle-right-radio` read
 `CONFIG_BT_CTLR_PHY_2M` and `CONFIG_BT_CTLR_TX_PWR_DBM` from the build of each
@@ -464,10 +464,10 @@ Mission Control. These shortcuts must be on. macOS turns them on by default.
 
 The four swipe rows do nothing now, because the right half sends no swipe. See
 [The swipes are off](#the-swipes-are-off). The swipe keys stay in
-`config/tps43-listener.dtsi` for timmattison/keyboards#14.
+`config/tps43-listener.dtsi` for Lock-Free-Labs/keyboards#14.
 
 Nobody knows yet if the TPS43 sends `INPUT_BTN_EAST` for a swipe to the right.
-The tests of timmattison/keyboards#14 find out.
+The tests of Lock-Free-Labs/keyboards#14 find out.
 
 This file compiles into the right half, so a change to it needs a flash of the
 right half only.
@@ -584,6 +584,18 @@ shared file. `config/sofle.keymap` includes `sofle-homerow-mods.dtsi`.
 
 [Home row mods](home-row-mods.md) gives the rules, the reason for each value,
 the costs, the tests, and the way back to the old rules.
+
+`L` sends Left Alt, not Right Alt, on this keyboard and on the wireless Corne.
+By default, WezTerm on macOS sends Alt for Left Option, and it types a special
+character for Right Option. Thus `L`+`X` with Right Alt typed `≈`, not Alt+X.
+The right thumb key `RALT` still sends Right Alt. [Why `L` sends Left
+Alt](home-row-mods.md#why-l-sends-left-alt) gives the details.
+
+The wired Sofle still sends Right Alt on `L` (`RALT_T(KC_L)`) until the Vial
+step. The follow-up issue of issue Lock-Free-Labs/keyboards#45 holds that step:
+the Vial export with `LALT_T(KC_L)` (step 7), and the change of the name of the
+export in `config/sofle.keymap`, this file, and `notes/corne.md` (step 8).
+Issue Lock-Free-Labs/keyboards#45 gives the number of the follow-up issue.
 
 A change of `config/homerow-mods.dtsi` or of `config/sofle-homerow-mods.dtsi` is
 a keymap change, so flash the right half only. A move of the ZMK pin needs a
@@ -740,7 +752,7 @@ movement.
 
 The overlay does not set `three-finger-swipe` either. The stock code of that
 swipe sends a swipe for one count of movement, can send two directions at
-once, and sends the swipe again after 300 ms. timmattison/keyboards#14 patches
+once, and sends the swipe again after 300 ms. Lock-Free-Labs/keyboards#14 patches
 the driver and turns on the three-finger swipe.
 
 The devicetree case `tests/tps43-gestures` tests the gesture properties of the
@@ -848,7 +860,7 @@ bindings of the encoder go through `msc_input_listener` of ZMK, not through
 A lower scrolling speed in the macOS settings does not slow the zoom of Google
 Maps. I tried it.
 
-This repository moved to ZMK `main` at `5b51501` (timmattison/keyboards#9).
+This repository moved to ZMK `main` at `5b51501` (Lock-Free-Labs/keyboards#9).
 `input_processor_scaler.c` and `scaler.dtsi` are the same at `v0.3` and at
 `5b51501`. A byte-for-byte comparison showed this. Thus the divisor result of
 the `v0.3` board test holds for the scaler. The listener that the scaler feeds
@@ -1124,7 +1136,7 @@ When you add a behavior that keymap-drawer cannot name, add its label to
 parses `config/corne.keymap` and `config/sofle.keymap` with each local file that
 they include, and it fails on each raw binding that shows.
 
-timmattison/keyboards#5 parses this keymap with keymap-drawer too. It must use
+Lock-Free-Labs/keyboards#5 parses this keymap with keymap-drawer too. It must use
 `keymap-drawer.yaml`, so that the two images agree.
 
 The image is in light mode on a white background. With dark mode, the SVG has
@@ -1238,7 +1250,7 @@ made the volumes `zmk-config-sofle-west-` with a hash, and the Corne runner made
 ## Procedure: the test before the flash
 
 CAUTION: THIS PROCEDURE IS FOR THE FIRST FLASH OF THE PORT ONLY, WHEN THE LEFT
-HALF WAS THE CENTRAL HALF. SINCE timmattison/keyboards#15, THE RIGHT HALF IS THE
+HALF WAS THE CENTRAL HALF. SINCE Lock-Free-Labs/keyboards#15, THE RIGHT HALF IS THE
 CENTRAL HALF, AND IT ALWAYS TAKES THE FIRMWARE OF THIS REPOSITORY. DO NOT USE
 THIS TEST TO SKIP A FLASH OF THE RIGHT HALF.
 
@@ -1276,7 +1288,7 @@ The pairing that this test makes stays after the flash of the left half.
 
 ## Procedure: the freeze test
 
-The right half of the `v0.3` build can freeze. timmattison/keyboards#8 gives the
+The right half of the `v0.3` build can freeze. Lock-Free-Labs/keyboards#8 gives the
 cause. The ZMK change zmkfirmware/zmk#3110 fixes it, and the move to ZMK
 `main` brings that fix. This test tells if the fix works. Do it twice: once
 before the flash of the move, and once after it.
@@ -1315,7 +1327,7 @@ Add a row for each test. Keep the old rows.
 
 ## Procedure: the leg test
 
-This test shows if the 1M PHY of timmattison/keyboards#20 stops the keys of the
+This test shows if the 1M PHY of Lock-Free-Labs/keyboards#20 stops the keys of the
 left half from arriving late. Do it before the flash of #20 and after it. Use the
 same position of the halves, the same position of the leg, and the same USB
 cables each time.
@@ -1329,7 +1341,7 @@ cables each time.
 6. Record the date, the firmware, and the count in the table below.
 
 The test passes when the count after the flash is less than the count before it.
-If the count does not decrease, try the coded PHY in timmattison/keyboards#21.
+If the count does not decrease, try the coded PHY in Lock-Free-Labs/keyboards#21.
 See
 [The link between the halves uses the 1M PHY](#the-link-between-the-halves-uses-the-1m-phy).
 
@@ -1337,7 +1349,7 @@ See
 
 | Date | Firmware | Words that are not wemo, of 50 | Verdict |
 | --- | --- | --- | --- |
-| Not done yet | The 2M PHY, before the flash of timmattison/keyboards#20 | Not done yet | Not done yet. Do the test before the flash. |
+| Not done yet | The 2M PHY, before the flash of Lock-Free-Labs/keyboards#20 | Not done yet | Not done yet. Do the test before the flash. |
 | 2026-10-09 | The 1M PHY, `firmware/sofle/2026-10-09-8b50040/`, from run 37941628828 | 0. Both legs were between the halves, and they blocked the line of sight. The number of words typed is not recorded. | Pass. No word came out of order, with two legs. The procedure uses one leg. No count before the flash exists, but before the flash one leg changed the order of the keys. |
 
 Add a row for each test. Keep the old rows.
@@ -1385,7 +1397,7 @@ shows the drain.
 
 Add a row for each test. Keep the old rows.
 
-Nobody did a night of this test. Issue timmattison/keyboards#49 records the
+Nobody did a night of this test. Issue Lock-Free-Labs/keyboards#49 records the
 result in use in place of it:
 
 - The right half got the open-drain firmware on 2026-11-22, build
@@ -1660,7 +1672,7 @@ half, it shows the line that tells you to change the halves.
 ## Procedure: switch the central half to the right half
 
 Do this procedure one time: the first flash of a build that holds
-timmattison/keyboards#15. It changes the role of both halves. Each half keeps
+Lock-Free-Labs/keyboards#15. It changes the role of both halves. Each half keeps
 the Bluetooth bonds of its old role. The left half keeps the bond with each
 computer and the bond with the right half. Those bonds do not fit the new
 roles, so the procedure erases them first.
@@ -1672,7 +1684,7 @@ CAUTION: BOTH HALVES OPEN A DRIVE WITH THE SAME NAME, `NICENANO`.
 CONNECT ONE HALF AT A TIME. FLASH EACH FILE TO ITS OWN HALF ONLY.
 
 1. [Get the firmware](#procedure-get-the-firmware) of a build that holds
-   timmattison/keyboards#15. Its `MANIFEST.md` names the commit.
+   Lock-Free-Labs/keyboards#15. Its `MANIFEST.md` names the commit.
 2. On each computer, remove `SofleWireless` from the Bluetooth devices.
 3. Connect the right half to the computer with a USB cable.
 4. Double-tap the reset button of the right half.
@@ -1718,7 +1730,7 @@ CONNECT ONE HALF AT A TIME. FLASH EACH FILE TO ITS OWN HALF ONLY.
 If the left keys do not type after step 18, the halves did not connect. Do steps
 3 to 16 again.
 
-To go back to a firmware from before timmattison/keyboards#15, do this procedure
+To go back to a firmware from before Lock-Free-Labs/keyboards#15, do this procedure
 with the files of that build. Add `--firmware` and the name of its directory to
 each `./scripts/flash.ts` command, for example
 `./scripts/flash.ts sofle right --firmware 6ff5669`. In those builds, the left
@@ -1907,7 +1919,7 @@ The flash log records each flash, but it does not read the half.
 `./scripts/flash.ts sofle --identify` reads the firmware back from a half in the
 bootloader. It compares the bytes with each image of each build in
 `firmware/sofle/`, and it names each build that the half holds. The bytes on the chip
-are the proof (timmattison/keyboards#27). It also compares the bytes with the
+are the proof (Lock-Free-Labs/keyboards#27). It also compares the bytes with the
 left and the right image of each build in `firmware/corne/`. When the half runs
 one of them, the tool names the build, warns that the half is a half of the
 Corne, gives the command `./scripts/flash.ts corne --identify`, and exits 1.
@@ -2114,7 +2126,7 @@ Compare each key with the wired Sofle.
       volume changes at once.
 - [ ] After the move to ZMK `main`: do [the freeze test](#procedure-the-freeze-test)
       again, and add a row to its result table.
-- [ ] After the change to the 1M PHY (timmattison/keyboards#20): do
+- [ ] After the change to the 1M PHY (Lock-Free-Labs/keyboards#20): do
       [the leg test](#procedure-the-leg-test) again, and add a row to its
       result table.
 - [ ] After the move to ZMK `main`: click a mouse button on the trackpad, and
@@ -2122,7 +2134,7 @@ Compare each key with the wired Sofle.
       fast. The click must end. If a click stays held until the next click, a
       release was lost. The ZMK change zmkfirmware/zmk#3110 discards the oldest
       event when its queue of 32 events is full, and a long radio fault can lose
-      a release. Since timmattison/keyboards#15, the trackpad events do not use
+      a release. Since Lock-Free-Labs/keyboards#15, the trackpad events do not use
       the link between the halves, so this check applies only to a build from
       before #15.
 - [ ] After the switch of the central half: each key of the left half types.
@@ -2183,7 +2195,7 @@ Compare each key with the wired Sofle.
   - [ ] Type "back " fast, 20 times. Release `K` before Space comes up. The
         count of Spotlight windows is 0.
 
-The scroll tests are the five checks of timmattison/keyboards#7, on the items
+The scroll tests are the five checks of Lock-Free-Labs/keyboards#7, on the items
 above:
 
 - A slow two-finger movement of about 1 cm zooms Google Maps by about one level.
@@ -2193,7 +2205,7 @@ above:
 - Pinch zoom operates as before.
 
 The last check compares with the firmware before the change. When
-timmattison/keyboards#7 merged, the last check also covered the swipes. They are off now. See
+Lock-Free-Labs/keyboards#7 merged, the last check also covered the swipes. They are off now. See
 [The swipes are off](#the-swipes-are-off).
 
 If the right encoder scrolls too little, set `ZMK_POINTING_DEFAULT_SCRL_VAL` to
@@ -2204,10 +2216,10 @@ macOS. One unit each detent is the minimum, so the keymap cannot scroll less. A
 change of either value needs a flash of the right half only.
 
 One divisor sets both the Google Maps zoom and the page scroll. Set it for the
-zoom only, because that zoom is the goal of timmattison/keyboards#7. The
+zoom only, because that zoom is the goal of Lock-Free-Labs/keyboards#7. The
 divisor is the last number of `zip_scroll_scaler` in
 `config/tps43-listener.dtsi`. Keep the multiplier at 1. Divisor 1 zooms too
-fast, because that is the defect of timmattison/keyboards#7.
+fast, because that is the defect of Lock-Free-Labs/keyboards#7.
 
 1. Do the scroll tests. Write down the divisor on the board. Write down if
    Google Maps zooms too fast, too slowly, or at a usable speed.
@@ -2222,7 +2234,7 @@ fast, because that is the defect of timmattison/keyboards#7.
 5. Write the last divisor and the reason in these places:
    - The comment of `tps43_listener` in `config/tps43-listener.dtsi`.
    - [The scroll speed](#the-scroll-speed).
-   - The row of timmattison/keyboards#7 in
+   - The row of Lock-Free-Labs/keyboards#7 in
      [The history of the decisions](#the-history-of-the-decisions).
 
 If a page then scrolls too slowly, do not change the divisor. Increase the
@@ -2232,7 +2244,7 @@ setting on the board. If Google Maps then zooms too fast, or the right encoder
 scrolls too much, set the earlier speed again. Then accept the slower page
 scroll.
 
-After timmattison/keyboards#14 turns the swipes on again: if a swipe does
+After Lock-Free-Labs/keyboards#14 turns the swipes on again: if a swipe does
 nothing, open System Settings > Keyboard > Keyboard Shortcuts >
 Mission Control. Turn on "Mission Control", "Application windows", "Move left a
 space", and "Move right a space". If the Space moves in the wrong direction,
@@ -2266,7 +2278,7 @@ The script maps the Shift home row keys of the `.vil` (`LSFT_T` and `RSFT_T`)
 to `hsl` and `hsr`, and the other home row keys to `hml` and `hmr`. It reads
 `PERMISSIVE_HOLD_SHIFT_ONLY` from the `config.h` of the wired keymap with the C
 preprocessor. With that flag, only the Shift nodes need `balanced`. Issue
-timmattison/keyboards#35 made that change in the script, and the same split in
+Lock-Free-Labs/keyboards#35 made that change in the script, and the same split in
 this repository. The check of `main` passes only when the script and this
 keymap both hold the split.
 
@@ -2280,6 +2292,93 @@ same. Run the check after each change of `config/sofle.keymap`.
 CAUTION: A GREEN CHECK MEANS THAT THE FILES AGREE, NOT THE KEYBOARD IN MY HANDS.
 IT KNOWS NOTHING ABOUT THE FIRMWARE ON EACH HALF, A SAVED STUDIO CHANGE, OR THE
 TRACKPAD.
+
+## Procedure: pair when macOS shows no Connect button
+
+Do this procedure when System Settings > Bluetooth shows `SofleWireless` with no
+Connect button. On 2026-11-28, macOS 27.2 showed the keyboard in that state. The
+keyboard had no bond, and it advertised as a connectable keyboard. "Forget This
+Device" on the Mac, `BT_CLR` on the keyboard, a restart of `bluetoothd`, and a
+flash of `settings_reset` to both halves did not help. `scripts/pair.ts` paired
+the keyboard in 4 seconds.
+
+1. Turn on both halves. Hold `NAV`, then hold the right inner thumb key, to
+   reach `ADJ`. Press the `BT_SEL` key of the profile for this Mac. If that
+   profile holds the bond of a different computer, press `BT_CLR`.
+2. In a terminal of this Mac, in the checkout, run:
+
+   ```sh
+   ./scripts/pair.ts sofle
+   ```
+
+   The first run compiles the program, and that takes some seconds.
+3. Terminal opens a window and runs the program. On the first run only, macOS
+   asks for the Bluetooth permission of Terminal. Click "Allow".
+4. macOS asks to pair `SofleWireless`. Click "Connect".
+5. Read the log that the tool prints. The tool waits at most 150 seconds for
+   the last line of the log, and it exits with the code of the program:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The encrypted read worked. The Mac and the keyboard are paired. |
+| 1 | The tool failed: the usage, the compile, `open`, or no last log line in 150 s. |
+| 2 | The keyboard connected, but the connection, the service discovery, or the Studio service failed. |
+| 3 | No Bluetooth permission, or Bluetooth is off. |
+| 4 | No pairing in 120 s. The message tells if the program found the keyboard. |
+
+A code of the program that the table does not give also gives exit code 1, and
+the message names that code. After exit code 1 for the bound of 150 seconds,
+the log stays in its directory, and the message gives its path.
+
+When the Mac already holds a bond, the read works with no dialog, and the tool
+exits 0. Thus a second run does no harm.
+
+`./scripts/pair.ts sofle --here` runs the program in the current terminal, with
+no Terminal window. Use it only in a terminal app that has the Bluetooth
+permission. Under Zellij, macOS refuses the permission with no prompt, and the
+program exits 3.
+
+The Bluetooth permission of Terminal stays after the pairing. To remove it, open
+System Settings > Privacy & Security > Bluetooth, and turn off Terminal.
+
+### How the tool pairs
+
+The program `scripts/pair/pair-ble.swift` connects to the keyboard with
+CoreBluetooth. It reads the RPC value
+`00000001-0196-6107-c967-c5cfb1c2482a` of the ZMK Studio service
+`00000000-0196-6107-c967-c5cfb1c2482a`. That value has
+`BT_GATT_PERM_READ_ENCRYPT` (`app/src/studio/gatt_rpc_transport.c` of ZMK
+`128d801`). Thus macOS must pair to read it, and it shows its "Just Works"
+pairing dialog. The read changes nothing on the keyboard. The program also reads
+the Battery Level value `2A19` of the Battery Service `180F`, and it prints the
+level. That read needs no encryption. The program writes nothing to the keyboard,
+and it reads no other value.
+
+`config/sofle.conf` turns on `CONFIG_ZMK_STUDIO`, and
+`CONFIG_ZMK_STUDIO_TRANSPORT_BLE` is `y` by default when `ZMK_BLE` is on. Thus
+the central half holds the Studio service over Bluetooth. A firmware with no
+Studio service gives exit code 2. The pairing needs no change of the firmware.
+
+macOS gives the Bluetooth permission (TCC) to the app that is responsible for a
+process. Under Zellij, no app with a window is responsible, because the parent
+of the Zellij server is `launchd`. CoreBluetooth then gives `.unauthorized`, and
+macOS shows no prompt. Thus the tool writes a `.command` file and runs
+`open -a Terminal` on it. Terminal is then the responsible app, and macOS asks
+one time for the permission of Terminal. The `.command` file copies the output
+of the program to a log with `tee`, and the last line of the log is
+`exit code <N>`.
+
+The tool reads the Bluetooth name from `CONFIG_ZMK_KEYBOARD_NAME` in
+`config/sofle.conf`. It compiles the program into a directory under the
+temporary directory of the OS, and the SHA-256 of `pair-ble.swift` and
+`Info.plist` is in the name of that directory. Thus it compiles again only after
+a change of one of the two files. The compile embeds `Info.plist` in the
+program, because macOS stops a program that uses Bluetooth with no
+`NSBluetoothAlwaysUsageDescription`.
+
+`./scripts/pair.ts --self-test` runs the tests of the tool. They need no radio
+and no Mac. The `tool-test` job of `.github/workflows/build.yml` runs them, and
+the `pair-compile` job compiles the program on macOS.
 
 ## Procedure: change the keymap with ZMK Studio
 
@@ -2302,26 +2401,27 @@ the firmware applies again. The ZMK Studio docs and `zmk_keymap_reset_settings` 
 
 ## The history of the decisions
 
-The commit messages and the issues of timmattison/keyboards are the record.
+The commit messages and the issues of Lock-Free-Labs/keyboards are the record.
 
 | Source | Decision |
 | --- | --- |
 | `2d3502e` | The last vendor commit. It sets RDY to D4. This port starts here. |
-| The port, timmattison/keyboards#4 | Replace the vendor keymap with the wired Sofle keymap, take `ADJ` from the Corne, and remove the vendor combos. Remove the nice!view shields. Send macOS shortcuts from the trackpad gestures, with the Mission Control and Spaces shortcuts on the swipes. Name the keyboard `SofleWireless`. Pin the two driver modules. |
-| The move to ZMK `main`, timmattison/keyboards#9 | Move from ZMK `v0.3` to `main`, pinned at `5b51501`, to get zmkfirmware/zmk#3110. That fix stops the freeze of the right half that timmattison/keyboards#8 describes. Use the board `nice_nano@2.0.0//zmk`, and keep both driver modules and the keymap. Flash both halves, the left half first. The result of the freeze test is in [The result of the freeze test](#the-result-of-the-freeze-test). |
-| The scroll speed, timmattison/keyboards#7 | Divide the trackpad scroll by 8 on the left half, with `zip_scroll_scaler`. 8 passed the scroll tests on 2026-10-02, on the firmware of run 37012990402. That build is ZMK `v0.3` from before the move to ZMK `main`. The board tests on a `5b51501` build are not done yet. Keep `scroll-sensitivity` at 100 on the right half. Stop `INPUT_BTN_TOUCH` before the listener, because ZMK main presses the left button for it. |
-| The one-finger swipe, timmattison/keyboards#14 | Remove `swipes` from `config/sofle_right.overlay`, because a fast one-finger flick of the cursor opened Mission Control. Keep the swipe keys of `tps43-listener.dtsi` for the three-finger swipes of timmattison/keyboards#14. Add devicetree cases to `scripts/firmware-test.ts`, and add `tests/tps43-gestures`. Flash the right half. |
-| The central half, timmattison/keyboards#15 | Make the right half the central half, so that the trackpad events go to the computer directly and never use the link between the halves. A USB log showed that link stall at random, and the split queue of the right half discarded 7.1% of the trackpad events (timmattison/keyboards#8). Close #8, because the driver read the trackpad on time. Test the role of each half with build cases that read `zephyr/.config`. Erase every pairing one time, with `settings_reset` on both halves. |
-| The 1M PHY, timmattison/keyboards#20 | Turn off the 2M PHY on both halves with `CONFIG_BT_CTLR_PHY_2M=n`. The change gives about 3 dB more margin on the link between the halves. A leg between the halves delayed the keys of the left half, and they came out after the keys of the right half. Name the PHY, not `CONFIG_ZMK_BLE_EXPERIMENTAL_CONN`. Test each half with a build case that reads `zephyr/.config`. Flash both halves, the right half first, with no `settings_reset`. |
-| The keymap image, timmattison/keyboards#18 | Show the keymap of a firmware with `scripts/keymap-image.ts`. Find the commit through `MANIFEST.md`, because a `.uf2` file holds no readable keymap and no commit. Draw with keymap-drawer `0.23.0` through `uvx`, with the label map `keymap-drawer.yaml`, in light mode. When two commits give the same file, accept the match only if their keymaps are the same. |
-| The home row mods, timmattison/keyboards#10 and #11 | Remove the idle rule from each home row key, so that "why?" and the `L`+`;` chord work directly after a letter. Use the `balanced` flavor, with the keys of the other hand and the thumbs as trigger positions, and `hold-trigger-on-release`. Move the ZMK pin to the fork timmattison/zmk, whose fix counts only the release of a key that went down after the home row key. Replace `hm` with `hml` and `hmr`, and move them into `config/homerow-mods.dtsi`. Test the timing with `tests/hrm-*`, which run the real ZMK hold-tap code. Make the same change on the wireless Corne. Flash both halves, the right half first, because the ZMK pin moves. |
-| The flash log, timmattison/keyboards#24 | Flash each half with `scripts/flash.ts`. The copy and the record are one step, thus no flash leaves no record. Record each flash as one row at the end of `firmware/sofle/flash-log.md`. The row gives the SHA-256 of the file, because that value names the file exactly. Compare the file with `MANIFEST.md` before the copy, and write the row only after the drive closes. A person names the half, because both halves open a drive with the same name. Each checkout keeps its own log, and a flash records its row on the branch of its checkout. `--status` gives a warning when a different worktree holds a newer row of a half. It also gives a warning when that row is a different row and the times cannot order it, for example a date only and a full time on the same day. The parser refuses rows of a half that stand out of time order. `--status` gives a warning when the halves run different ZMK pins. The tool never moves `firmware/sofle/last-known-good`, and it never commits the log. |
-| The split home row mods, timmattison/keyboards#35 | A fast "smile" typed Alt+M, because `balanced` gave Alt when `M` went down and came up under `S`. Give Control, Alt, and GUI (`hml` and `hmr`) the `tap-preferred` flavor, so that they give their modifier only after the 200 ms tapping term. Move Shift to `hsl` and `hsr`, and keep them `balanced`, so that "why?" and a fast "!" still work. Add no idle rule. Make the same change on the wireless Corne, and give Permissive Hold to the Shift keys only on the wired Sofle. Flash the right half only. |
-| The flash of both halves, timmattison/keyboards#28 | Add `./scripts/flash.ts both`. It flashes the left half, then the right half, with the files of one build, and it never waits for a key press, because a person cannot type while a half is in its bootloader. The left half is first, because the right half is the central half and still types during the flash of the left half. Do every check for both halves before the first copy, so a fault in the right file cannot leave the halves on two builds. After a stop that follows the copy to the left half, keep the row of the left half when the tool wrote it. If the left half took its file, or part of it, tell which half runs the build, and give the command that finishes the work. If the drive of the left half does not close, no half changed, thus give only the message of the stop. Refuse `--settings-reset` and `--already-flashed` with `both`. Show each wait at the time of the wait: the drive, the half, the reset button, and the bound, then the seconds that remain each 10 seconds, then the wait for the drive to close. |
-| The read-back, timmattison/keyboards#27 | Prove the firmware of a half from the bytes on the chip, not from the log. `./scripts/flash.ts --identify` reads `CURRENT.UF2` from the bootloader drive, and it compares the payload of each image of each build in `firmware/sofle/` address by address, over the addresses that the image covers. It names every directory that matches, because different builds often hold the same bytes. It fails closed: a block that does not parse, or an image that the read-back does not cover when nothing matches, stops it. It keeps the read-back in memory only, because the read-back holds the first page of the settings. It never adds a row and never writes to the drive. It reads through a child `cat` with a bound of 30 seconds, because a read in the thread pool of Node also blocks the exit of the process. |
-| One `flash.ts` for both wireless keyboards, timmattison/keyboards#38 | Flash the Corne and the Sofle with one `scripts/flash.ts`. Each command names the keyboard, `corne` or `sofle`, and the tool picks no keyboard, because a default keyboard is how a half gets the firmware of the other keyboard. Each keyboard has its own `firmware/<keyboard>/`, flash log, and links, and git tracks both directories. `both` flashes the peripheral half first and the central half last: left, then right on the Sofle, and right, then left on the Corne. Each half of both keyboards shows the same `NICENANO` drive and board ID, thus the tool reads `CURRENT.UF2` before each copy, and it stops when the half runs a left or a right image of a build of the other keyboard. `--identify` compares the half with the builds of both keyboards. |
-| The reset pin of the trackpad, timmattison/keyboards#48 | The right half needed a charge each day or each second day, and the drain was larger with the power switch on overnight. Deep sleep worked. In deep sleep, ZMK turns off VCC, but the reset pin of the TPS43 stayed a push-pull output at 3.3 V into the unpowered chip. Give `rst-gpios` the flag `GPIO_OPEN_DRAIN`, because NRST has a permanent pull-up. Let a devicetree case name one cell of a phandle array, `name[index].cell`, and add `tests/tps43-reset-open-drain`. Keep `idle-sleep` off, because with it the trackpad does not respond until a key push after 30 seconds with no activity. Flash the right half only. Measure the result with [the sleep drain test](#procedure-the-sleep-drain-test). |
-| The result of the open-drain reset pin, timmattison/keyboards#49 | After the flash of 2026-11-22, the trackpad started after a power cycle and after a wake from deep sleep. On 2026-11-24, the right half still had charge after 2 to 3 days with the power switch on, and before the flash it needed a charge each day or each second day. Record that result in use in place of a night of the sleep drain test. Keep the procedure of the test for a later drain. |
+| The port, Lock-Free-Labs/keyboards#4 | Replace the vendor keymap with the wired Sofle keymap, take `ADJ` from the Corne, and remove the vendor combos. Remove the nice!view shields. Send macOS shortcuts from the trackpad gestures, with the Mission Control and Spaces shortcuts on the swipes. Name the keyboard `SofleWireless`. Pin the two driver modules. |
+| The move to ZMK `main`, Lock-Free-Labs/keyboards#9 | Move from ZMK `v0.3` to `main`, pinned at `5b51501`, to get zmkfirmware/zmk#3110. That fix stops the freeze of the right half that Lock-Free-Labs/keyboards#8 describes. Use the board `nice_nano@2.0.0//zmk`, and keep both driver modules and the keymap. Flash both halves, the left half first. The result of the freeze test is in [The result of the freeze test](#the-result-of-the-freeze-test). |
+| The scroll speed, Lock-Free-Labs/keyboards#7 | Divide the trackpad scroll by 8 on the left half, with `zip_scroll_scaler`. 8 passed the scroll tests on 2026-10-02, on the firmware of run 37012990402. That build is ZMK `v0.3` from before the move to ZMK `main`. The board tests on a `5b51501` build are not done yet. Keep `scroll-sensitivity` at 100 on the right half. Stop `INPUT_BTN_TOUCH` before the listener, because ZMK main presses the left button for it. |
+| The one-finger swipe, Lock-Free-Labs/keyboards#14 | Remove `swipes` from `config/sofle_right.overlay`, because a fast one-finger flick of the cursor opened Mission Control. Keep the swipe keys of `tps43-listener.dtsi` for the three-finger swipes of Lock-Free-Labs/keyboards#14. Add devicetree cases to `scripts/firmware-test.ts`, and add `tests/tps43-gestures`. Flash the right half. |
+| The central half, Lock-Free-Labs/keyboards#15 | Make the right half the central half, so that the trackpad events go to the computer directly and never use the link between the halves. A USB log showed that link stall at random, and the split queue of the right half discarded 7.1% of the trackpad events (Lock-Free-Labs/keyboards#8). Close #8, because the driver read the trackpad on time. Test the role of each half with build cases that read `zephyr/.config`. Erase every pairing one time, with `settings_reset` on both halves. |
+| The 1M PHY, Lock-Free-Labs/keyboards#20 | Turn off the 2M PHY on both halves with `CONFIG_BT_CTLR_PHY_2M=n`. The change gives about 3 dB more margin on the link between the halves. A leg between the halves delayed the keys of the left half, and they came out after the keys of the right half. Name the PHY, not `CONFIG_ZMK_BLE_EXPERIMENTAL_CONN`. Test each half with a build case that reads `zephyr/.config`. Flash both halves, the right half first, with no `settings_reset`. |
+| The keymap image, Lock-Free-Labs/keyboards#18 | Show the keymap of a firmware with `scripts/keymap-image.ts`. Find the commit through `MANIFEST.md`, because a `.uf2` file holds no readable keymap and no commit. Draw with keymap-drawer `0.23.0` through `uvx`, with the label map `keymap-drawer.yaml`, in light mode. When two commits give the same file, accept the match only if their keymaps are the same. |
+| The home row mods, Lock-Free-Labs/keyboards#10 and #11 | Remove the idle rule from each home row key, so that "why?" and the `L`+`;` chord work directly after a letter. Use the `balanced` flavor, with the keys of the other hand and the thumbs as trigger positions, and `hold-trigger-on-release`. Move the ZMK pin to the fork timmattison/zmk, whose fix counts only the release of a key that went down after the home row key. Replace `hm` with `hml` and `hmr`, and move them into `config/homerow-mods.dtsi`. Test the timing with `tests/hrm-*`, which run the real ZMK hold-tap code. Make the same change on the wireless Corne. Flash both halves, the right half first, because the ZMK pin moves. |
+| The flash log, Lock-Free-Labs/keyboards#24 | Flash each half with `scripts/flash.ts`. The copy and the record are one step, thus no flash leaves no record. Record each flash as one row at the end of `firmware/sofle/flash-log.md`. The row gives the SHA-256 of the file, because that value names the file exactly. Compare the file with `MANIFEST.md` before the copy, and write the row only after the drive closes. A person names the half, because both halves open a drive with the same name. Each checkout keeps its own log, and a flash records its row on the branch of its checkout. `--status` gives a warning when a different worktree holds a newer row of a half. It also gives a warning when that row is a different row and the times cannot order it, for example a date only and a full time on the same day. The parser refuses rows of a half that stand out of time order. `--status` gives a warning when the halves run different ZMK pins. The tool never moves `firmware/sofle/last-known-good`, and it never commits the log. |
+| The split home row mods, Lock-Free-Labs/keyboards#35 | A fast "smile" typed Alt+M, because `balanced` gave Alt when `M` went down and came up under `S`. Give Control, Alt, and GUI (`hml` and `hmr`) the `tap-preferred` flavor, so that they give their modifier only after the 200 ms tapping term. Move Shift to `hsl` and `hsr`, and keep them `balanced`, so that "why?" and a fast "!" still work. Add no idle rule. Make the same change on the wireless Corne, and give Permissive Hold to the Shift keys only on the wired Sofle. Flash the right half only. |
+| The flash of both halves, Lock-Free-Labs/keyboards#28 | Add `./scripts/flash.ts both`. It flashes the left half, then the right half, with the files of one build, and it never waits for a key press, because a person cannot type while a half is in its bootloader. The left half is first, because the right half is the central half and still types during the flash of the left half. Do every check for both halves before the first copy, so a fault in the right file cannot leave the halves on two builds. After a stop that follows the copy to the left half, keep the row of the left half when the tool wrote it. If the left half took its file, or part of it, tell which half runs the build, and give the command that finishes the work. If the drive of the left half does not close, no half changed, thus give only the message of the stop. Refuse `--settings-reset` and `--already-flashed` with `both`. Show each wait at the time of the wait: the drive, the half, the reset button, and the bound, then the seconds that remain each 10 seconds, then the wait for the drive to close. |
+| The read-back, Lock-Free-Labs/keyboards#27 | Prove the firmware of a half from the bytes on the chip, not from the log. `./scripts/flash.ts --identify` reads `CURRENT.UF2` from the bootloader drive, and it compares the payload of each image of each build in `firmware/sofle/` address by address, over the addresses that the image covers. It names every directory that matches, because different builds often hold the same bytes. It fails closed: a block that does not parse, or an image that the read-back does not cover when nothing matches, stops it. It keeps the read-back in memory only, because the read-back holds the first page of the settings. It never adds a row and never writes to the drive. It reads through a child `cat` with a bound of 30 seconds, because a read in the thread pool of Node also blocks the exit of the process. |
+| One `flash.ts` for both wireless keyboards, Lock-Free-Labs/keyboards#38 | Flash the Corne and the Sofle with one `scripts/flash.ts`. Each command names the keyboard, `corne` or `sofle`, and the tool picks no keyboard, because a default keyboard is how a half gets the firmware of the other keyboard. Each keyboard has its own `firmware/<keyboard>/`, flash log, and links, and git tracks both directories. `both` flashes the peripheral half first and the central half last: left, then right on the Sofle, and right, then left on the Corne. Each half of both keyboards shows the same `NICENANO` drive and board ID, thus the tool reads `CURRENT.UF2` before each copy, and it stops when the half runs a left or a right image of a build of the other keyboard. `--identify` compares the half with the builds of both keyboards. |
+| The reset pin of the trackpad, Lock-Free-Labs/keyboards#48 | The right half needed a charge each day or each second day, and the drain was larger with the power switch on overnight. Deep sleep worked. In deep sleep, ZMK turns off VCC, but the reset pin of the TPS43 stayed a push-pull output at 3.3 V into the unpowered chip. Give `rst-gpios` the flag `GPIO_OPEN_DRAIN`, because NRST has a permanent pull-up. Let a devicetree case name one cell of a phandle array, `name[index].cell`, and add `tests/tps43-reset-open-drain`. Keep `idle-sleep` off, because with it the trackpad does not respond until a key push after 30 seconds with no activity. Flash the right half only. Measure the result with [the sleep drain test](#procedure-the-sleep-drain-test). |
+| The result of the open-drain reset pin, Lock-Free-Labs/keyboards#49 | After the flash of 2026-11-22, the trackpad started after a power cycle and after a wake from deep sleep. On 2026-11-24, the right half still had charge after 2 to 3 days with the power switch on, and before the flash it needed a charge each day or each second day. Record that result in use in place of a night of the sleep drain test. Keep the procedure of the test for a later drain. |
+| The pair tool, Lock-Free-Labs/keyboards#57 | macOS 27.2 showed `SofleWireless` with no Connect button, and no step on the Mac or on the keyboard helped. Pair with `scripts/pair.ts`: a CoreBluetooth program reads the encrypted Studio RPC value, and macOS must pair to read it. The program writes nothing to the keyboard. Run the program in a Terminal window through a `.command` file, because under Zellij macOS refuses the Bluetooth permission with no prompt. Read the Bluetooth name from `config/<keyboard>.conf`, and serve the Corne with the same tool. Do not use `noble`, because it needs a native build and gets the same refusal. Do not use `blueutil --pair`, because IOBluetooth pairs only Bluetooth Classic devices. No flash. |
 
 Each change merges into `main` as one commit, so this table names the issue of
 each change and no commit of its branch. `git log --oneline 2d3502e..main`

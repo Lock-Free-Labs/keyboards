@@ -3,8 +3,8 @@
  *
  * The L press comes 80 ms after the T press, and the ; press 20 ms after L.
  * Both keys stay down for longer than the tapping term, so the keyboard must
- * send right Alt and right Control, and no letter. Control+Alt starts the
- * dictation software (timmattison/keyboards#10).
+ * send left Alt and right Control, and no letter. Control+Alt starts the
+ * dictation software (Lock-Free-Labs/keyboards#10).
  *
  * An idle rule of 180 ms failed this test. L came less than 180 ms after the
  * T, so L was a tap at once. Its "l" started the 180 ms again, so ; was a tap

@@ -1,0 +1,26 @@
+/*
+ * Alt held for the tapping term gives left Alt, also with a tap that comes
+ * sooner.
+ *
+ * Press L, tap E on the other hand 40 ms later, then hold L until 250 ms after
+ * its press. The keyboard must send left Alt+E. The tap of E comes before the
+ * 200 ms tapping term, and L stays down past it.
+ *
+ * L sends left Alt, not right Alt. macOS gives the same special characters to
+ * both Option keys, but WezTerm sends Alt for the left Option key only. With
+ * right Alt, L+X typed "≈" in WezTerm, not Alt+X (issue
+ * Lock-Free-Labs/keyboards#45).
+ */
+
+#include "../hrm-keymap.dtsi"
+
+&kscan {
+    events = <
+        HRM_PRESS(POS_L, 40)
+        /* Tap E, on the other hand, while L is down. */
+        HRM_PRESS(POS_E, 30)
+        HRM_RELEASE(POS_E, 180)
+        /* Release L, 250 ms after its press. */
+        HRM_RELEASE(POS_L, 300)
+    >;
+};
