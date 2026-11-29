@@ -782,8 +782,13 @@ reset at start still works: the pin pulls NRST low for 10 ms, and the pull-up
 gives the high level. In deep sleep, the pin drives no high level, so no
 current flows into the chip.
 
-I did not measure the current before or after the change. Do
-[the sleep drain test](#procedure-the-sleep-drain-test) to find the result.
+I did not measure the current before or after the change. The right half got
+the open-drain firmware on 2026-11-22 (build `2026-11-22-b17b378` in
+`firmware/sofle/flash-log.md`). On 2026-11-24, it still had charge after 2 to
+3 days of use with the power switch on. Before the change, it needed a charge
+each day or each second day. See
+[The result of the sleep drain test](#the-result-of-the-sleep-drain-test) for
+the limits of this result.
 
 The change does not change the current during use. `idle-sleep` is not set,
 so the trackpad stays on in the ZMK idle state, after 30 seconds, and it
@@ -1131,7 +1136,7 @@ kinds of case, with no flash:
 
 | Kind | Marker file | What it tests |
 | --- | --- | --- |
-| Snapshot case | `native_sim.keymap` | The real listener chain of the trackpad, or the real home row mods. ZMK builds the firmware code for the `native_sim` board, feeds mock events to `config/tps43-listener.dtsi` or `config/homerow-mods.dtsi`, and compares the log with a saved snapshot. |
+| Snapshot case | `native_sim.keymap` | The real listener chain of the trackpad, the real home row mods, or the layers of a real keymap. ZMK builds the firmware code for the `native_sim` board, feeds mock events to `config/tps43-listener.dtsi`, `config/homerow-mods.dtsi`, or `config/corne.keymap`, and compares the log with a saved snapshot. |
 | Devicetree case | `devicetree.json` | The trackpad settings that the driver of the right half compiles in. The script configures the real build of one shield, as GitHub Actions does, and stops after CMake. It then compares the properties of one node in the generated devicetree header with the values in the file. |
 | Build case | `build-case.json` | The Kconfig values of one half. The script configures the shield with the real ZMK build (`west build --cmake-only`), with the board and the snippet that `build.yaml` gives it. It then compares `zephyr/.config` with the expected values. |
 
@@ -1377,6 +1382,35 @@ shows the drain.
 | Not done yet | The push-pull reset pin, before the flash | Not done yet | Not done yet | Not done yet | Not done yet. Do the test before the flash. |
 
 Add a row for each test. Keep the old rows.
+
+Nobody did a night of this test. Issue timmattison/keyboards#49 records the
+result in use in place of it:
+
+- The right half got the open-drain firmware on 2026-11-22, build
+  `2026-11-22-b17b378`. On 2026-11-24, both halves got the same build again,
+  as `firmware/sofle/flash-log.md` shows, so that flash changed no code. The
+  images of the two halves of build `2026-11-22-86c4dab` are the same as the
+  images of `2026-11-22-b17b378`.
+- On 2026-11-24, the right half still had charge after 2 to 3 days of use with
+  the power switch on. Before the flash, it needed a charge each day or each
+  second day.
+- After the flash, the trackpad started after a power cycle and after a wake
+  from deep sleep.
+
+The verdict is that the drain decreased. The result has three limits:
+
+- The run did not continue until the battery was empty, so the time on one
+  charge is not known.
+- Each flash needs a USB cable, and the cable charges the battery. The flashes
+  of 2026-11-24 thus gave the battery some charge during the run. The flash log
+  does not show how long the cable stayed in.
+- The flash log limits the time on the open-drain build with no cable. The
+  right half got that build at 2026-11-22T15:27:59Z. The next cable came with
+  the flash at 2026-11-24T13:04:48Z. The time between the two flashes is less
+  than 1 day 22 hours. That time is inside the old range of a charge each
+  second day.
+
+If the right half again needs a charge each day, do the sleep drain test.
 
 ## Which method reaches which half
 
@@ -2114,15 +2148,16 @@ Compare each key with the wired Sofle.
 - [ ] Flick one finger fast across the trackpad, 20 times in each direction.
       Only the cursor moves. Mission Control, the application windows, and the
       Spaces do not change.
-- [ ] After the open-drain reset pin: set the power switch of the right half
+- [x] After the open-drain reset pin: set the power switch of the right half
       off, and then on. Do not connect a USB cable. The trackpad moves the
       cursor. Thus the reset at start still works.
-- [ ] After the open-drain reset pin: do not touch the keyboard for 20 minutes,
+- [x] After the open-drain reset pin: do not touch the keyboard for 20 minutes,
       with no USB cable. Push a key, and wait until the keyboard connects. The
       trackpad moves the cursor. Thus the trackpad starts after deep sleep.
 - [ ] After the open-drain reset pin: do
       [the sleep drain test](#procedure-the-sleep-drain-test), and add a row to
-      its result table.
+      its result table. Nobody did this test. The result in use replaces it.
+      See [The result of the sleep drain test](#the-result-of-the-sleep-drain-test).
 - [ ] After a change of the home row mods, do these home row checks in a
       text editor, with Karabiner-EventViewer open to see the modifiers. Stop
       the dictation software first.
@@ -2284,6 +2319,7 @@ The commit messages and the issues of timmattison/keyboards are the record.
 | The read-back, timmattison/keyboards#27 | Prove the firmware of a half from the bytes on the chip, not from the log. `./scripts/flash.ts --identify` reads `CURRENT.UF2` from the bootloader drive, and it compares the payload of each image of each build in `firmware/sofle/` address by address, over the addresses that the image covers. It names every directory that matches, because different builds often hold the same bytes. It fails closed: a block that does not parse, or an image that the read-back does not cover when nothing matches, stops it. It keeps the read-back in memory only, because the read-back holds the first page of the settings. It never adds a row and never writes to the drive. It reads through a child `cat` with a bound of 30 seconds, because a read in the thread pool of Node also blocks the exit of the process. |
 | One `flash.ts` for both wireless keyboards, timmattison/keyboards#38 | Flash the Corne and the Sofle with one `scripts/flash.ts`. Each command names the keyboard, `corne` or `sofle`, and the tool picks no keyboard, because a default keyboard is how a half gets the firmware of the other keyboard. Each keyboard has its own `firmware/<keyboard>/`, flash log, and links, and git tracks both directories. `both` flashes the peripheral half first and the central half last: left, then right on the Sofle, and right, then left on the Corne. Each half of both keyboards shows the same `NICENANO` drive and board ID, thus the tool reads `CURRENT.UF2` before each copy, and it stops when the half runs a left or a right image of a build of the other keyboard. `--identify` compares the half with the builds of both keyboards. |
 | The reset pin of the trackpad, timmattison/keyboards#48 | The right half needed a charge each day or each second day, and the drain was larger with the power switch on overnight. Deep sleep worked. In deep sleep, ZMK turns off VCC, but the reset pin of the TPS43 stayed a push-pull output at 3.3 V into the unpowered chip. Give `rst-gpios` the flag `GPIO_OPEN_DRAIN`, because NRST has a permanent pull-up. Let a devicetree case name one cell of a phandle array, `name[index].cell`, and add `tests/tps43-reset-open-drain`. Keep `idle-sleep` off, because with it the trackpad does not respond until a key push after 30 seconds with no activity. Flash the right half only. Measure the result with [the sleep drain test](#procedure-the-sleep-drain-test). |
+| The result of the open-drain reset pin, timmattison/keyboards#49 | After the flash of 2026-11-22, the trackpad started after a power cycle and after a wake from deep sleep. On 2026-11-24, the right half still had charge after 2 to 3 days with the power switch on, and before the flash it needed a charge each day or each second day. Record that result in use in place of a night of the sleep drain test. Keep the procedure of the test for a later drain. |
 
 Each change merges into `main` as one commit, so this table names the issue of
 each change and no commit of its branch. `git log --oneline 2d3502e..main`

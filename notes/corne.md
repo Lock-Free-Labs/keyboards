@@ -150,7 +150,20 @@ The thumb keys on the base layer, from left to right:
 - To reach `ADJ`, hold `NAV`, then hold the right inner thumb key.
 - To reach `EXTRA`, hold `SYM`, then hold the left inner thumb key.
 
-A conditional layer also turns on `ADJ` when `NAV` and `SYM` are both on.
+No key holds `&mo 3`. The conditional layer `l3` turns on `ADJ` when `NAV` and
+`SYM` are both on. The right inner thumb key is `&trans` on `NAV`, so it falls
+through to `&mo 2` on `DEF`, and `SYM` comes on beside `NAV`. The gesture and
+the route are the same as on the wireless Sofle.
+
+A `&mo 3` key on `NAV` gives no `ADJ`. ZMK turns `ADJ` on, and then the
+conditional layer turns it off again at once, because `SYM` is off. Until
+timmattison/keyboards#34, the right inner thumb key of `NAV` held `&mo 3`, and
+no key reached `ADJ`.
+
+CAUTION: THE CONDITIONAL LAYER IS THE ONLY ROUTE TO `ADJ` AND THE BLUETOOTH KEYS.
+IF YOU REMOVE IT, NO KEY REACHES THEM. A KEY AT THE RIGHT INNER THUMB OF `NAV`
+THAT DOES NOT TURN ON `SYM` ALSO REMOVES THE ROUTE. THE PARITY CHECK FAILS WHEN
+NO ROUTE REACHES `ADJ`.
 
 ### Home row mods
 
@@ -218,19 +231,24 @@ against the keymap of the wireless Sofle.
 
 ### What this keymap keeps that the Sofle does not have
 
-The Sofle holds `KC_TRNS` at 21 shared positions where this keymap holds a real
-key. I kept all 21. Two of them carry the only route to a layer:
+The Sofle holds `KC_TRNS` at 20 shared positions where this keymap holds a real
+key. I kept all 20. One of them carries the only route to a layer:
 
 | Position | Binding | Reason |
 | --- | --- | --- |
-| `NAV`, right inner thumb | `&mo 3` | The only route to `ADJ` and the Bluetooth keys |
 | `SYM`, left inner thumb | `&mo 4` | The only route to `EXTRA` |
 
 The other 19 are the `SYM` layer content that the Sofle leaves empty: the
 shifted number row, the left hand arrows, `LSFT`, `` ` ``, `~`, `\`, and `|`.
 
-CAUTION: A LITERAL COPY OF THE SOFLE KEYMAP ERASES `&mo 3` AND `&mo 4`.
-THAT LEAVES NO KEY THAT REACHES THE BLUETOOTH PROFILE KEYS.
+The right inner thumb of `NAV` is `&trans` on both keyboards. The conditional
+layer `l3` turns on `ADJ`, as
+[How to reach each layer](#how-to-reach-each-layer) tells. Until
+timmattison/keyboards#34, this keymap held `&mo 3` there, which gave no `ADJ`,
+and the count of kept keys was 21.
+
+CAUTION: A LITERAL COPY OF THE SOFLE KEYMAP ERASES `&mo 4`.
+THAT LEAVES NO KEY THAT REACHES THE MOUSE KEYS OF `EXTRA`.
 
 ### What the Sofle holds and this Corne cannot
 
@@ -256,7 +274,8 @@ from the main row sees a difference.
 2. Connect the **left** half to the computer with a USB cable.
 3. Select USB.
 4. Select `CorneWireless` from the list of devices.
-5. Hold `NAV`, then hold the right inner thumb key, to reach the `ADJ` layer.
+5. Hold `NAV`, then hold the right inner thumb key. `NAV` and `SYM` are then
+   both on, and the conditional layer `l3` turns on the `ADJ` layer.
 6. Press the `G` position key to unlock the keyboard.
 
 CAUTION: ZMK STUDIO WRITES THE KEYMAP TO THE KEYBOARD, NOT TO THIS REPOSITORY.
@@ -719,6 +738,14 @@ rules](home-row-mods.md#the-tests-of-the-rules) gives each case and how to add
 one. The cases that test the trackpad and the roles of the halves run on the
 Sofle only.
 
+One more case runs on the Corne only: `tests/corne-nav-then-sym-thumb-gives-adj`.
+It includes `config/corne.keymap` itself, because the test keymap of the home
+row mod cases holds no `SYM` layer, no `ADJ` layer, and no conditional layer.
+It holds the left inner thumb key, then the right inner thumb key, and then it
+taps the `Q` position. It expects `F1` from `ADJ`. A `&mo 3` key at the right
+inner thumb of `NAV` gives `1` from `NAV`, which is the fault of
+timmattison/keyboards#34.
+
 | Command | Result |
 | --- | --- |
 | `./scripts/firmware-test.ts` | Run every test case in Docker |
@@ -759,6 +786,7 @@ The commit messages are the record. The important ones:
 | `7a5cf04` | Match the wired Sofle keymap at every shared key position |
 | `1f1cdb3` | Give each home row key the `balanced` flavor and no idle rule, so that "what?" and a fast "!" give Shift (issues timmattison/keyboards#10 and #11) |
 | issue timmattison/keyboards#35 | Give Control, Alt, and GUI the `tap-preferred` flavor again, and move Shift to `hsl` and `hsr` with `balanced`, because a fast "smile" typed Alt+M on the wireless Sofle |
+| issue timmattison/keyboards#34 | Put `&trans` at the right inner thumb of `NAV`, where `3938193` (2025-10-28) put `&mo 3`. `&mo 3` turned `ADJ` on, and the conditional layer `l3` turned it off again at once, because `SYM` was off. Thus no key reached the Bluetooth keys, `bootloader`, or `studio_unlock`. Now the key falls through to `&mo 2`, and `l3` turns on `ADJ`, as on the wireless Sofle. The parity check now looks for a route to the `ADJ` of the Corne too, and `tests/corne-nav-then-sym-thumb-gives-adj` presses the gesture in the real ZMK. The firmware with the fault cannot reach `bootloader`, so double-tap the reset button of the left half to flash the fix |
 | issue timmattison/keyboards#23 | Show the keymap of a Corne firmware with `scripts/keymap-image.ts corne`. One script and one label map serve both keyboards, and the Sofle is the default. A path names its keyboard through `firmware/<keyboard>/` or its file name, and each manifest must name the files of that keyboard. The mouse keys get the labels of the art. |
 
 ## The upstream of this keyboard
