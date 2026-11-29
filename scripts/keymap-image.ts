@@ -102,6 +102,8 @@ import { parseKconfig, runsAsEntryPoint, YAML_TO_JSON } from "./firmware-test.ts
 import {
   CORNE,
   firmwareDir,
+  FIRMWARE_ROOT,
+  isKeyboard,
   KEYBOARDS,
   LATEST_LINK,
   MANIFEST_FILE,
@@ -399,13 +401,64 @@ export function runChild(command: string, args: readonly string[], options: Chil
 // The lookup
 // ---------------------------------------------------------------------------
 
+/** The rule that tells which keyboard a path names. Each message about a keyboard of a path ends with it. */
+const KEYBOARD_RULE =
+  `A path names its keyboard through a ${FIRMWARE_ROOT}/<keyboard>/ part, ` +
+  `or through a file name that starts with <keyboard>_left or <keyboard>_right. ` +
+  `A path that names no keyboard gets the ${DEFAULT_KEYBOARD}.`;
+
+/**
+ * Tell which keyboard a real path names.
+ *
+ * This function is pure. It reads no file and starts no process.
+ *
+ * Rule A: two parts of the path that follow each other name a keyboard when the
+ * first is `firmware` and the second is the name of a keyboard. `firmwares/corne`
+ * and `firmware/cornea` name nothing.
+ *
+ * Rule B, for a file only: a base name that starts with `<keyboard>_left` or
+ * `<keyboard>_right` names that keyboard. `corne_left.uf2` and
+ * `sofle_right-nice_nano_v2-zmk.uf2` are examples. `settings_reset.uf2` names
+ * nothing. A directory never names a keyboard by its own name.
+ *
+ * @param real The real path.
+ * @param isFile True when the path is a regular file.
+ * @returns The keyboard that the rules name. When no rule names a keyboard,
+ *   the default keyboard.
+ * @throws NoKeymap When the rules name more than one keyboard.
+ */
+export function keyboardOfPath(real: string, isFile: boolean): Keyboard {
+  const parts = real.split(sep);
+  const named = new Set<Keyboard>();
+  parts.forEach((part, index) => {
+    const next = parts[index + 1];
+    if (part === FIRMWARE_ROOT && next !== undefined && isKeyboard(next)) named.add(next);
+  });
+  if (isFile) {
+    const name = basename(real);
+    for (const keyboard of KEYBOARDS) {
+      const { left, right } = filesOf(keyboard);
+      if (name.startsWith(left) || name.startsWith(right)) named.add(keyboard);
+    }
+  }
+  const names = KEYBOARDS.filter((keyboard) => named.has(keyboard));
+  if (names.length > 1) {
+    throw new NoKeymap(
+      `${real} names more than one keyboard: ${names.join(" and ")}. ` +
+        `The script cannot tell the keyboard of the firmware. ${KEYBOARD_RULE}`,
+    );
+  }
+  return names[0] ?? DEFAULT_KEYBOARD;
+}
+
 /**
  * Find the commits whose keymap the firmware holds, and prove each one.
  *
  * The lookup order is in the header of this file. Every route ends in the same
  * check. Each commit must exist, and each commit must hold the keymap of the
  * keyboard (`config/<keyboard>.keymap`). A `latest` target and a `commit` target
- * name their keyboard. A `path` target uses the default keyboard, the Sofle.
+ * name their keyboard. A `path` target names its keyboard through its path
+ * (`keyboardOfPath`). A path that names no keyboard gets the Sofle.
  * When a `.uf2` file matches the manifests of more than one commit, the keymaps
  * of those commits, and the local files that the keymaps include, must be the
  * same. If they differ, the script cannot tell which keymap the file holds, and
@@ -418,7 +471,8 @@ export function runChild(command: string, args: readonly string[], options: Chil
  *   it, and in every path of the target.
  * @returns The full hashes of the commits, the keyboard, and the route that found them.
  * @throws NoKeymap When the input names no keymap that the function can prove.
- *   A `.uf2` file that holds no keymap is one such case.
+ *   A `.uf2` file that holds no keymap is one such case. A path that names more
+ *   than one keyboard is another.
  * @throws Error When the input is not usable: a path that does not exist, a
  *   file that is not a `.uf2` file, or a missing `firmware/<keyboard>/latest`.
  */
@@ -445,7 +499,8 @@ export function findKeymap(target: Target, root: string): Found {
     case "path": {
       const full = resolve(target.path);
       if (!existsSync(full)) throw new Error(`${full} does not exist.`);
-      return fromExistingPath(realpathSync(full), realRoot, DEFAULT_KEYBOARD);
+      const real = realpathSync(full);
+      return fromExistingPath(real, realRoot, keyboardOfPath(real, statSync(real).isFile()));
     }
   }
 }
@@ -2532,7 +2587,7 @@ function testFindCorneKeymap(f: Fixture): void {
   noKeymap(() => find(path(conflict)), /names more than one keyboard: corne and sofle/);
 
   // A path with no keyboard still gives the Sofle.
-  assert.equal(find(path(outsideFile("plain-sofle", "file.uf2", "left 3"))).keyboard, "sofle");
+  assert.equal(find(path(outsideFile("plain-sofle", "file.uf2", "right 3"))).keyboard, "sofle");
   const sofleCopy = join(outsideDir(f, "sofle-copy"), "copy");
   cpSync(f.builds.c3, sofleCopy, { recursive: true });
   assert.equal(find(path(sofleCopy)).keyboard, "sofle");
