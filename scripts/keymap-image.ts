@@ -817,17 +817,31 @@ function sha256OfFile(path: string): string {
  * Read and parse one manifest.
  *
  * @param manifest The path of a `MANIFEST.md`.
+ * @param keyboard The keyboard that the path of the manifest names. Each fact
+ *   of the manifest must name a firmware file of this keyboard.
  * @returns Its facts.
  * @throws NoKeymap When the manifest does not parse. A manifest that fails to
  *   parse can be the one that names the file, so the lookup must not skip it.
+ * @throws NoKeymap When a fact names a file that the keyboard does not have.
+ *   The manifest then belongs to another keyboard. The first such fact is in
+ *   the message.
  */
-function readManifest(manifest: string): Manifest {
+function readManifest(manifest: string, keyboard: Keyboard): Manifest {
+  let parsed: Manifest;
   try {
-    return parseManifest(readFileSync(manifest, "utf8"));
+    parsed = parseManifest(readFileSync(manifest, "utf8"));
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new NoKeymap(`${manifest} does not parse: ${reason}`);
   }
+  const names: readonly string[] = filesOf(keyboard).names;
+  const stranger = parsed.files.find((fact) => !names.includes(fact.name));
+  if (stranger !== undefined) {
+    throw new NoKeymap(
+      `${manifest} names ${stranger.name}${FIRMWARE_SUFFIX}, which is no file of the ${keyboard}. ${KEYBOARD_RULE}`,
+    );
+  }
+  return parsed;
 }
 
 /** Tell whether a manifest holds a SHA-256 for one of its files. */
@@ -876,7 +890,7 @@ function fromDirectory(directory: string, root: string, keyboard: Keyboard): Fou
   const manifestLink = join(directory, MANIFEST_FILE);
   if (existsSync(manifestLink)) {
     const manifestPath = realpathSync(manifestLink);
-    const manifest = readManifest(manifestPath);
+    const manifest = readManifest(manifestPath, keyboard);
     for (const name of readdirSync(directory).sort()) {
       const file = join(directory, name);
       if (!name.endsWith(FIRMWARE_SUFFIX) || !statSync(file).isFile()) continue;
@@ -937,7 +951,7 @@ function fromFile(file: string, root: string, keyboard: Keyboard): Found {
   const siblingLink = join(dirname(file), MANIFEST_FILE);
   if (existsSync(siblingLink)) {
     const sibling = realpathSync(siblingLink);
-    const manifest = readManifest(sibling);
+    const manifest = readManifest(sibling, keyboard);
     if (!holdsSha256(manifest, sha256)) throw standsBeside(file, sibling, sha256);
     const [{ commit }] = requireCentralFile(
       root,
@@ -1014,7 +1028,7 @@ function scanManifests(
     const link = join(directory, MANIFEST_FILE);
     if (!existsSync(link)) continue;
     const manifestPath = realpathSync(link);
-    found.push({ manifestPath, manifest: readManifest(manifestPath) });
+    found.push({ manifestPath, manifest: readManifest(manifestPath, keyboard) });
   }
   return found;
 }
