@@ -1912,6 +1912,37 @@ function testParseArgs(): void {
   // An unknown option is an error that names it.
   plainError(() => parseArgs(["--frobnicate"]), /--frobnicate/);
   plainError(() => parseArgs(["-x"]), /-x/);
+
+  // The keyboard word, corne or sofle, stands at any place. The Sofle is the default.
+  const latestOf = (keyboard: string, layers: string[] = []): Command => ({
+    kind: "show",
+    target: { kind: "latest", keyboard } as Target,
+    layers,
+    out: null,
+  });
+  const commitOf = (keyboard: string): Command => ({
+    kind: "show",
+    target: { kind: "commit", rev: "f1773d9", keyboard } as Target,
+    layers: [],
+    out: null,
+  });
+  assert.deepEqual(parseArgs([]), latestOf("sofle"));
+  assert.deepEqual(parseArgs(["corne"]), latestOf("corne"));
+  assert.deepEqual(parseArgs(["sofle"]), latestOf("sofle"));
+  assert.deepEqual(parseArgs(["corne", COMMIT_OPTION, "f1773d9"]), commitOf("corne"));
+  assert.deepEqual(parseArgs([COMMIT_OPTION, "f1773d9", "corne"]), commitOf("corne"));
+  assert.deepEqual(parseArgs(["corne", LAYER_OPTION, "Symbols"]), latestOf("corne", ["Symbols"]));
+  assert.deepEqual(parseArgs(["./corne"]), {
+    kind: "show",
+    target: { kind: "path", path: "./corne" },
+    layers: [],
+    out: null,
+  });
+  // The word stands once, and not with a path.
+  plainError(() => parseArgs(["corne", "sofle"]), /twice/);
+  plainError(() => parseArgs(["corne", "corne"]), /twice/);
+  plainError(() => parseArgs(["corne", "firmware/x"]), /names its own keyboard/);
+  plainError(() => parseArgs(["firmware/x", "sofle"]), /names its own keyboard/);
 }
 
 /** Test `childEnv` and `runChild`: no `GIT_` key reaches a child. */
