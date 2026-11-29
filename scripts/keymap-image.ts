@@ -1096,18 +1096,21 @@ export function shown(path: string, root: string): string {
  * @param found The answer of `findKeymap`.
  * @param root The real path of the checkout.
  * @param subjects The subject line of each commit, by full hash.
- * @returns One `commit` line for each commit, a `note` line when there is more
- *   than one commit, and a `route` line.
+ * @returns A `keymap` line that names the keymap of the keyboard, one `commit`
+ *   line for each commit, a `note` line when there is more than one commit, and
+ *   a `route` line.
  * @throws Error When `subjects` holds no subject for a commit.
  */
 export function describe(found: Found, root: string, subjects: ReadonlyMap<string, string>): string[] {
-  const lines = found.commits.map((commit) => {
+  const keymapPath = filesOf(found.keyboard).keymapPath;
+  const lines = [`keymap  ${keymapPath}`];
+  for (const commit of found.commits) {
     const subject = subjects.get(commit);
     if (subject === undefined) throw new Error(`no subject for the commit ${commit}`);
-    return `commit  ${shortSha(commit)}  ${subject}`;
-  });
+    lines.push(`commit  ${shortSha(commit)}  ${subject}`);
+  }
   if (found.commits.length > 1) {
-    lines.push(`note    these commits hold the same ${filesOf(DEFAULT_KEYBOARD).keymapPath}`);
+    lines.push(`note    these commits hold the same ${keymapPath}`);
   }
 
   const route = found.route;
