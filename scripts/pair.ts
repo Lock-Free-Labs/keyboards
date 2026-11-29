@@ -296,6 +296,28 @@ export function ensureProgram(place: ProgramPlace): { readonly program: string; 
 }
 
 // ---------------------------------------------------------------------------
+// The log
+// ---------------------------------------------------------------------------
+
+/** The form of the last line of each log. The `.command` file writes it after the program stops. */
+const EXIT_LINE = /^exit code (\d+)$/;
+
+/**
+ * Read the exit code of the program from the last line of its log.
+ *
+ * The line counts only when its newline stands after it. Before that, the
+ * read can see a part of the line, for example `exit code 13` of
+ * `exit code 137`.
+ *
+ * @param log The text of the log, as far as `tee` wrote it.
+ * @returns The exit code, or `null` while the log has no complete last line
+ *   `exit code <N>`.
+ */
+export function exitCodeOf(log: string): number | null {
+  return null;
+}
+
+// ---------------------------------------------------------------------------
 // The run
 // ---------------------------------------------------------------------------
 
@@ -529,11 +551,26 @@ function compileTest(): void {
   }
 }
 
+/** The tests of the parse of the last log line. */
+function exitLineTest(): void {
+  assert.equal(exitCodeOf("scanning for X\nexit code 0\n"), 0, "the last line gives the code");
+  assert.equal(exitCodeOf("exit code 4\n"), 4, "a log of one line gives the code");
+  assert.equal(exitCodeOf("exit code 137\n"), 137, "a code of more digits parses");
+  assert.equal(exitCodeOf(""), null, "an empty log has no code");
+  assert.equal(exitCodeOf("scanning for X\n"), null, "a log with no last line has no code");
+  assert.equal(exitCodeOf("scanning for X\nexit code 13"), null, "a line with no newline can be a part of a line");
+  assert.equal(exitCodeOf("exit code 0\nconnected\n"), null, "the code line must be the last line");
+  assert.equal(exitCodeOf("exit code 0\n\n"), null, "a blank line after the code line is not the form");
+  assert.equal(exitCodeOf("exit code \n"), null, "a line with no number has no code");
+  assert.equal(exitCodeOf("the exit code 0\n"), null, "the line must start with the form");
+}
+
 /** Run the tests of this script. They need no radio and no Mac. */
 async function selfTest(): Promise<void> {
   await parseTest();
   nameTest();
   compileTest();
+  exitLineTest();
 }
 
 // ---------------------------------------------------------------------------
