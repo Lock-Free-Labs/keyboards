@@ -1,42 +1,63 @@
 #!/usr/bin/env -S npx tsx
 /**
- * Show the keymap of a wireless Sofle firmware as an image in the terminal.
+ * Show the keymap of a wireless Corne or wireless Sofle firmware as an image in
+ * the terminal.
  *
  * A `.uf2` file holds no keymap that a person can read. It also holds no
  * commit hash of this repository. Thus the file alone cannot give the image.
- * The `MANIFEST.md` that `scripts/get-firmware.ts sofle` writes beside each build
- * gives the link. It holds the full commit hash and the SHA-256 of each
+ * The `MANIFEST.md` that `scripts/get-firmware.ts <keyboard>` writes beside each
+ * build gives the link. It holds the full commit hash and the SHA-256 of each
  * `.uf2` file. This script uses that link.
+ *
+ * The keyboard comes first:
+ *   - A path names its keyboard. A `firmware/<keyboard>/` part of its real path
+ *     names it, and so does a file name that starts with `<keyboard>_left` or
+ *     `<keyboard>_right`. For a path in the checkout, only the part below the
+ *     root counts. When the two name different keyboards, the script
+ *     stops. A path that names no keyboard gets the Sofle.
+ *   - With no path, the word `corne` or `sofle` names the keyboard. The word
+ *     can stand with `--commit`, and the Sofle is the default. A path and a word
+ *     cannot stand together. For a directory with the name `corne`, write
+ *     `./corne`.
+ *   - Each manifest that the lookup reads must name the files of that keyboard.
+ *     Each commit since the merge of the two configs holds both keymaps. Thus a
+ *     manifest of the other keyboard can prove a commit, and the script must
+ *     not draw the wrong keymap from it.
  *
  * The route has 5 steps:
  *   1. The firmware gives the commit.
  *   2. The commit gives its `config/` directory, with `git archive`. It also
  *      gives each local file that the keymap includes outside `config/`.
- *      keymap-drawer parses `config/sofle.keymap` there, thus each local
+ *      keymap-drawer parses `config/<keyboard>.keymap` there, thus each local
  *      `#include` resolves against the files of the same commit.
- *   3. keymap-drawer makes an SVG from the keymap.
+ *   3. keymap-drawer makes an SVG from the keymap, with the physical layout of
+ *      the keyboard (`keymap draw -z <keyboard>`).
  *   4. `rsvg-convert` makes a PNG from the SVG, because `ic` cannot open an SVG.
  *   5. `ic` shows the PNG in the terminal.
  *
  * The script proves the commit. It never guesses. The lookup order:
  *   - `--commit REV`: git resolves REV. The script needs no firmware.
- *   - No argument: the directory `firmware/sofle/latest`.
+ *   - No path: the directory `firmware/<keyboard>/latest`.
  *   - A directory with a `MANIFEST.md`: the manifest names the commit. Each
  *     `.uf2` file in the directory must have a SHA-256 that the manifest holds.
  *   - A directory with no manifest: the name of the directory must start with
  *     a commit hash, such as `2d3502e-vendor`. Git must know that hash.
  *   - A `.uf2` file: the manifest in the same directory decides. If the
  *     directory has no manifest, the script looks for the SHA-256 of the file in
- *     every `firmware/sofle/*\/MANIFEST.md`. Builds of different commits can share a
- *     file. The script then accepts the match only if each commit holds the
- *     same `config/sofle.keymap` and the same local files that it includes.
- *     The file must be the file of the central half at its commit. ZMK compiles
- *     the keymap into the central half only. The file of the other half and
- *     `settings_reset.uf2` hold no keymap, and their bytes stay the same across
- *     builds that hold different keymaps. The script finds the central half
- *     from the text of `config/sofle_left.conf` and `config/sofle_right.conf` at
- *     the commit. The symbol is `CONFIG_ZMK_SPLIT_ROLE_CENTRAL`, and the left
- *     half is central when no file names it.
+ *     every `firmware/<keyboard>/*\/MANIFEST.md`. Builds of different commits can
+ *     share a file. The script then accepts the match only if keymap-drawer
+ *     parses the same keymap from each commit, thus each commit gives the same
+ *     image. When each commit holds the same text of `config/<keyboard>.keymap`
+ *     and of the local files that it includes, the script needs no parse for
+ *     that proof. The file must be the file of the central half at its commit.
+ *     ZMK compiles the keymap into the central half only. The file of the other
+ *     half and `settings_reset.uf2` hold no keymap, and their bytes stay the
+ *     same across builds that hold different keymaps. The script finds the
+ *     central half from the text of `config/<keyboard>_left.conf` and
+ *     `config/<keyboard>_right.conf` at the commit. The symbol is
+ *     `CONFIG_ZMK_SPLIT_ROLE_CENTRAL`, and the left half is central when no file
+ *     names it. The Corne has only `config/corne.conf`, thus its left half is
+ *     central at each commit.
  *
  * The script finds the root from its own place on the disk. It uses the
  * checkout that holds the script, not the checkout of the current directory.
@@ -45,9 +66,11 @@
  *
  * Usage:
  *   scripts/keymap-image.ts                              Show firmware/sofle/latest.
+ *   scripts/keymap-image.ts corne                        Show firmware/corne/latest.
  *   scripts/keymap-image.ts firmware/sofle/2026-10-02-c588d45  Show a firmware directory.
- *   scripts/keymap-image.ts ~/Downloads/sofle_right.uf2  Show the .uf2 file of the central half, in a different directory.
- *   scripts/keymap-image.ts --commit 6ff5669             Show any commit. No firmware is needed.
+ *   scripts/keymap-image.ts ~/Downloads/corne_left.uf2   Show the .uf2 file of the central half, in a different directory.
+ *   scripts/keymap-image.ts --commit 6ff5669             Show the Sofle keymap of any commit. No firmware is needed.
+ *   scripts/keymap-image.ts corne --commit f1773d9       Show the Corne keymap of any commit.
  *   scripts/keymap-image.ts --layer NavNum               Show one layer only. Repeat the option for more layers.
  *   scripts/keymap-image.ts --out keymap.png             Also save the PNG to a file.
  *   scripts/keymap-image.ts --self-test                  Run the tests for this script.
@@ -57,11 +80,13 @@
  *   1  The input names no keymap that this script can prove. The commit is
  *      unknown, the file is in no manifest, the commits disagree, the file
  *      holds no keymap (`settings_reset.uf2` or the file of the peripheral
- *      half), the config of a commit names no single central half, or a
- *      `MANIFEST.md` does not parse.
- *   2  The script could not run. A bad argument, a path that does not exist, a
- *      missing tool, a missing label map, an unknown layer, or a failure of
- *      keymap-drawer, `rsvg-convert`, or `ic`.
+ *      half), the config of a commit names no single central half, a
+ *      `MANIFEST.md` does not parse, a manifest names a file of the other
+ *      keyboard, a path names two keyboards, or the commit holds no keymap of
+ *      the keyboard.
+ *   2  The script could not run. A bad argument, a keyboard word with a path, a
+ *      path that does not exist, a missing tool, a missing label map, an
+ *      unknown layer, or a failure of keymap-drawer, `rsvg-convert`, or `ic`.
  *
  * The option `--out` copies the PNG to the file before `ic` runs, and prints
  * `saved   <path>`. The file stays when `ic` fails. The script removes every
@@ -69,8 +94,8 @@
  *
  * The image shows the keymap in the commit. It does not show:
  *   - A keymap change that ZMK Studio saved on the keyboard.
- *   - The rotations of the encoder.
- *   - The gestures of the trackpad.
+ *   - The rotations of the encoders of the Sofle.
+ *   - The gestures of the trackpad of the Sofle.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -100,7 +125,11 @@ import { fileURLToPath } from "node:url";
 
 import { parseKconfig, runsAsEntryPoint, YAML_TO_JSON } from "./firmware-test.ts";
 import {
+  CORNE,
   firmwareDir,
+  FIRMWARE_ROOT,
+  isKeyboard,
+  KEYBOARDS,
   LATEST_LINK,
   MANIFEST_FILE,
   firmwareNames,
@@ -110,24 +139,21 @@ import {
   shortSha,
   SOFLE,
   type FileFact,
+  type FirmwareName,
+  type FirmwareNamesOf,
+  type Keyboard,
   type Manifest,
 } from "./get-firmware.ts";
-
-/** This tool acts on the Sofle alone, so its builds stand in `firmware/sofle/`. */
-const FIRMWARE_DIR = firmwareDir(SOFLE);
-
-/** The three names of the Sofle files. */
-const FIRMWARE_NAMES = firmwareNames(SOFLE);
 
 /** The directory of the Sofle builds that the fixtures of the tests make. The test names it in full. */
 const TEST_FIRMWARE_DIR = "firmware/sofle";
 
+/** The directory of the Corne builds that the fixtures of the tests make. The test names it in full. */
+const TEST_CORNE_FIRMWARE_DIR = "firmware/corne";
+
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
-
-/** The keymap file in a commit of this repository. */
-export const KEYMAP_PATH = "config/sofle.keymap";
 
 /** The label map of keymap-drawer, at the root of the checkout. */
 export const LABEL_MAP_FILE = "keymap-drawer.yaml";
@@ -135,8 +161,8 @@ export const LABEL_MAP_FILE = "keymap-drawer.yaml";
 /** The package that `uvx --from` installs. The version is fixed. */
 export const KEYMAP_DRAWER = "keymap-drawer==0.23.0";
 
-/** The keyboard name for `keymap draw -z`, and the base name of the keymap and conf files. */
-export const ZMK_KEYBOARD = "sofle";
+/** The keyboard that the tool shows when the command names no keyboard. It is the Sofle. */
+export const DEFAULT_KEYBOARD: Keyboard = SOFLE;
 
 /** The directory of the config files in a commit of this repository. */
 export const CONFIG_DIR = "config";
@@ -150,15 +176,6 @@ const LITERAL_PATHSPEC = ":(literal)";
 
 /** The Kconfig symbol that makes a half the central half of the split keyboard. */
 export const CENTRAL_SYMBOL = "CONFIG_ZMK_SPLIT_ROLE_CENTRAL";
-
-/** The name of the left half, as in `FIRMWARE_NAMES`. */
-export const LEFT_HALF = "sofle_left";
-
-/** The name of the right half, as in `FIRMWARE_NAMES`. */
-export const RIGHT_HALF = "sofle_right";
-
-/** The conf file that both halves share, in a commit of this repository. */
-export const SHARED_CONF_PATH = `${CONFIG_DIR}/${ZMK_KEYBOARD}.conf`;
 
 /**
  * A local include at the start of a line, `#include "file"`. The group is the
@@ -224,13 +241,30 @@ export class NoKeymap extends Error {
   }
 }
 
-/** A half of the keyboard. Only the central half holds the keymap. */
-export type Half = typeof LEFT_HALF | typeof RIGHT_HALF;
+/** A half of a keyboard, such as `sofle_left`. Only the central half holds the keymap. */
+export type Half = `${Keyboard}_left` | `${Keyboard}_right`;
 
-/** What the person wants to see. */
+/** The files of one keyboard in a commit of this repository, and the directory of its builds. */
+export interface KeyboardFiles {
+  readonly keyboard: Keyboard;
+  /** The keymap, `config/<keyboard>.keymap`. It is also the name that `keymap draw -z` reads. */
+  readonly keymapPath: string;
+  /** The conf file that both halves share, `config/<keyboard>.conf`. */
+  readonly sharedConfPath: string;
+  /** The left half, `<keyboard>_left`. */
+  readonly left: Half;
+  /** The right half, `<keyboard>_right`. */
+  readonly right: Half;
+  /** The directory of the builds, `firmware/<keyboard>`. */
+  readonly firmwareDir: string;
+  /** The names of the three firmware files of the keyboard. */
+  readonly names: readonly FirmwareName[];
+}
+
+/** What the person wants to see. A `latest` target and a `commit` target name their keyboard. */
 export type Target =
-  | { readonly kind: "latest" }
-  | { readonly kind: "commit"; readonly rev: string }
+  | { readonly kind: "latest"; readonly keyboard: Keyboard }
+  | { readonly kind: "commit"; readonly rev: string; readonly keyboard: Keyboard }
   | { readonly kind: "path"; readonly path: string }; // as typed
 
 /** What the command line asks for. */
@@ -257,9 +291,35 @@ export type Route =
 
 /** The answer of the lookup. */
 export interface Found {
-  /** Full hashes, one or more. Each one holds the same config/sofle.keymap and the same local files that it includes. */
+  /**
+   * Full hashes, one or more. keymap-drawer parses the same keymap of
+   * `keyboard` from each one, thus each one gives the same image.
+   */
   readonly commits: readonly string[];
+  /** The keyboard whose keymap the commits hold. */
+  readonly keyboard: Keyboard;
   readonly route: Route;
+}
+
+/**
+ * Name the files of one keyboard in a commit of this repository.
+ *
+ * This function is pure. It reads no file and starts no process.
+ *
+ * @param keyboard The keyboard.
+ * @returns The paths of its keymap and shared conf, its two halves, the
+ *   directory of its builds, and the names of its firmware files.
+ */
+export function filesOf(keyboard: Keyboard): KeyboardFiles {
+  return {
+    keyboard,
+    keymapPath: `${CONFIG_DIR}/${keyboard}.keymap`,
+    sharedConfPath: `${CONFIG_DIR}/${keyboard}.conf`,
+    left: `${keyboard}_left`,
+    right: `${keyboard}_right`,
+    firmwareDir: firmwareDir(keyboard),
+    names: firmwareNames(keyboard),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -369,26 +429,88 @@ export function runChild(command: string, args: readonly string[], options: Chil
 // The lookup
 // ---------------------------------------------------------------------------
 
+/** The rule that tells which keyboard a path names. Each message about a keyboard of a path ends with it. */
+const KEYBOARD_RULE =
+  `A path names its keyboard through a ${FIRMWARE_ROOT}/<keyboard>/ part, ` +
+  `or through a file name that starts with <keyboard>_left or <keyboard>_right. ` +
+  `For a path in the checkout, only the part below the root of the checkout counts. ` +
+  `A path that names no keyboard gets the ${DEFAULT_KEYBOARD}.`;
+
+/**
+ * Tell which keyboard a real path names.
+ *
+ * This function is pure. It reads no file and starts no process.
+ *
+ * Rule A: two parts of the path that follow each other name a keyboard when the
+ * first is `firmware` and the second is the name of a keyboard. `firmwares/corne`
+ * and `firmware/cornea` name nothing.
+ *
+ * Rule B, for a file only: a base name that starts with `<keyboard>_left` or
+ * `<keyboard>_right` names that keyboard. `corne_left.uf2` and
+ * `sofle_right-nice_nano_v2-zmk.uf2` are examples. `settings_reset.uf2` names
+ * nothing. A directory never names a keyboard by its own name.
+ *
+ * For a path in the checkout, rule A reads only the part below the root. Thus a
+ * checkout at `~/firmware/corne/keyboards` does not make each path in it name
+ * the Corne. A path outside the checkout keeps all of its parts.
+ *
+ * @param real The real path.
+ * @param isFile True when the path is a regular file.
+ * @param root The real path of the checkout.
+ * @returns The keyboard that the rules name. When no rule names a keyboard,
+ *   the default keyboard.
+ * @throws NoKeymap When the rules name more than one keyboard.
+ */
+export function keyboardOfPath(real: string, isFile: boolean, root: string): Keyboard {
+  const below = relative(root, real);
+  const outside = below === ".." || below.startsWith(`..${sep}`) || isAbsolute(below);
+  const parts = (outside ? real : below).split(sep);
+  const named = new Set<Keyboard>();
+  parts.forEach((part, index) => {
+    const next = parts[index + 1];
+    if (part === FIRMWARE_ROOT && next !== undefined && isKeyboard(next)) named.add(next);
+  });
+  if (isFile) {
+    const name = basename(real);
+    for (const keyboard of KEYBOARDS) {
+      const { left, right } = filesOf(keyboard);
+      if (name.startsWith(left) || name.startsWith(right)) named.add(keyboard);
+    }
+  }
+  const names = KEYBOARDS.filter((keyboard) => named.has(keyboard));
+  if (names.length > 1) {
+    throw new NoKeymap(
+      `${real} names more than one keyboard: ${names.join(" and ")}. ` +
+        `The script cannot tell the keyboard of the firmware. ${KEYBOARD_RULE}`,
+    );
+  }
+  return names[0] ?? DEFAULT_KEYBOARD;
+}
+
 /**
  * Find the commits whose keymap the firmware holds, and prove each one.
  *
  * The lookup order is in the header of this file. Every route ends in the same
- * check. Each commit must exist, and each commit must hold `config/sofle.keymap`.
- * When a `.uf2` file matches the manifests of more than one commit, the keymaps
- * of those commits, and the local files that the keymaps include, must be the
- * same. If they differ, the script cannot tell which keymap the file holds, and
- * it stops. A `.uf2` file must also be the
- * file of the central half at each commit that it matches. Any other file holds
- * no keymap, and the script stops.
+ * check. Each commit must exist, and each commit must hold the keymap of the
+ * keyboard (`config/<keyboard>.keymap`). A `latest` target and a `commit` target
+ * name their keyboard. A `path` target names its keyboard through its path
+ * (`keyboardOfPath`). A path that names no keyboard gets the Sofle.
+ * When a `.uf2` file matches the manifests of more than one commit, keymap-drawer
+ * must parse the same keymap from each commit (`prove`). If the parses differ,
+ * the script cannot tell which keymap the file holds, and it stops. A `.uf2`
+ * file must also be the file of the central half at each commit that it
+ * matches. Any other file holds no keymap, and the script stops.
  *
  * @param target What the person named.
  * @param root The root of the checkout. The function resolves symbolic links in
  *   it, and in every path of the target.
- * @returns The full hashes of the commits and the route that found them.
+ * @returns The full hashes of the commits, the keyboard, and the route that found them.
  * @throws NoKeymap When the input names no keymap that the function can prove.
- *   A `.uf2` file that holds no keymap is one such case.
+ *   A `.uf2` file that holds no keymap is one such case. A path that names more
+ *   than one keyboard is another.
  * @throws Error When the input is not usable: a path that does not exist, a
- *   file that is not a `.uf2` file, or a missing `firmware/sofle/latest`.
+ *   file that is not a `.uf2` file, a missing `firmware/<keyboard>/latest`, or
+ *   a failure of keymap-drawer in the proof.
  */
 export function findKeymap(target: Target, root: string): Found {
   const realRoot = realpathSync(root);
@@ -399,21 +521,22 @@ export function findKeymap(target: Target, root: string): Found {
         target.rev,
         `${target.rev} names no commit in this repository. Give a commit or a branch that git knows.`,
       );
-      return prove(realRoot, [{ commit, manifests: [] }], { kind: "commit", rev: target.rev });
+      return prove(realRoot, target.keyboard, [{ commit, manifests: [] }], { kind: "commit", rev: target.rev });
     }
     case "latest": {
-      const link = join(realRoot, FIRMWARE_DIR, LATEST_LINK);
+      const link = join(realRoot, filesOf(target.keyboard).firmwareDir, LATEST_LINK);
       if (!existsSync(link)) {
         throw new Error(
-          `${link} does not exist. Run scripts/get-firmware.ts sofle first, or name a firmware directory or a ${FIRMWARE_SUFFIX} file.`,
+          `${link} does not exist. Run scripts/get-firmware.ts ${target.keyboard} first, or name a firmware directory or a ${FIRMWARE_SUFFIX} file.`,
         );
       }
-      return fromExistingPath(realpathSync(link), realRoot);
+      return fromExistingPath(realpathSync(link), realRoot, target.keyboard);
     }
     case "path": {
       const full = resolve(target.path);
       if (!existsSync(full)) throw new Error(`${full} does not exist.`);
-      return fromExistingPath(realpathSync(full), realRoot);
+      const real = realpathSync(full);
+      return fromExistingPath(real, realRoot, keyboardOfPath(real, statSync(real).isFile(), realRoot));
     }
   }
 }
@@ -492,44 +615,48 @@ function confPathOf(half: Half): string {
  * This function is pure. It reads no file and starts no process.
  *
  * ZMK sets the role of a half with the symbol `CONFIG_ZMK_SPLIT_ROLE_CENTRAL`.
- * The sofle shield makes the left half central by default. Thus a conf file
- * that does not name the symbol gives `y` for the left half and `n` for the
- * right half. Exactly one half must be central.
+ * The ZMK shields of both keyboards make the left half central by default. Thus
+ * a conf file that does not name the symbol gives `y` for the left half and `n`
+ * for the right half. Exactly one half must be central. The Corne has no conf
+ * file for each half, thus its caller gives null for both.
  *
- * The shared file `config/sofle.conf` must not name the symbol. If it does, the
- * value of a half depends on the order in which ZMK merges the files, and this
- * function cannot tell that order.
+ * The shared file `config/<keyboard>.conf` must not name the symbol. If it does,
+ * the value of a half depends on the order in which ZMK merges the files, and
+ * this function cannot tell that order.
  *
+ * @param keyboard The keyboard. It decides the names in the messages.
  * @param commit The full hash of the commit, for the messages.
- * @param shared The text of `config/sofle.conf`, or null when the commit has no such file.
- * @param left The text of `config/sofle_left.conf`, or null.
- * @param right The text of `config/sofle_right.conf`, or null.
+ * @param shared The text of `config/<keyboard>.conf`, or null when the commit has no such file.
+ * @param left The text of `config/<keyboard>_left.conf`, or null.
+ * @param right The text of `config/<keyboard>_right.conf`, or null.
  * @returns The central half.
  * @throws NoKeymap When the shared file names the symbol, or when the number of
  *   central halves is not one.
  */
 export function chooseCentralHalf(
+  keyboard: Keyboard,
   commit: string,
   shared: string | null,
   left: string | null,
   right: string | null,
 ): Half {
+  const files = filesOf(keyboard);
   const valueOf = (text: string | null, fallback: string): string =>
     (text === null ? undefined : parseKconfig(text).get(CENTRAL_SYMBOL)) ?? fallback;
   if (shared !== null && parseKconfig(shared).has(CENTRAL_SYMBOL)) {
     throw new NoKeymap(
-      `${SHARED_CONF_PATH} names ${CENTRAL_SYMBOL} at ${shortSha(commit)}. ` +
+      `${files.sharedConfPath} names ${CENTRAL_SYMBOL} at ${shortSha(commit)}. ` +
         `The script cannot tell the merge order of the conf files, thus it cannot tell the central half. ` +
         `Use ${COMMIT_OPTION} to name the commit.`,
     );
   }
   const leftValue = valueOf(left, "y");
   const rightValue = valueOf(right, "n");
-  if (leftValue === "y" && rightValue !== "y") return LEFT_HALF;
-  if (rightValue === "y" && leftValue !== "y") return RIGHT_HALF;
+  if (leftValue === "y" && rightValue !== "y") return files.left;
+  if (rightValue === "y" && leftValue !== "y") return files.right;
   throw new NoKeymap(
     `The config at ${shortSha(commit)} names no single central half. ` +
-      `${CENTRAL_SYMBOL} is ${leftValue} for ${LEFT_HALF} and ${rightValue} for ${RIGHT_HALF}. ` +
+      `${CENTRAL_SYMBOL} is ${leftValue} for ${files.left} and ${rightValue} for ${files.right}. ` +
       `Use ${COMMIT_OPTION} to name the commit.`,
   );
 }
@@ -549,7 +676,7 @@ function readAt(root: string, commit: string, path: string): string | null {
 }
 
 /**
- * Find `config/sofle.keymap` and each local file that it includes, at any depth.
+ * Find the keymap of a keyboard and each local file that it includes, at any depth.
  *
  * The function reads no file itself. The caller gives the reader. A local
  * include names a path relative to the file that holds it, as the C
@@ -557,13 +684,17 @@ function readAt(root: string, commit: string, path: string): string | null {
  * read `config/../x`. A path that leaves the repository stands with null and is
  * never read. A cycle ends because each path is read once.
  *
+ * @param keyboard The keyboard. The walk starts at `config/<keyboard>.keymap`.
  * @param read Gives the text of a path in the repository, or null when there is no such file.
  * @returns The text of each file by path (null for a missing file), sorted by
  *   path, so that the sources of two commits compare by value.
  */
-export function keymapSources(read: (path: string) => string | null): ReadonlyMap<string, string | null> {
+export function keymapSources(
+  keyboard: Keyboard,
+  read: (path: string) => string | null,
+): ReadonlyMap<string, string | null> {
   const found = new Map<string, string | null>();
-  const queue: string[] = [KEYMAP_PATH];
+  const queue: string[] = [filesOf(keyboard).keymapPath];
   for (let path = queue.shift(); path !== undefined; path = queue.shift()) {
     if (found.has(path)) continue;
     const text = read(path);
@@ -588,18 +719,28 @@ export function keymapSources(read: (path: string) => string | null): ReadonlyMa
  * This function reads source text. The tool needs the role of a past commit.
  * Only a build can tell the role for sure (see `scripts/firmware-test.ts`, which
  * tests a config that way). But a build for each commit needs Docker and
- * minutes. Thus this function reads the three conf files, and it fails closed:
- * when the text does not name one central half, the tool stops.
+ * minutes. Thus this function reads the three conf files of the keyboard, and
+ * it fails closed: when the text does not name one central half, the tool
+ * stops. A file that the commit does not hold reads as null, as the Corne has
+ * no conf file for each half.
  *
  * @param root The real path of the checkout.
  * @param commit The full hash of the commit.
+ * @param keyboard The keyboard.
  * @returns The central half at that commit.
  * @throws NoKeymap When the conf files name no single central half.
  * @throws Error When git fails.
  */
-export function centralHalfAt(root: string, commit: string): Half {
+export function centralHalfAt(root: string, commit: string, keyboard: Keyboard): Half {
   const read = (path: string): string | null => readAt(root, commit, path);
-  return chooseCentralHalf(commit, read(SHARED_CONF_PATH), read(confPathOf(LEFT_HALF)), read(confPathOf(RIGHT_HALF)));
+  const files = filesOf(keyboard);
+  return chooseCentralHalf(
+    keyboard,
+    commit,
+    read(files.sharedConfPath),
+    read(confPathOf(files.left)),
+    read(confPathOf(files.right)),
+  );
 }
 
 /**
@@ -624,6 +765,7 @@ export function centralHalfAt(root: string, commit: string): Half {
  * for all of them.
  *
  * @param root The real path of the checkout.
+ * @param keyboard The keyboard of the build. It decides the central half.
  * @param file The real path of the `.uf2` file.
  * @param entries Each commit that the manifests name, in scan order. `named` is
  *   the hash from the manifest, `commit` is the full hash or null when this
@@ -637,6 +779,7 @@ export function centralHalfAt(root: string, commit: string): Half {
  */
 function requireCentralFile(
   root: string,
+  keyboard: Keyboard,
   file: string,
   entries: readonly {
     readonly named: string;
@@ -645,14 +788,15 @@ function requireCentralFile(
   }[],
   sha256: string,
 ): { readonly commit: string; readonly matches: readonly ManifestMatch[] }[] {
+  const files = filesOf(keyboard);
   const refusals: { name: string; manifestPath: string; named: string; central: Half | null }[] = [];
   const undecided: { commit: string; manifests: string[] }[] = [];
   for (const { named, commit, matches } of entries) {
-    const central = commit === null ? null : centralHalfAt(root, commit);
+    const central = commit === null ? null : centralHalfAt(root, commit, keyboard);
     for (const { manifestPath, manifest } of matches) {
       for (const fact of manifest.files) {
         if (fact.sha256 !== sha256) continue;
-        if (central === null && (fact.name === LEFT_HALF || fact.name === RIGHT_HALF)) {
+        if (central === null && (fact.name === files.left || fact.name === files.right)) {
           const known = undecided.find((entry) => entry.commit === named);
           if (known === undefined) undecided.push({ commit: named, manifests: [manifestPath] });
           else known.manifests.push(manifestPath);
@@ -709,17 +853,31 @@ function sha256OfFile(path: string): string {
  * Read and parse one manifest.
  *
  * @param manifest The path of a `MANIFEST.md`.
+ * @param keyboard The keyboard that the path of the manifest names. Each fact
+ *   of the manifest must name a firmware file of this keyboard.
  * @returns Its facts.
  * @throws NoKeymap When the manifest does not parse. A manifest that fails to
  *   parse can be the one that names the file, so the lookup must not skip it.
+ * @throws NoKeymap When a fact names a file that the keyboard does not have.
+ *   The manifest then belongs to another keyboard. The first such fact is in
+ *   the message.
  */
-function readManifest(manifest: string): Manifest {
+function readManifest(manifest: string, keyboard: Keyboard): Manifest {
+  let parsed: Manifest;
   try {
-    return parseManifest(readFileSync(manifest, "utf8"));
+    parsed = parseManifest(readFileSync(manifest, "utf8"));
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new NoKeymap(`${manifest} does not parse: ${reason}`);
   }
+  const names: readonly string[] = filesOf(keyboard).names;
+  const stranger = parsed.files.find((fact) => !names.includes(fact.name));
+  if (stranger !== undefined) {
+    throw new NoKeymap(
+      `${manifest} names ${stranger.name}${FIRMWARE_SUFFIX}, which is no file of the ${keyboard}. ${KEYBOARD_RULE}`,
+    );
+  }
+  return parsed;
 }
 
 /** Tell whether a manifest holds a SHA-256 for one of its files. */
@@ -740,13 +898,14 @@ function standsBeside(file: string, manifest: string, sha256: string): NoKeymap 
  *
  * @param real The real path of a directory or a file.
  * @param root The real path of the checkout.
+ * @param keyboard The keyboard whose keymap the path must hold.
  * @returns The commits and the route.
  * @throws Error When the path is neither a directory nor a regular file.
  */
-function fromExistingPath(real: string, root: string): Found {
+function fromExistingPath(real: string, root: string, keyboard: Keyboard): Found {
   const stat = statSync(real);
-  if (stat.isDirectory()) return fromDirectory(real, root);
-  if (stat.isFile()) return fromFile(real, root);
+  if (stat.isDirectory()) return fromDirectory(real, root, keyboard);
+  if (stat.isFile()) return fromFile(real, root, keyboard);
   throw new Error(`${real} is neither a directory nor a file.`);
 }
 
@@ -759,14 +918,15 @@ function fromExistingPath(real: string, root: string): Found {
  *
  * @param directory The real path of the directory.
  * @param root The real path of the checkout.
+ * @param keyboard The keyboard whose keymap the commit must hold.
  * @returns The commit and the route.
  * @throws NoKeymap When no route proves a commit.
  */
-function fromDirectory(directory: string, root: string): Found {
+function fromDirectory(directory: string, root: string, keyboard: Keyboard): Found {
   const manifestLink = join(directory, MANIFEST_FILE);
   if (existsSync(manifestLink)) {
     const manifestPath = realpathSync(manifestLink);
-    const manifest = readManifest(manifestPath);
+    const manifest = readManifest(manifestPath, keyboard);
     for (const name of readdirSync(directory).sort()) {
       const file = join(directory, name);
       if (!name.endsWith(FIRMWARE_SUFFIX) || !statSync(file).isFile()) continue;
@@ -774,7 +934,7 @@ function fromDirectory(directory: string, root: string): Found {
       if (!holdsSha256(manifest, sha256)) throw standsBeside(file, manifestPath, sha256);
     }
     const commit = requireManifestCommit(root, manifest.commit, [manifestPath]);
-    return prove(root, [{ commit, manifests: [manifestPath] }], { kind: "manifest", manifest: manifestPath });
+    return prove(root, keyboard, [{ commit, manifests: [manifestPath] }], { kind: "manifest", manifest: manifestPath });
   }
 
   const match = HASH_START.exec(basename(directory));
@@ -791,7 +951,7 @@ function fromDirectory(directory: string, root: string): Found {
     `The name of ${directory} starts with ${hash}, and git knows no commit with that hash. ` +
       `Run git fetch, or use ${COMMIT_OPTION} to name the commit.`,
   );
-  return prove(root, [{ commit, manifests: [] }], { kind: "directory name", directory, hash });
+  return prove(root, keyboard, [{ commit, manifests: [] }], { kind: "directory name", directory, hash });
 }
 
 /**
@@ -808,13 +968,15 @@ function fromDirectory(directory: string, root: string): Found {
  *
  * @param file The real path of the file.
  * @param root The real path of the checkout.
+ * @param keyboard The keyboard whose keymap the commits must hold. The scan reads
+ *   the manifests of its builds.
  * @returns The commits and the route.
  * @throws Error When the name of the file does not end in `.uf2`.
  * @throws NoKeymap When no manifest proves a commit for the file, when the file
  *   is not the file of the central half, when a commit names no single central
  *   half, or when this repository does not hold a commit that decides the file.
  */
-function fromFile(file: string, root: string): Found {
+function fromFile(file: string, root: string, keyboard: Keyboard): Found {
   if (!basename(file).endsWith(FIRMWARE_SUFFIX)) {
     throw new Error(
       `${file} is not a ${FIRMWARE_SUFFIX} file. Give a ${FIRMWARE_SUFFIX} file, a firmware directory, or ${COMMIT_OPTION}.`,
@@ -825,19 +987,25 @@ function fromFile(file: string, root: string): Found {
   const siblingLink = join(dirname(file), MANIFEST_FILE);
   if (existsSync(siblingLink)) {
     const sibling = realpathSync(siblingLink);
-    const manifest = readManifest(sibling);
+    const manifest = readManifest(sibling, keyboard);
     if (!holdsSha256(manifest, sha256)) throw standsBeside(file, sibling, sha256);
     const [{ commit }] = requireCentralFile(
       root,
+      keyboard,
       file,
       [{ named: manifest.commit, commit: commitOf(root, manifest.commit), matches: [{ manifestPath: sibling, manifest }] }],
       sha256,
     );
-    return prove(root, [{ commit, manifests: [sibling] }], { kind: "sha256", file, sha256, manifests: [sibling] });
+    return prove(root, keyboard, [{ commit, manifests: [sibling] }], {
+      kind: "sha256",
+      file,
+      sha256,
+      manifests: [sibling],
+    });
   }
 
   const byCommit = new Map<string, ManifestMatch[]>();
-  for (const scanned of scanManifests(root)) {
+  for (const scanned of scanManifests(root, keyboard)) {
     if (!holdsSha256(scanned.manifest, sha256)) continue;
     byCommit.set(scanned.manifest.commit, [...(byCommit.get(scanned.manifest.commit) ?? []), scanned]);
   }
@@ -851,13 +1019,14 @@ function fromFile(file: string, root: string): Found {
         ? ""
         : `, or give the directory ${directory}, because its name starts with the commit hash ${named[1]}`;
     throw new NoKeymap(
-      `no manifest in ${join(root, FIRMWARE_DIR)} names the SHA-256 ${sha256} of ${file}. ` +
+      `no manifest in ${join(root, filesOf(keyboard).firmwareDir)} names the SHA-256 ${sha256} of ${file}. ` +
         `Use ${COMMIT_OPTION} to name the commit of this firmware${directoryHint}.`,
     );
   }
   // Look up every commit first, so that one refusal can name every build that the file matches.
   const resolved = requireCentralFile(
     root,
+    keyboard,
     file,
     [...byCommit].map(([named, matches]) => ({ named, commit: commitOf(root, named), matches })),
     sha256,
@@ -867,7 +1036,7 @@ function fromFile(file: string, root: string): Found {
     manifests: matches.map((match) => match.manifestPath),
   }));
   const manifests = candidates.flatMap((candidate) => candidate.manifests).sort();
-  return prove(root, candidates, { kind: "sha256", file, sha256, manifests });
+  return prove(root, keyboard, candidates, { kind: "sha256", file, sha256, manifests });
 }
 
 /**
@@ -878,11 +1047,15 @@ function fromFile(file: string, root: string): Found {
  * not a directory. A missing firmware directory holds nothing.
  *
  * @param root The real path of the checkout.
+ * @param keyboard The keyboard. The scan reads `firmware/<keyboard>/` only.
  * @returns The path and the facts of each manifest, in the order of the directory names.
  * @throws NoKeymap When a manifest does not parse.
  */
-function scanManifests(root: string): { readonly manifestPath: string; readonly manifest: Manifest }[] {
-  const firmware = join(root, FIRMWARE_DIR);
+function scanManifests(
+  root: string,
+  keyboard: Keyboard,
+): { readonly manifestPath: string; readonly manifest: Manifest }[] {
+  const firmware = join(root, filesOf(keyboard).firmwareDir);
   if (!existsSync(firmware)) return [];
   const found: { manifestPath: string; manifest: Manifest }[] = [];
   for (const name of readdirSync(firmware).sort()) {
@@ -891,7 +1064,7 @@ function scanManifests(root: string): { readonly manifestPath: string; readonly 
     const link = join(directory, MANIFEST_FILE);
     if (!existsSync(link)) continue;
     const manifestPath = realpathSync(link);
-    found.push({ manifestPath, manifest: readManifest(manifestPath) });
+    found.push({ manifestPath, manifest: readManifest(manifestPath, keyboard) });
   }
   return found;
 }
@@ -938,35 +1111,103 @@ function missingCommits(missing: readonly { readonly commit: string; readonly ma
 }
 
 /**
- * Check that each commit holds the keymap, and that all keymaps, with the local
- * files that they include, are the same.
+ * Build the tail of the refusal for a commit that holds the keymap of another keyboard.
+ *
+ * A person who gives `--commit` and no keyboard word gets the Sofle. The commit
+ * can hold only the Corne keymap, and the tail tells the person which word to give.
+ * The other routes name a firmware directory or a file of a keyboard, thus they get no tail.
  *
  * @param root The real path of the checkout.
+ * @param keyboard The keyboard whose keymap the commit lacks.
+ * @param commit The full hash of the commit.
+ * @param route How the lookup found the commit.
+ * @returns A sentence that starts with a space, or the empty string when the
+ *   route is not `commit` or the commit holds no keymap of another keyboard.
+ * @throws Error When git fails.
+ */
+function otherKeymapHint(root: string, keyboard: Keyboard, commit: string, route: Route): string {
+  if (route.kind !== "commit") return "";
+  for (const candidate of KEYBOARDS) {
+    if (candidate === keyboard) continue;
+    const other = filesOf(candidate);
+    if (readAt(root, commit, other.keymapPath) === null) continue;
+    return ` It holds ${other.keymapPath}. Give the word ${other.keyboard} with ${COMMIT_OPTION} to show that keymap.`;
+  }
+  return "";
+}
+
+/**
+ * Check that each commit holds the keymap, and that each commit gives the same image.
+ *
+ * The proof first compares the text of the keymap and of the local files that
+ * it includes (`keymapSources`). When the text differs, keymap-drawer parses the
+ * keymap of each commit (`sameParse`), and the parses must be the same. The text
+ * can change while the image stays the same, for example through a renamed
+ * include, a comment, or a tapping term.
+ *
+ * When a commit of the `commit` route holds no keymap of the keyboard, but it
+ * holds the keymap of another keyboard, the message says so (`otherKeymapHint`).
+ *
+ * @param root The real path of the checkout.
+ * @param keyboard The keyboard whose keymap each commit must hold.
  * @param candidates The commits, each with the manifests that name it.
  * @param route How the lookup found them.
- * @returns The commits and the route.
- * @throws NoKeymap When a commit holds no keymap, or when the keymaps or their
- *   local includes differ.
+ * @returns The commits, the keyboard, and the route.
+ * @throws NoKeymap When a commit holds no keymap of the keyboard, or when the
+ *   parses differ.
+ * @throws Error When git or keymap-drawer fails in the parse.
  */
-function prove(root: string, candidates: readonly Candidate[], route: Route): Found {
-  const distinct = new Set<string>();
+function prove(root: string, keyboard: Keyboard, candidates: readonly Candidate[], route: Route): Found {
+  const firstOfGroup = new Map<string, string>();
   for (const { commit } of candidates) {
-    const sources = keymapSources((path) => readAt(root, commit, path));
-    if (sources.get(KEYMAP_PATH) === null) throw new NoKeymap(`the commit ${commit} holds no ${KEYMAP_PATH}.`);
-    distinct.add(JSON.stringify([...sources]));
+    const sources = keymapSources(keyboard, (path) => readAt(root, commit, path));
+    const keymapPath = filesOf(keyboard).keymapPath;
+    if (sources.get(keymapPath) === null) {
+      throw new NoKeymap(`the commit ${commit} holds no ${keymapPath}.${otherKeymapHint(root, keyboard, commit, route)}`);
+    }
+    const key = JSON.stringify([...sources]);
+    if (!firstOfGroup.has(key)) firstOfGroup.set(key, commit);
   }
-  if (distinct.size > 1) {
+  if (firstOfGroup.size > 1 && !sameParse(root, keyboard, [...firstOfGroup.values()])) {
     const lines = candidates.map(({ commit, manifests }) => `  ${commit}  ${manifests.join(", ")}`);
     throw new NoKeymap(
       [
-        `The file matches the manifests of ${candidates.length} commits, and their keymaps or the local files that the keymaps include differ:`,
+        `The file matches the manifests of ${candidates.length} commits, and the keymaps that keymap-drawer parses from them differ:`,
         ...lines,
         `The script cannot tell which keymap the file holds.`,
         `Give the firmware directory, or use ${COMMIT_OPTION} to name the commit.`,
       ].join("\n"),
     );
   }
-  return { commits: candidates.map(({ commit }) => commit), route };
+  return { commits: candidates.map(({ commit }) => commit), keyboard, route };
+}
+
+/**
+ * Tell whether keymap-drawer parses the same keymap from each commit.
+ *
+ * The parse is the parse that draws the image (`parseKeymap`), with the label
+ * map of the checkout that holds the script, as `main` uses it. Thus the same
+ * parse gives the same image.
+ *
+ * @param root The real path of the checkout.
+ * @param keyboard The keyboard. The parse reads `config/<keyboard>.keymap`.
+ * @param commits The full hashes of the commits, two or more.
+ * @returns True when the YAML text of each parse is the same.
+ * @throws Error When the label map is missing, or when git, tar, or keymap-drawer fails.
+ */
+function sameParse(root: string, keyboard: Keyboard, commits: readonly string[]): boolean {
+  const labelMap = requireLabelMap(repoRoot());
+  const scratch = mkdtempSync(join(tmpdir(), scratchName("keymap-image-proof") + "-"));
+  try {
+    const parses = commits.map((commit, index) => {
+      const directory = join(scratch, String(index));
+      mkdirSync(directory);
+      return readFileSync(parseKeymap(root, commit, keyboard, labelMap, directory), "utf8");
+    });
+    return parses.every((parse) => parse === parses[0]);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -995,18 +1236,21 @@ export function shown(path: string, root: string): string {
  * @param found The answer of `findKeymap`.
  * @param root The real path of the checkout.
  * @param subjects The subject line of each commit, by full hash.
- * @returns One `commit` line for each commit, a `note` line when there is more
- *   than one commit, and a `route` line.
+ * @returns A `keymap` line that names the keymap of the keyboard, one `commit`
+ *   line for each commit, a `note` line when there is more than one commit, and
+ *   a `route` line.
  * @throws Error When `subjects` holds no subject for a commit.
  */
 export function describe(found: Found, root: string, subjects: ReadonlyMap<string, string>): string[] {
-  const lines = found.commits.map((commit) => {
+  const keymapPath = filesOf(found.keyboard).keymapPath;
+  const lines = [`keymap  ${keymapPath}`];
+  for (const commit of found.commits) {
     const subject = subjects.get(commit);
     if (subject === undefined) throw new Error(`no subject for the commit ${commit}`);
-    return `commit  ${shortSha(commit)}  ${subject}`;
-  });
+    lines.push(`commit  ${shortSha(commit)}  ${subject}`);
+  }
   if (found.commits.length > 1) {
-    lines.push(`note    these commits hold the same ${KEYMAP_PATH}`);
+    lines.push(`note    these commits give the same image of ${keymapPath}`);
   }
 
   const route = found.route;
@@ -1112,19 +1356,26 @@ export function keymapDrawer(args: readonly string[], input?: string): string {
  *
  * @param root The real path of the checkout.
  * @param commit The full hash of the commit.
+ * @param keyboard The keyboard. The parse reads `config/<keyboard>.keymap`.
  * @param labelMap The path of the label map.
  * @param scratch A directory for the files. It must exist.
  * @returns The path of the YAML file.
  * @throws Error When git, tar, or keymap-drawer fails.
  */
-export function parseKeymap(root: string, commit: string, labelMap: string, scratch: string): string {
+export function parseKeymap(
+  root: string,
+  commit: string,
+  keyboard: Keyboard,
+  labelMap: string,
+  scratch: string,
+): string {
   const archive = join(scratch, "config.tar");
-  const outside = [...keymapSources((path) => readAt(root, commit, path))]
+  const outside = [...keymapSources(keyboard, (path) => readAt(root, commit, path))]
     .filter(([path, text]) => text !== null && !path.startsWith(`${CONFIG_DIR}/`))
     .map(([path]) => `${LITERAL_PATHSPEC}${path}`);
   runChild("git", ["archive", "--format=tar", "-o", archive, commit, CONFIG_DIR, ...outside], { cwd: root });
   runChild("tar", ["-x", "-f", archive, "-C", scratch]);
-  const yaml = keymapDrawer(["keymap", "-c", labelMap, "parse", "-z", join(scratch, KEYMAP_PATH)]);
+  const yaml = keymapDrawer(["keymap", "-c", labelMap, "parse", "-z", join(scratch, filesOf(keyboard).keymapPath)]);
   const yamlPath = join(scratch, "keymap.yaml");
   writeFileSync(yamlPath, yaml);
   return yamlPath;
@@ -1222,12 +1473,20 @@ function collectRawBindings(value: unknown, found: Set<string>): void {
  *
  * @param yamlPath The YAML file that `parseKeymap` wrote.
  * @param labelMap The path of the label map.
+ * @param keyboard The keyboard. Its name is the ZMK keyboard for `keymap draw -z`,
+ *   and it decides the physical layout of the keys.
  * @param layers The layers to draw. An empty list draws every layer.
  * @param svgPath The SVG file to write.
  * @throws Error When keymap-drawer fails.
  */
-export function drawSvg(yamlPath: string, labelMap: string, layers: readonly string[], svgPath: string): void {
-  const base = ["keymap", "-c", labelMap, "draw", "-z", ZMK_KEYBOARD, yamlPath, "-o", svgPath];
+export function drawSvg(
+  yamlPath: string,
+  labelMap: string,
+  keyboard: Keyboard,
+  layers: readonly string[],
+  svgPath: string,
+): void {
+  const base = ["keymap", "-c", labelMap, "draw", "-z", keyboard, yamlPath, "-o", svgPath];
   keymapDrawer(layers.length > 0 ? [...base, "-s", ...layers] : base);
 }
 
@@ -1279,18 +1538,24 @@ export function requireLayers(json: unknown, layers: readonly string[], commit: 
 /**
  * Read the command line.
  *
+ * A word that `isKeyboard` accepts (`corne` or `sofle`) names the keyboard. It
+ * can stand at any place. Each other argument without a dash is a path, thus
+ * `./corne` is a path. With no word, the keyboard is `DEFAULT_KEYBOARD`.
+ *
  * @param args The command line after the name of the script.
  * @returns The work that the command line asks for.
  * @throws Error When an option is unknown, when an option has no value or
  *   stands twice (`--layer` can repeat), when more than one path stands there,
- *   when a path and `--commit` stand together, or when `--self-test` does not
- *   stand alone.
+ *   when a path and `--commit` stand together, when `--self-test` does not
+ *   stand alone, when the keyboard word stands twice, or when the keyboard word
+ *   and a path stand together.
  */
 export function parseArgs(args: readonly string[]): Command {
   if (args.length === 1 && args[0] === SELF_TEST_OPTION) return { kind: "self-test" };
 
   let commit: string | null = null;
   let path: string | null = null;
+  let word: Keyboard | null = null;
   let out: string | null = null;
   const layers: string[] = [];
 
@@ -1324,6 +1589,11 @@ export function parseArgs(args: readonly string[]): Command {
       );
     } else if (arg === "") {
       throw new Error("an argument is empty. Give a path, or leave the argument out.");
+    } else if (isKeyboard(arg)) {
+      if (word !== null) {
+        throw new Error(`the command names a keyboard twice. Give ${KEYBOARDS.join(" or ")} one time.`);
+      }
+      word = arg;
     } else {
       if (path !== null) throw new Error(`more than one path stands there (${path} and ${arg}). Give one path.`);
       path = arg;
@@ -1333,8 +1603,18 @@ export function parseArgs(args: readonly string[]): Command {
   if (path !== null && commit !== null) {
     throw new Error(`a path and ${COMMIT_OPTION} cannot stand together. Use one of them.`);
   }
+  if (path !== null && word !== null) {
+    throw new Error(
+      `a path names its own keyboard, through a firmware/<keyboard>/ part or its file name. Give ${KEYBOARDS.join(" or ")} only with no path, or with ${COMMIT_OPTION}.`,
+    );
+  }
+  const keyboard = word ?? DEFAULT_KEYBOARD;
   const target: Target =
-    commit !== null ? { kind: "commit", rev: commit } : path !== null ? { kind: "path", path } : { kind: "latest" };
+    commit !== null
+      ? { kind: "commit", rev: commit, keyboard }
+      : path !== null
+        ? { kind: "path", path }
+        : { kind: "latest", keyboard };
   return { kind: "show", target, layers, out };
 }
 
@@ -1354,11 +1634,29 @@ const FIXTURE_COMMIT_FLAGS = [
   "core.hooksPath=/dev/null",
 ] as const;
 
+/** The keymap of the Sofle in a commit. The tests name it in full. */
+const SOFLE_KEYMAP_PATH = "config/sofle.keymap";
+
+/** The keymap of the Corne in a commit. The tests name it in full. */
+const CORNE_KEYMAP_PATH = "config/corne.keymap";
+
+/** The conf file that both halves of the Sofle share. The tests name it in full. */
+const SOFLE_SHARED_CONF_PATH = "config/sofle.conf";
+
+/** The conf file of the Corne in a commit. The tests name it in full. */
+const CORNE_CONF_PATH = "config/corne.conf";
+
+/** The left half of the Sofle. The tests name it in full. */
+const SOFLE_LEFT = "sofle_left" as const;
+
+/** The right half of the Sofle. The tests name it in full. */
+const SOFLE_RIGHT = "sofle_right" as const;
+
 /** The conf file of the left half in a commit. */
-const LEFT_CONF = confPathOf(LEFT_HALF);
+const LEFT_CONF = confPathOf(SOFLE_LEFT);
 
 /** The conf file of the right half in a commit. */
-const RIGHT_CONF = confPathOf(RIGHT_HALF);
+const RIGHT_CONF = confPathOf(SOFLE_RIGHT);
 
 /** The left conf of the fixture before the role is set. It copies the real history before b2122d6. */
 const OLD_LEFT_CONF = "CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE=256\n";
@@ -1366,8 +1664,8 @@ const OLD_LEFT_CONF = "CONFIG_ZMK_BEHAVIORS_QUEUE_SIZE=256\n";
 /** The right conf of the fixture before the role is set. */
 const OLD_RIGHT_CONF = "CONFIG_I2C=y\n";
 
-/** The bytes of the three firmware files of one fixture build. */
-type FirmwareBytes = Readonly<Record<(typeof FIRMWARE_NAMES)[number], string>>;
+/** The bytes of the three firmware files of one fixture build of the keyboard `K`. */
+type FirmwareBytes<K extends Keyboard> = Readonly<Record<FirmwareNamesOf<K>, string>>;
 
 /**
  * Write the three firmware files of one build and the manifest beside them.
@@ -1377,11 +1675,12 @@ type FirmwareBytes = Readonly<Record<(typeof FIRMWARE_NAMES)[number], string>>;
  *
  * @param directory The directory to create.
  * @param commit The full hash that the manifest names. It need not exist.
+ * @param keyboard The keyboard of the build. It decides the names of the three files.
  * @param bytes The content of each file.
  */
-function writeBuild(directory: string, commit: string, bytes: FirmwareBytes): void {
+function writeBuild<K extends Keyboard>(directory: string, commit: string, keyboard: K, bytes: FirmwareBytes<K>): void {
   mkdirSync(directory, { recursive: true });
-  const files: FileFact[] = FIRMWARE_NAMES.map((name) => {
+  const files: FileFact[] = firmwareNames(keyboard).map((name) => {
     writeFileSync(join(directory, `${name}${FIRMWARE_SUFFIX}`), bytes[name]);
     return {
       name,
@@ -1406,6 +1705,9 @@ function writeBuild(directory: string, commit: string, bytes: FirmwareBytes): vo
   writeFileSync(join(directory, MANIFEST_FILE), renderManifest(manifest));
 }
 
+/** The one file of `Fixture.cornePlain`. Its name is the name that the CI gives to a Corne build. */
+const CORNE_PLAIN_FILE = "corne_left nice_view_adapter nice_view-nice_nano@2.0.0__zmk-zmk.uf2";
+
 /** A git repository with three commits and a firmware tree, in a temporary directory. */
 interface Fixture {
   /** The real path of the temporary directory that holds everything. */
@@ -1424,10 +1726,18 @@ interface Fixture {
   readonly c3: string;
   /** The firmware directories that hold a manifest, for c1, c2, and c3. */
   readonly builds: { readonly c1: string; readonly c2: string; readonly c3: string };
+  /** The keymap of the real checkout for the Corne. Commit c3 holds it. */
+  readonly corneKeymap: string;
+  /** The Corne keymap with `Old` in front of each layer name. Commits c1 and c2 hold it. */
+  readonly oldCorneKeymap: string;
+  /** The Corne firmware directories that hold a manifest, for c1, c2, and c3. */
+  readonly corneBuilds: { readonly c1: string; readonly c2: string; readonly c3: string };
   /** `<c1 short>-vendor`, a directory with no manifest. */
   readonly vendor: string;
   /** `<c3 short>`, a directory with no manifest. */
   readonly plain: string;
+  /** `firmware/corne/<c3 short>`, a Corne directory with no manifest. */
+  readonly cornePlain: string;
 }
 
 /** Read a file of the real checkout, for `keymapSources`. Null when it is no file. */
@@ -1465,9 +1775,13 @@ function fixtureCommit(root: string, message: string): string {
 function makeFixture(): Fixture {
   const base = realpathSync(mkdtempSync(join(tmpdir(), scratchName("keymap-image-test") + "-")));
   try {
-    const keymap = readFileSync(join(repoRoot(), KEYMAP_PATH), "utf8");
+    const keymap = readFileSync(join(repoRoot(), SOFLE_KEYMAP_PATH), "utf8");
     const oldKeymap = keymap.replaceAll('display-name = "', 'display-name = "Old');
     assert.notEqual(oldKeymap, keymap, "K_old must differ from K");
+    const corneKeymap = readFileSync(join(repoRoot(), CORNE_KEYMAP_PATH), "utf8");
+    const oldCorneKeymap = corneKeymap.replaceAll('display-name = "', 'display-name = "Old');
+    assert.notEqual(oldCorneKeymap, corneKeymap, "the old Corne keymap must differ from the Corne keymap");
+    const corneConf = readFileSync(join(repoRoot(), CORNE_CONF_PATH), "utf8");
 
     const root = join(base, "root");
     mkdirSync(join(root, "config"), { recursive: true });
@@ -1478,26 +1792,43 @@ function makeFixture(): Fixture {
       "git must work in the fixture, and not in a different repository",
     );
 
-    const includes: string[] = [];
-    for (const [path, text] of keymapSources(readRealFile)) {
-      if (text === null || path === KEYMAP_PATH) continue;
-      mkdirSync(dirname(join(root, path)), { recursive: true });
-      writeFileSync(join(root, path), text);
-      includes.push(path);
+    const includes = new Set<string>();
+    for (const [keyboard, keymapPath] of [
+      [SOFLE, SOFLE_KEYMAP_PATH],
+      [CORNE, CORNE_KEYMAP_PATH],
+    ] as const) {
+      for (const [path, text] of keymapSources(keyboard, readRealFile)) {
+        if (text === null || path === keymapPath) continue;
+        mkdirSync(dirname(join(root, path)), { recursive: true });
+        writeFileSync(join(root, path), text);
+        includes.add(path);
+      }
     }
-    writeFileSync(join(root, KEYMAP_PATH), oldKeymap);
+    writeFileSync(join(root, SOFLE_KEYMAP_PATH), oldKeymap);
+    writeFileSync(join(root, CORNE_KEYMAP_PATH), oldCorneKeymap);
+    writeFileSync(join(root, CORNE_CONF_PATH), corneConf);
     writeFileSync(join(root, "README.md"), "one");
     writeFileSync(join(root, LEFT_CONF), OLD_LEFT_CONF);
     writeFileSync(join(root, RIGHT_CONF), OLD_RIGHT_CONF);
-    fixtureGit(root, ["add", KEYMAP_PATH, "README.md", LEFT_CONF, RIGHT_CONF, ...includes]);
+    fixtureGit(root, [
+      "add",
+      SOFLE_KEYMAP_PATH,
+      CORNE_KEYMAP_PATH,
+      CORNE_CONF_PATH,
+      "README.md",
+      LEFT_CONF,
+      RIGHT_CONF,
+      ...includes,
+    ]);
     const c1 = fixtureCommit(root, "c1");
     writeFileSync(join(root, "README.md"), "two");
     fixtureGit(root, ["add", "README.md"]);
     const c2 = fixtureCommit(root, "c2");
-    writeFileSync(join(root, KEYMAP_PATH), keymap);
+    writeFileSync(join(root, SOFLE_KEYMAP_PATH), keymap);
+    writeFileSync(join(root, CORNE_KEYMAP_PATH), corneKeymap);
     writeFileSync(join(root, LEFT_CONF), `${OLD_LEFT_CONF}${CENTRAL_SYMBOL}=n\n`);
     writeFileSync(join(root, RIGHT_CONF), `${OLD_RIGHT_CONF}${CENTRAL_SYMBOL}=y\n`);
-    fixtureGit(root, ["add", KEYMAP_PATH, LEFT_CONF, RIGHT_CONF]);
+    fixtureGit(root, ["add", SOFLE_KEYMAP_PATH, CORNE_KEYMAP_PATH, LEFT_CONF, RIGHT_CONF]);
     const c3 = fixtureCommit(root, "c3");
 
     const firmware = join(root, TEST_FIRMWARE_DIR);
@@ -1506,10 +1837,22 @@ function makeFixture(): Fixture {
       c2: join(firmware, `2026-01-02-${shortSha(c2)}`),
       c3: join(firmware, `2026-01-03-${shortSha(c3)}`),
     };
-    writeBuild(builds.c1, c1, { sofle_left: "left 1", sofle_right: "right 1", settings_reset: "reset" });
-    writeBuild(builds.c2, c2, { sofle_left: "left 1", sofle_right: "right 2", settings_reset: "reset" });
-    writeBuild(builds.c3, c3, { sofle_left: "left 3", sofle_right: "right 3", settings_reset: "reset" });
+    writeBuild(builds.c1, c1, SOFLE, { sofle_left: "left 1", sofle_right: "right 1", settings_reset: "reset" });
+    writeBuild(builds.c2, c2, SOFLE, { sofle_left: "left 1", sofle_right: "right 2", settings_reset: "reset" });
+    writeBuild(builds.c3, c3, SOFLE, { sofle_left: "left 3", sofle_right: "right 3", settings_reset: "reset" });
     symlinkSync(basename(builds.c3), join(firmware, LATEST_LINK));
+
+    const corneFirmware = join(root, TEST_CORNE_FIRMWARE_DIR);
+    const corneBuilds = {
+      c1: join(corneFirmware, `2026-01-01-${shortSha(c1)}`),
+      c2: join(corneFirmware, `2026-01-02-${shortSha(c2)}`),
+      c3: join(corneFirmware, `2026-01-03-${shortSha(c3)}`),
+    };
+    const corneOld = { corne_left: "corne left 1", corne_right: "corne right", settings_reset: "reset" } as const;
+    writeBuild(corneBuilds.c1, c1, CORNE, corneOld);
+    writeBuild(corneBuilds.c2, c2, CORNE, corneOld);
+    writeBuild(corneBuilds.c3, c3, CORNE, { ...corneOld, corne_left: "corne left 3" });
+    symlinkSync(basename(corneBuilds.c3), join(corneFirmware, LATEST_LINK));
 
     const vendor = join(firmware, `${shortSha(c1)}-vendor`);
     mkdirSync(vendor);
@@ -1518,7 +1861,27 @@ function makeFixture(): Fixture {
     mkdirSync(plain);
     writeFileSync(join(plain, "sofle_right-nice_nano_v2-zmk.uf2"), "old right");
 
-    return { base, root, firmware, keymap, oldKeymap, c1, c2, c3, builds, vendor, plain };
+    const cornePlain = join(corneFirmware, shortSha(c3));
+    mkdirSync(cornePlain);
+    writeFileSync(join(cornePlain, CORNE_PLAIN_FILE), "old corne left");
+
+    return {
+      base,
+      root,
+      firmware,
+      keymap,
+      oldKeymap,
+      c1,
+      c2,
+      c3,
+      builds,
+      corneKeymap,
+      oldCorneKeymap,
+      corneBuilds,
+      vendor,
+      plain,
+      cornePlain,
+    };
   } catch (error) {
     rmSync(base, { recursive: true, force: true });
     throw error;
@@ -1584,12 +1947,12 @@ function thrown(run: () => unknown): Error {
 
 /** Test `parseArgs`, one assertion for each rule of the command line. */
 function testParseArgs(): void {
-  const showLatest: Command = { kind: "show", target: { kind: "latest" }, layers: [], out: null };
+  const showLatest: Command = { kind: "show", target: { kind: "latest", keyboard: "sofle" }, layers: [], out: null };
   assert.deepEqual(parseArgs([]), showLatest);
   assert.deepEqual(parseArgs([SELF_TEST_OPTION]), { kind: "self-test" });
   assert.deepEqual(parseArgs([COMMIT_OPTION, "6ff5669"]), {
     kind: "show",
-    target: { kind: "commit", rev: "6ff5669" },
+    target: { kind: "commit", rev: "6ff5669", keyboard: "sofle" },
     layers: [],
     out: null,
   });
@@ -1637,6 +2000,37 @@ function testParseArgs(): void {
   // An unknown option is an error that names it.
   plainError(() => parseArgs(["--frobnicate"]), /--frobnicate/);
   plainError(() => parseArgs(["-x"]), /-x/);
+
+  // The keyboard word, corne or sofle, stands at any place. The Sofle is the default.
+  const latestOf = (keyboard: string, layers: string[] = []): Command => ({
+    kind: "show",
+    target: { kind: "latest", keyboard } as Target,
+    layers,
+    out: null,
+  });
+  const commitOf = (keyboard: string): Command => ({
+    kind: "show",
+    target: { kind: "commit", rev: "f1773d9", keyboard } as Target,
+    layers: [],
+    out: null,
+  });
+  assert.deepEqual(parseArgs([]), latestOf("sofle"));
+  assert.deepEqual(parseArgs(["corne"]), latestOf("corne"));
+  assert.deepEqual(parseArgs(["sofle"]), latestOf("sofle"));
+  assert.deepEqual(parseArgs(["corne", COMMIT_OPTION, "f1773d9"]), commitOf("corne"));
+  assert.deepEqual(parseArgs([COMMIT_OPTION, "f1773d9", "corne"]), commitOf("corne"));
+  assert.deepEqual(parseArgs(["corne", LAYER_OPTION, "Symbols"]), latestOf("corne", ["Symbols"]));
+  assert.deepEqual(parseArgs(["./corne"]), {
+    kind: "show",
+    target: { kind: "path", path: "./corne" },
+    layers: [],
+    out: null,
+  });
+  // The word stands once, and not with a path.
+  plainError(() => parseArgs(["corne", "sofle"]), /twice/);
+  plainError(() => parseArgs(["corne", "corne"]), /twice/);
+  plainError(() => parseArgs(["corne", "firmware/x"]), /names its own keyboard/);
+  plainError(() => parseArgs(["firmware/x", "sofle"]), /names its own keyboard/);
 }
 
 /** Test `childEnv` and `runChild`: no `GIT_` key reaches a child. */
@@ -1744,6 +2138,33 @@ const FIXTURE_HOLD_TAP_DTSI = `/ {
 `;
 
 /**
+ * The fixture include, with one combo more. keymap-drawer shows a combo, thus
+ * its parse differs from the parse of `FIXTURE_HOLD_TAP_DTSI`.
+ */
+const FIXTURE_HOLD_TAP_COMBO_DTSI = `/ {
+    behaviors {
+        ${FIXTURE_HOLD_TAP}: fixture_hold_tap {
+            compatible = "zmk,behavior-hold-tap";
+            #binding-cells = <2>;
+            tapping-term-ms = <200>;
+            bindings = <&kp>, <&kp>;
+        };
+    };
+    combos {
+        compatible = "zmk,combos";
+        fixture_combo {
+            timeout-ms = <50>;
+            key-positions = <0 1>;
+            bindings = <&kp ESC>;
+        };
+    };
+};
+`;
+
+/** A second file name for the fixture include, as a renamed include. */
+const RENAMED_INCLUDE = "renamed-hold-tap.dtsi";
+
+/**
  * Change the first key of a keymap to the hold-tap of the fixture include, and
  * add a local include at the end of the text.
  *
@@ -1771,12 +2192,14 @@ function holdTapKeymap(keymap: string, include: string): string {
  * @param changes The new text of some files in `config/`, by file name.
  * @param top The text of some files at the root of the tree, by file name. Each
  *   entry adds a file or replaces the file of the same name.
+ * @param drop The names of some files in `config/` that the new commit does not hold.
  * @returns The full hash of the new commit.
  */
 function sideCommit(
   f: Fixture,
   changes: Readonly<Record<string, string>>,
   top: Readonly<Record<string, string>> = {},
+  drop: readonly string[] = [],
 ): string {
   const entries = new Map<string, string>();
   for (const line of fixtureGit(f.root, ["ls-tree", `${f.c1}:${CONFIG_DIR}`]).split("\n")) {
@@ -1786,6 +2209,7 @@ function sideCommit(
     const blob = runChild("git", ["hash-object", "-w", "--stdin"], { cwd: f.root, input: text }).stdout.trim();
     entries.set(name, `100644 blob ${blob}\t${name}`);
   }
+  for (const name of drop) entries.delete(name);
   const configTree = runChild("git", ["mktree"], { cwd: f.root, input: `${[...entries.values()].join("\n")}\n` })
     .stdout.trim();
   const rootEntries = new Map<string, string>();
@@ -1813,41 +2237,55 @@ function testCentralHalf(f: Fixture): void {
   };
 
   // No file: the left half is central, the ZMK default of the sofle shield.
-  assert.equal(chooseCentralHalf(commit, null, null, null), LEFT_HALF);
-  assert.equal(chooseCentralHalf(commit, null, OLD_LEFT_CONF, OLD_RIGHT_CONF), LEFT_HALF);
+  assert.equal(chooseCentralHalf(SOFLE, commit, null, null, null), SOFLE_LEFT);
+  assert.equal(chooseCentralHalf(SOFLE, commit, null, OLD_LEFT_CONF, OLD_RIGHT_CONF), SOFLE_LEFT);
   // The right half takes the role from the left half.
-  assert.equal(chooseCentralHalf(commit, null, `${CENTRAL_SYMBOL}=n\n`, `${CENTRAL_SYMBOL}=y\n`), RIGHT_HALF);
+  assert.equal(chooseCentralHalf(SOFLE, commit, null, `${CENTRAL_SYMBOL}=n\n`, `${CENTRAL_SYMBOL}=y\n`), SOFLE_RIGHT);
   // The right half alone is not enough. The left half is still central by default.
-  const both = refuse(() => chooseCentralHalf(commit, null, null, `${CENTRAL_SYMBOL}=y\n`), /central half/);
+  const both = refuse(() => chooseCentralHalf(SOFLE, commit, null, null, `${CENTRAL_SYMBOL}=y\n`), /central half/);
   assert.match(both.message, /0123456/);
   // The left half off, and the right half silent: no half is central.
-  refuse(() => chooseCentralHalf(commit, null, `${CENTRAL_SYMBOL}=n\n`, null), /central half/);
+  refuse(() => chooseCentralHalf(SOFLE, commit, null, `${CENTRAL_SYMBOL}=n\n`, null), /central half/);
   // The shared conf sets the symbol: the tool cannot tell the merge order.
   const shared = refuse(
-    () => chooseCentralHalf(commit, `${CENTRAL_SYMBOL}=y\n`, `${CENTRAL_SYMBOL}=n\n`, `${CENTRAL_SYMBOL}=y\n`),
+    () => chooseCentralHalf(SOFLE, commit, `${CENTRAL_SYMBOL}=y\n`, `${CENTRAL_SYMBOL}=n\n`, `${CENTRAL_SYMBOL}=y\n`),
     /sofle\.conf/,
   );
   assert.match(shared.message, /0123456/);
-  refuse(() => chooseCentralHalf(commit, `# ${CENTRAL_SYMBOL} is not set\n`, null, null), /sofle\.conf/);
+  refuse(() => chooseCentralHalf(SOFLE, commit, `# ${CENTRAL_SYMBOL} is not set\n`, null, null), /sofle\.conf/);
   // A shared conf without the symbol does not matter.
-  assert.equal(chooseCentralHalf(commit, "CONFIG_X=y\n", null, null), LEFT_HALF);
+  assert.equal(chooseCentralHalf(SOFLE, commit, "CONFIG_X=y\n", null, null), SOFLE_LEFT);
   // "is not set" reads as n.
   assert.equal(
-    chooseCentralHalf(commit, null, `# ${CENTRAL_SYMBOL} is not set\n`, `${CENTRAL_SYMBOL}=y\n`),
-    RIGHT_HALF,
+    chooseCentralHalf(SOFLE, commit, null, `# ${CENTRAL_SYMBOL} is not set\n`, `${CENTRAL_SYMBOL}=y\n`),
+    SOFLE_RIGHT,
   );
   // The last assignment in a file wins.
   assert.equal(
-    chooseCentralHalf(commit, null, `${CENTRAL_SYMBOL}=y\n${CENTRAL_SYMBOL}=n\n`, `${CENTRAL_SYMBOL}=n\n${CENTRAL_SYMBOL}=y\n`),
-    RIGHT_HALF,
+    chooseCentralHalf(SOFLE, commit, null, `${CENTRAL_SYMBOL}=y\n${CENTRAL_SYMBOL}=n\n`, `${CENTRAL_SYMBOL}=n\n${CENTRAL_SYMBOL}=y\n`),
+    SOFLE_RIGHT,
   );
   // Two central halves are an error too.
-  refuse(() => chooseCentralHalf(commit, null, `${CENTRAL_SYMBOL}=y\n`, `${CENTRAL_SYMBOL}=y\n`), /central half/);
+  refuse(() => chooseCentralHalf(SOFLE, commit, null, `${CENTRAL_SYMBOL}=y\n`, `${CENTRAL_SYMBOL}=y\n`), /central half/);
+
+  // The Corne: the left half is central by default, and the shared conf must not name the symbol.
+  assert.equal(chooseCentralHalf(CORNE, commit, null, null, null), "corne_left");
+  const corneShared = refuse(() => chooseCentralHalf(CORNE, commit, `${CENTRAL_SYMBOL}=y\n`, null, null), /corne\.conf/);
+  assert.match(corneShared.message, /0123456/);
+  assert.doesNotMatch(corneShared.message, /sofle/);
+  const corneSplit = refuse(
+    () => chooseCentralHalf(CORNE, commit, null, `${CENTRAL_SYMBOL}=n\n`, null),
+    /central half/,
+  );
+  assert.doesNotMatch(corneSplit.message, /sofle/);
 
   // The reader gives the role of each commit of the fixture.
-  assert.equal(centralHalfAt(f.root, f.c1), LEFT_HALF);
-  assert.equal(centralHalfAt(f.root, f.c2), LEFT_HALF);
-  assert.equal(centralHalfAt(f.root, f.c3), RIGHT_HALF);
+  assert.equal(centralHalfAt(f.root, f.c1, CORNE), "corne_left");
+  assert.equal(centralHalfAt(f.root, f.c2, CORNE), "corne_left");
+  assert.equal(centralHalfAt(f.root, f.c3, CORNE), "corne_left");
+  assert.equal(centralHalfAt(f.root, f.c1, SOFLE), SOFLE_LEFT);
+  assert.equal(centralHalfAt(f.root, f.c2, SOFLE), SOFLE_LEFT);
+  assert.equal(centralHalfAt(f.root, f.c3, SOFLE), SOFLE_RIGHT);
   // A commit with no conf file at all: the default.
   const bare = fixtureGit(f.root, [
     ...FIXTURE_COMMIT_FLAGS,
@@ -1856,11 +2294,11 @@ function testCentralHalf(f: Fixture): void {
     "-m",
     "bare",
   ]);
-  assert.equal(centralHalfAt(f.root, bare), LEFT_HALF);
+  assert.equal(centralHalfAt(f.root, bare, SOFLE), SOFLE_LEFT);
   // A side commit with a shared conf that sets the symbol stops the reader.
-  const ambiguous = sideCommit(f, { [`${ZMK_KEYBOARD}.conf`]: `${CENTRAL_SYMBOL}=y\n` });
-  assert.equal(fixtureGit(f.root, ["cat-file", "-e", `${ambiguous}:${SHARED_CONF_PATH}`]), "");
-  refuse(() => centralHalfAt(f.root, ambiguous), /sofle\.conf/);
+  const ambiguous = sideCommit(f, { "sofle.conf": `${CENTRAL_SYMBOL}=y\n` });
+  assert.equal(fixtureGit(f.root, ["cat-file", "-e", `${ambiguous}:${SOFLE_SHARED_CONF_PATH}`]), "");
+  refuse(() => centralHalfAt(f.root, ambiguous, SOFLE), /sofle\.conf/);
 }
 
 /** Test the fixture itself: git works inside it, and the two keymaps differ. */
@@ -1868,7 +2306,7 @@ function testFixture(f: Fixture): void {
   assert.equal(realpathSync(fixtureGit(f.root, ["rev-parse", "--show-toplevel"])), f.root);
   assert.notEqual(f.oldKeymap, f.keymap);
   assert.equal(new Set([f.c1, f.c2, f.c3]).size, 3);
-  const blob = (commit: string): string => fixtureGit(f.root, ["rev-parse", `${commit}:${KEYMAP_PATH}`]);
+  const blob = (commit: string): string => fixtureGit(f.root, ["rev-parse", `${commit}:${SOFLE_KEYMAP_PATH}`]);
   assert.equal(blob(f.c1), blob(f.c2));
   assert.notEqual(blob(f.c1), blob(f.c3));
 }
@@ -1900,26 +2338,45 @@ function testFindKeymap(f: Fixture): void {
   };
 
   // 1, 2, 3: the commit route.
-  assert.deepEqual(find({ kind: "commit", rev: shortSha(f.c1) }), {
+  assert.deepEqual(find({ kind: "commit", rev: shortSha(f.c1), keyboard: SOFLE }), {
     commits: [f.c1],
+    keyboard: "sofle",
     route: { kind: "commit", rev: shortSha(f.c1) },
   });
-  assert.deepEqual(find({ kind: "commit", rev: "HEAD~2" }).commits, [f.c1]);
-  noKeymap(() => find({ kind: "commit", rev: "nosuchrev" }), /nosuchrev/);
+  assert.deepEqual(find({ kind: "commit", rev: "HEAD~2", keyboard: SOFLE }).commits, [f.c1]);
+  noKeymap(() => find({ kind: "commit", rev: "nosuchrev", keyboard: SOFLE }), /nosuchrev/);
 
   // 4, 5: latest.
-  assert.deepEqual(find({ kind: "latest" }), {
+  assert.deepEqual(find({ kind: "latest", keyboard: SOFLE }), {
     commits: [f.c3],
+    keyboard: "sofle",
     route: { kind: "manifest", manifest: manifestOf(f.builds.c3) },
   });
   plainError(
-    () => find({ kind: "latest" }, outsideDir(f, "no-latest")),
+    () => find({ kind: "latest", keyboard: SOFLE }, outsideDir(f, "no-latest")),
     /scripts\/get-firmware\.ts sofle/,
+  );
+
+  // 5b: the Corne has its own latest link and its own commit route.
+  assert.deepEqual(find({ kind: "latest", keyboard: CORNE }), {
+    commits: [f.c3],
+    keyboard: "corne",
+    route: { kind: "manifest", manifest: manifestOf(f.corneBuilds.c3) },
+  });
+  assert.deepEqual(find({ kind: "commit", rev: shortSha(f.c1), keyboard: CORNE }), {
+    commits: [f.c1],
+    keyboard: "corne",
+    route: { kind: "commit", rev: shortSha(f.c1) },
+  });
+  plainError(
+    () => find({ kind: "latest", keyboard: CORNE }, outsideDir(f, "no-corne-latest")),
+    /scripts\/get-firmware\.ts corne/,
   );
 
   // 6, 7: a directory with a manifest.
   assert.deepEqual(find(path(f.builds.c1)), {
     commits: [f.c1],
+    keyboard: "sofle",
     route: { kind: "manifest", manifest: manifestOf(f.builds.c1) },
   });
   noKeymap(() => find(path(tamperedCopy("tampered-directory"))), /does not hold its SHA-256/);
@@ -1927,10 +2384,12 @@ function testFindKeymap(f: Fixture): void {
   // 8, 9, 10, 11: a directory with no manifest.
   assert.deepEqual(find(path(f.vendor)), {
     commits: [f.c1],
+    keyboard: "sofle",
     route: { kind: "directory name", directory: f.vendor, hash: shortSha(f.c1) },
   });
   assert.deepEqual(find(path(f.plain)), {
     commits: [f.c3],
+    keyboard: "sofle",
     route: { kind: "directory name", directory: f.plain, hash: shortSha(f.c3) },
   });
   noKeymap(() => find(path(outsideDir(f, "notahash"))), /--commit/);
@@ -1939,6 +2398,7 @@ function testFindKeymap(f: Fixture): void {
   // 12: the sibling manifest decides, and a path through `latest` shows the real path.
   assert.deepEqual(find(path(join(f.firmware, LATEST_LINK, "sofle_right.uf2"))), {
     commits: [f.c3],
+    keyboard: "sofle",
     route: {
       kind: "sha256",
       file: join(f.builds.c3, "sofle_right.uf2"),
@@ -1955,6 +2415,7 @@ function testFindKeymap(f: Fixture): void {
   copyFileSync(join(f.builds.c3, "sofle_right.uf2"), alone);
   assert.deepEqual(find(path(alone)), {
     commits: [f.c3],
+    keyboard: "sofle",
     route: { kind: "sha256", file: alone, sha256: sha256Hex("right 3"), manifests: [manifestOf(f.builds.c3)] },
   });
 
@@ -1968,6 +2429,7 @@ function testFindKeymap(f: Fixture): void {
   const left = outsideFile("left-one", "left 1");
   assert.deepEqual(find(path(left)), {
     commits: [f.c1, f.c2],
+    keyboard: "sofle",
     route: {
       kind: "sha256",
       file: left,
@@ -1991,7 +2453,7 @@ function testFindKeymap(f: Fixture): void {
 
   // 20: a manifest names a commit that the repository does not hold.
   const unknownCommit = outsideDir(f, "unknown-commit");
-  writeBuild(unknownCommit, "0".repeat(40), { sofle_left: "l", sofle_right: "r", settings_reset: "s" });
+  writeBuild(unknownCommit, "0".repeat(40), SOFLE, { sofle_left: "l", sofle_right: "r", settings_reset: "s" });
   const unknownError = noKeymap(() => find(path(unknownCommit)), /git fetch/);
   assert.ok(unknownError.message.includes(`git fetch origin ${"0".repeat(40)}`), unknownError.message);
   assert.match(unknownError.message, /squash merge/);
@@ -2012,7 +2474,25 @@ function testFindKeymap(f: Fixture): void {
     "-m",
     "empty",
   ]);
-  noKeymap(() => find({ kind: "commit", rev: empty }), /config\/sofle\.keymap/);
+  noKeymap(() => find({ kind: "commit", rev: empty, keyboard: SOFLE }), /config\/sofle\.keymap/);
+
+  // 22b: a commit that holds the keymap of the other keyboard gets a hint with the keyboard word.
+  const corneOnly = sideCommit(f, {}, {}, ["sofle.keymap"]);
+  const hint = noKeymap(() => find({ kind: "commit", rev: corneOnly, keyboard: SOFLE }), /holds no config\/sofle\.keymap/);
+  assert.match(hint.message, /It holds config\/corne\.keymap\. Give the word corne with --commit/);
+  const sofleOnly = sideCommit(f, {}, {}, ["corne.keymap"]);
+  const reverse = noKeymap(() => find({ kind: "commit", rev: sofleOnly, keyboard: CORNE }), /holds no config\/corne\.keymap/);
+  assert.match(reverse.message, /It holds config\/sofle\.keymap\. Give the word sofle with --commit/);
+  // A commit that holds neither keymap gets no hint. A commit that holds the keymap gets none either.
+  assert.doesNotMatch(
+    noKeymap(() => find({ kind: "commit", rev: empty, keyboard: CORNE }), /holds no config\/corne\.keymap/).message,
+    /It holds/,
+  );
+  assert.deepEqual(find({ kind: "commit", rev: corneOnly, keyboard: CORNE }).commits, [corneOnly]);
+  // The hint belongs to the commit route. A firmware directory that names the same commit gets none.
+  const corneOnlyBuild = outsideDir(f, "corne-only-build");
+  writeBuild(corneOnlyBuild, corneOnly, SOFLE, { sofle_left: "l", sofle_right: "r", settings_reset: "s" });
+  assert.doesNotMatch(noKeymap(() => find(path(corneOnlyBuild)), /holds no config\/sofle\.keymap/).message, /It holds/);
 
   // 23: the file of the central half is the only file that proves a keymap.
   assert.deepEqual(find(path(join(f.builds.c1, "sofle_left.uf2"))).commits, [f.c1]);
@@ -2042,7 +2522,7 @@ function testFindKeymap(f: Fixture): void {
   // Commit c4 holds K with the conf files of c1, thus the left half is central there too.
   const c4 = sideCommit(f, { "sofle.keymap": f.keymap });
   const c4Build = join(f.firmware, `2026-01-04-${shortSha(c4)}`);
-  writeBuild(c4Build, c4, { sofle_left: "left 1", sofle_right: "right 4", settings_reset: "reset" });
+  writeBuild(c4Build, c4, SOFLE, { sofle_left: "left 1", sofle_right: "right 4", settings_reset: "reset" });
   try {
     const differ = noKeymap(() => find(path(outsideFile("differ", "left 1"))), /differ/);
     for (const commit of [f.c1, f.c2, c4]) assert.match(differ.message, new RegExp(shortSha(commit)));
@@ -2092,7 +2572,7 @@ function testFindKeymap(f: Fixture): void {
   // 32: a build whose commit the repository does not hold stays in the refusal of settings_reset.
   const missing9 = "9".repeat(40);
   const missing9Build = join(f.firmware, "2026-01-09-9999999");
-  writeBuild(missing9Build, missing9, { sofle_left: "left 9", sofle_right: "right 9", settings_reset: "reset" });
+  writeBuild(missing9Build, missing9, SOFLE, { sofle_left: "left 9", sofle_right: "right 9", settings_reset: "reset" });
   try {
     const resetMissing = noKeymap(() => find(path(outsideFile("reset-missing", "reset"))), /holds no keymap/);
     for (const build of [f.builds.c1, f.builds.c2, f.builds.c3, missing9Build]) {
@@ -2108,8 +2588,8 @@ function testFindKeymap(f: Fixture): void {
   const missing8 = "8".repeat(40);
   const missing8Build = join(f.firmware, "2026-01-08-8888888");
   const missing89Build = join(f.firmware, "2026-01-09-9999999");
-  writeBuild(missing8Build, missing8, { sofle_left: "left 89", sofle_right: "right 8", settings_reset: "reset" });
-  writeBuild(missing89Build, missing9, { sofle_left: "left 89", sofle_right: "right 9", settings_reset: "reset" });
+  writeBuild(missing8Build, missing8, SOFLE, { sofle_left: "left 89", sofle_right: "right 8", settings_reset: "reset" });
+  writeBuild(missing89Build, missing9, SOFLE, { sofle_left: "left 89", sofle_right: "right 9", settings_reset: "reset" });
   try {
     const missingBoth = noKeymap(() => find(path(outsideFile("missing-both", "left 89"))), /--commit/);
     assert.ok(missingBoth.message.includes(missing8), missingBoth.message);
@@ -2125,26 +2605,29 @@ function testFindKeymap(f: Fixture): void {
   const twinBuilds = (commits: readonly [string, string], left: string): string[] => {
     const builds = commits.map((commit, index) => join(f.firmware, `2026-01-0${5 + index}-${shortSha(commit)}`));
     builds.forEach((build, index) => {
-      writeBuild(build, commits[index], { sofle_left: left, sofle_right: `right ${left} ${index}`, settings_reset: "reset" });
+      writeBuild(build, commits[index], SOFLE, { sofle_left: left, sofle_right: `right ${left} ${index}`, settings_reset: "reset" });
     });
     return builds;
   };
   const shorterTerm = FIXTURE_HOLD_TAP_DTSI.replace("<200>", "<150>");
   assert.notEqual(shorterTerm, FIXTURE_HOLD_TAP_DTSI);
 
-  // 34: two commits with one keymap blob and different local includes stop the scan.
+  // 34: two commits with one keymap blob and includes that differ only in the
+  // tapping term. The image shows no tapping term, thus keymap-drawer parses the
+  // same keymap, and the scan accepts both commits.
   const htKeymap = holdTapKeymap(f.keymap, FIXTURE_INCLUDE);
   const htA = sideCommit(f, { "sofle.keymap": htKeymap, [FIXTURE_INCLUDE]: FIXTURE_HOLD_TAP_DTSI });
   const htB = sideCommit(f, { "sofle.keymap": htKeymap, [FIXTURE_INCLUDE]: shorterTerm });
   const htBuilds = twinBuilds([htA, htB], "left ht");
   try {
-    const htDiffer = noKeymap(() => find(path(outsideFile("ht-differ", "left ht"))), /differ/);
-    for (const commit of [htA, htB]) assert.match(htDiffer.message, new RegExp(shortSha(commit)));
+    assert.deepEqual(find(path(outsideFile("ht-same", "left ht"))).commits, [htA, htB]);
   } finally {
     for (const build of htBuilds) rmSync(build, { recursive: true, force: true });
   }
 
-  // 35: the walk follows a nested include. The inner file differs, the outer file does not.
+  // 35: the walk follows a nested include. The inner file differs, the outer
+  // file does not. The inner file of B adds a combo, thus the parses differ, and
+  // the scan refuses.
   const nestedKeymap = holdTapKeymap(f.keymap, "outer.dtsi");
   const nestedA = sideCommit(f, {
     "sofle.keymap": nestedKeymap,
@@ -2154,7 +2637,7 @@ function testFindKeymap(f: Fixture): void {
   const nestedB = sideCommit(f, {
     "sofle.keymap": nestedKeymap,
     "outer.dtsi": '#include "inner.dtsi"\n',
-    "inner.dtsi": shorterTerm,
+    "inner.dtsi": FIXTURE_HOLD_TAP_COMBO_DTSI,
   });
   const nestedBuilds = twinBuilds([nestedA, nestedB], "left nested");
   try {
@@ -2178,6 +2661,170 @@ function testFindKeymap(f: Fixture): void {
   } finally {
     for (const build of confBuilds) rmSync(build, { recursive: true, force: true });
   }
+
+  // 37: two commits whose keymaps include one hold-tap under two file names, as
+  // beb32b9 and 16eebbf did on the Corne. The text of the keymaps differs, the parse does not.
+  const renamedA = sideCommit(f, {
+    "sofle.keymap": holdTapKeymap(f.keymap, FIXTURE_INCLUDE),
+    [FIXTURE_INCLUDE]: FIXTURE_HOLD_TAP_DTSI,
+  });
+  const renamedB = sideCommit(f, {
+    "sofle.keymap": holdTapKeymap(f.keymap, RENAMED_INCLUDE),
+    [RENAMED_INCLUDE]: FIXTURE_HOLD_TAP_DTSI,
+  });
+  const renamedBuilds = twinBuilds([renamedA, renamedB], "left renamed");
+  try {
+    assert.deepEqual(find(path(outsideFile("renamed-same", "left renamed"))).commits, [renamedA, renamedB]);
+  } finally {
+    for (const build of renamedBuilds) rmSync(build, { recursive: true, force: true });
+  }
+}
+
+/** Test `keyboardOfPath` alone. It reads no file, so the paths here need not exist. */
+function testKeyboardOfPath(): void {
+  const zmkCorne = "corne_right nice_view_adapter nice_view-nice_nano@2.0.0__zmk-zmk.uf2";
+  // Rule A reads only the part below the root of the checkout. A path outside the root keeps all of its parts.
+  const below = "/h/firmware/corne/keyboards";
+  assert.equal(keyboardOfPath(`${below}/firmware/sofle/latest`, false, below), "sofle");
+  assert.equal(keyboardOfPath(`${below}/firmware/sofle/b/x.uf2`, true, below), "sofle");
+  assert.equal(keyboardOfPath(`${below}/config`, false, below), DEFAULT_KEYBOARD);
+  assert.equal(keyboardOfPath(below, false, below), DEFAULT_KEYBOARD, "the root itself names nothing");
+  assert.equal(keyboardOfPath("/d/firmware/corne/x/corne_left.uf2", true, "/h/r"), "corne");
+  assert.equal(keyboardOfPath("/h/r2/firmware/corne/x", false, "/h/r"), "corne", "a sibling with the same prefix is outside");
+  const outside = thrown(() => keyboardOfPath("/d/firmware/corne/firmware/sofle/b", false, "/h/r"));
+  assert.ok(outside instanceof NoKeymap, "expected NoKeymap for a path outside the root");
+  assert.match(outside.message, /names more than one keyboard: corne and sofle/);
+  // Rule A: a `firmware/<keyboard>` pair names the keyboard, for a file and for a directory.
+  assert.equal(keyboardOfPath("/r/firmware/corne/2026-01-01-abc", false, "/r"), "corne");
+  assert.equal(keyboardOfPath("/r/firmware/sofle/2026-01-01-abc/x.uf2", true, "/r"), "sofle");
+  assert.equal(keyboardOfPath("/r/firmware/corne", false, "/r"), "corne");
+  // Rule B: a file name that starts with `<keyboard>_left` or `<keyboard>_right`.
+  assert.equal(keyboardOfPath("/t/corne_left.uf2", true, "/t"), "corne");
+  assert.equal(keyboardOfPath(`/t/${zmkCorne}`, true, "/t"), "corne");
+  assert.equal(keyboardOfPath("/t/sofle_right-nice_nano_v2-zmk.uf2", true, "/t"), "sofle");
+  assert.equal(keyboardOfPath("/t/sofle_left.uf2", true, "/t"), "sofle");
+  // Names that tell nothing give the default keyboard.
+  assert.equal(keyboardOfPath("/t/settings_reset.uf2", true, "/t"), DEFAULT_KEYBOARD);
+  assert.equal(keyboardOfPath("/t/file.uf2", true, "/t"), DEFAULT_KEYBOARD);
+  assert.equal(keyboardOfPath("/t/corne_left", false, "/t"), DEFAULT_KEYBOARD, "a directory never names a keyboard by its name");
+  assert.equal(keyboardOfPath("/t/firmwares/corne", false, "/t"), DEFAULT_KEYBOARD);
+  assert.equal(keyboardOfPath("/t/firmware/cornea", false, "/t"), DEFAULT_KEYBOARD);
+  assert.equal(keyboardOfPath("/t/firmware", false, "/t"), DEFAULT_KEYBOARD);
+  // A conflict throws NoKeymap, and the message names the keyboards in the order of KEYBOARDS.
+  for (const [path, isFile] of [
+    ["/t/firmware/sofle/b/corne_left.uf2", true],
+    ["/t/firmware/corne/firmware/sofle/b", false],
+    ["/t/firmware/sofle/firmware/corne", false],
+  ] as const) {
+    const error = thrown(() => keyboardOfPath(path, isFile, "/t"));
+    assert.ok(error instanceof NoKeymap, `expected NoKeymap for ${path}`);
+    assert.match(error.message, /names more than one keyboard: corne and sofle\. The script cannot tell/);
+    assert.match(error.message, /A path names its keyboard/);
+  }
+  // The same keyboard from two rules is no conflict.
+  assert.equal(keyboardOfPath("/t/firmware/corne/b/corne_left.uf2", true, "/t"), "corne");
+  assert.equal(keyboardOfPath("/t/firmware/corne/firmware/corne", false, "/t"), "corne");
+}
+
+/** Test that a path names its keyboard, through `firmware/<keyboard>/` or its file name. */
+function testFindCorneKeymap(f: Fixture): void {
+  const find = (target: Target, root: string = f.root): Found => findKeymap(target, root);
+  const path = (value: string): Target => ({ kind: "path", path: value });
+  const manifestOf = (directory: string): string => join(directory, MANIFEST_FILE);
+  /** Run a function that must throw `NoKeymap`, which is exit code 1. */
+  const noKeymap = (run: () => unknown, pattern: RegExp): NoKeymap => {
+    const error = thrown(run);
+    assert.ok(error instanceof NoKeymap, `expected NoKeymap, but got: ${error.message}`);
+    assert.match(error.message, pattern);
+    return error;
+  };
+  /** Write a file with some bytes in a directory of its own, outside the root. */
+  const outsideFile = (directory: string, name: string, bytes: string): string => {
+    const file = join(outsideDir(f, directory), name);
+    writeFileSync(file, bytes);
+    return file;
+  };
+  const corneLatest = join(f.root, TEST_CORNE_FIRMWARE_DIR, LATEST_LINK);
+
+  // A Corne directory with a manifest, and the link to it.
+  assert.deepEqual(find(path(f.corneBuilds.c1)), {
+    commits: [f.c1],
+    keyboard: "corne",
+    route: { kind: "manifest", manifest: manifestOf(f.corneBuilds.c1) },
+  });
+  assert.deepEqual(find(path(corneLatest)), {
+    commits: [f.c3],
+    keyboard: "corne",
+    route: { kind: "manifest", manifest: manifestOf(f.corneBuilds.c3) },
+  });
+
+  // A Corne file beside its manifest.
+  assert.deepEqual(find(path(join(corneLatest, "corne_left.uf2"))), {
+    commits: [f.c3],
+    keyboard: "corne",
+    route: {
+      kind: "sha256",
+      file: join(f.corneBuilds.c3, "corne_left.uf2"),
+      sha256: sha256Hex("corne left 3"),
+      manifests: [manifestOf(f.corneBuilds.c3)],
+    },
+  });
+  const peripheral = noKeymap(() => find(path(join(corneLatest, "corne_right.uf2"))), /corne_right/);
+  assert.match(peripheral.message, /the central half is corne_left/);
+  noKeymap(() => find(path(join(corneLatest, "settings_reset.uf2"))), /the central half is corne_left/);
+
+  // A Corne file alone. The file name names the keyboard.
+  const lone = outsideFile("corne-lone-3", "corne_left.uf2", "corne left 3");
+  assert.deepEqual(find(path(lone)), {
+    commits: [f.c3],
+    keyboard: "corne",
+    route: { kind: "sha256", file: lone, sha256: sha256Hex("corne left 3"), manifests: [manifestOf(f.corneBuilds.c3)] },
+  });
+  const loneOld = outsideFile("corne-lone-1", "corne_left.uf2", "corne left 1");
+  assert.deepEqual(find(path(loneOld)), {
+    commits: [f.c1, f.c2],
+    keyboard: "corne",
+    route: {
+      kind: "sha256",
+      file: loneOld,
+      sha256: sha256Hex("corne left 1"),
+      manifests: [manifestOf(f.corneBuilds.c1), manifestOf(f.corneBuilds.c2)],
+    },
+  });
+  const nobody = noKeymap(() => find(path(outsideFile("corne-nobody", "corne_left.uf2", "nobody corne"))), /firmware\/corne/);
+  assert.match(nobody.message, new RegExp(sha256Hex("nobody corne")));
+
+  // A Corne directory whose file the manifest does not hold.
+  const tampered = join(outsideDir(f, "corne-tampered"), "copy");
+  cpSync(f.corneBuilds.c3, tampered, { recursive: true });
+  writeFileSync(join(tampered, "corne_left.uf2"), "other corne bytes");
+  noKeymap(() => find(path(join(tampered, "corne_left.uf2"))), /stands beside/);
+
+  // A Corne directory with no manifest. Its name starts with a commit hash.
+  assert.deepEqual(find(path(f.cornePlain)), {
+    commits: [f.c3],
+    keyboard: "corne",
+    route: { kind: "directory name", directory: f.cornePlain, hash: shortSha(f.c3) },
+  });
+
+  // Two rules name two keyboards.
+  const conflict = join(outsideDir(f, "firmware/sofle/b"), "corne_left.uf2");
+  writeFileSync(conflict, "corne left 3");
+  noKeymap(() => find(path(conflict)), /names more than one keyboard: corne and sofle/);
+
+  // A Corne manifest in a path with no keyboard. The manifest names files that the Sofle has not.
+  const wrong = join(outsideDir(f, "corne-no-keyboard"), "copy");
+  cpSync(f.corneBuilds.c1, wrong, { recursive: true });
+  const wrongDirectory = noKeymap(() => find(path(wrong)), /corne_left\.uf2, which is no file of the sofle/);
+  assert.match(wrongDirectory.message, /A path names its keyboard/);
+  const wrongFile = noKeymap(() => find(path(join(wrong, "settings_reset.uf2"))), /which is no file of the sofle/);
+  assert.match(wrongFile.message, /A path names its keyboard/);
+
+  // A path with no keyboard still gives the Sofle.
+  assert.equal(find(path(outsideFile("plain-sofle", "file.uf2", "right 3"))).keyboard, "sofle");
+  const sofleCopy = join(outsideDir(f, "sofle-copy"), "copy");
+  cpSync(f.builds.c3, sofleCopy, { recursive: true });
+  assert.equal(find(path(sofleCopy)).keyboard, "sofle");
 }
 
 /** Test `shown` and `describe` against the fixture. */
@@ -2194,13 +2841,15 @@ function testDescribe(f: Fixture): void {
   ]);
 
   // The route is a commit.
-  assert.deepEqual(describe(findKeymap({ kind: "commit", rev: shortSha(f.c1) }, f.root), f.root, subjects), [
+  assert.deepEqual(describe(findKeymap({ kind: "commit", rev: shortSha(f.c1), keyboard: SOFLE }, f.root), f.root, subjects), [
+    `keymap  config/sofle.keymap`,
     `commit  ${shortSha(f.c1)}  first subject`,
     `route   --commit ${shortSha(f.c1)}`,
   ]);
 
   // The route is a manifest.
-  assert.deepEqual(describe(findKeymap({ kind: "latest" }, f.root), f.root, subjects), [
+  assert.deepEqual(describe(findKeymap({ kind: "latest", keyboard: SOFLE }, f.root), f.root, subjects), [
+    `keymap  config/sofle.keymap`,
     `commit  ${shortSha(f.c3)}  third subject`,
     `route   manifest firmware/sofle/2026-01-03-${shortSha(f.c3)}/MANIFEST.md`,
   ]);
@@ -2209,56 +2858,74 @@ function testDescribe(f: Fixture): void {
   const left = join(outsideDir(f, "describe-left"), "sofle_left.uf2");
   writeFileSync(left, "left 1");
   assert.deepEqual(describe(findKeymap({ kind: "path", path: left }, f.root), f.root, subjects), [
+    `keymap  config/sofle.keymap`,
     `commit  ${shortSha(f.c1)}  first subject`,
     `commit  ${shortSha(f.c2)}  second subject`,
-    "note    these commits hold the same config/sofle.keymap",
+    "note    these commits give the same image of config/sofle.keymap",
     `route   SHA-256 ${sha256Hex("left 1")} of ${left}, in firmware/sofle/2026-01-01-${shortSha(f.c1)}/MANIFEST.md, ` +
       `firmware/sofle/2026-01-02-${shortSha(f.c2)}/MANIFEST.md`,
   ]);
 
   // The route is a directory name.
   assert.deepEqual(describe(findKeymap({ kind: "path", path: f.vendor }, f.root), f.root, subjects), [
+    `keymap  config/sofle.keymap`,
     `commit  ${shortSha(f.c1)}  first subject`,
     `route   directory name ${shortSha(f.c1)}-vendor, through git rev-parse ${shortSha(f.c1)}`,
   ]);
 
+  // The Corne: the first line names the keymap of the Corne, and so does the note.
+  assert.deepEqual(describe(findKeymap({ kind: "latest", keyboard: CORNE }, f.root), f.root, subjects), [
+    `keymap  config/corne.keymap`,
+    `commit  ${shortSha(f.c3)}  third subject`,
+    `route   manifest firmware/corne/2026-01-03-${shortSha(f.c3)}/MANIFEST.md`,
+  ]);
+  // c1 and c2 hold the same Corne keymap, thus the result can name both.
+  const corneTwo = { ...findKeymap({ kind: "commit", rev: shortSha(f.c1), keyboard: CORNE }, f.root), commits: [f.c1, f.c2] };
+  const corneSame = describe(corneTwo, f.root, subjects);
+  assert.deepEqual(corneSame.slice(0, 4), [
+    `keymap  config/corne.keymap`,
+    `commit  ${shortSha(f.c1)}  first subject`,
+    `commit  ${shortSha(f.c2)}  second subject`,
+    "note    these commits give the same image of config/corne.keymap",
+  ]);
+
   // A commit with no subject is an error.
-  plainError(() => describe({ commits: [f.c1], route: { kind: "commit", rev: "x" } }, f.root, new Map()), /subject/);
+  plainError(() => describe({ commits: [f.c1], route: { kind: "commit", rev: "x" }, keyboard: SOFLE }, f.root, new Map()), /subject/);
 }
 
 /** Test `keymapSources` on hand-made files. The reader is a map, and no tool runs. */
 function testKeymapSources(): void {
   const walk = (files: Readonly<Record<string, string>>): { keys: string[]; asked: string[]; sources: ReadonlyMap<string, string | null> } => {
     const asked: string[] = [];
-    const sources = keymapSources((path) => {
+    const sources = keymapSources(SOFLE, (path) => {
       asked.push(path);
       return path in files ? files[path] : null;
     });
     return { keys: [...sources.keys()], asked, sources };
   };
-  const keymap = (...lines: string[]): Record<string, string> => ({ [KEYMAP_PATH]: `${lines.join("\n")}\n` });
+  const keymap = (...lines: string[]): Record<string, string> => ({ [SOFLE_KEYMAP_PATH]: `${lines.join("\n")}\n` });
 
   // No include gives the keymap only.
-  assert.deepEqual(walk(keymap("/ {};")).keys, [KEYMAP_PATH]);
+  assert.deepEqual(walk(keymap("/ {};")).keys, [SOFLE_KEYMAP_PATH]);
 
   // A system include is not followed.
-  assert.deepEqual(walk(keymap("#include <behaviors.dtsi>")).asked, [KEYMAP_PATH]);
+  assert.deepEqual(walk(keymap("#include <behaviors.dtsi>")).asked, [SOFLE_KEYMAP_PATH]);
 
   // A local include is followed, relative to the file that holds it.
-  assert.deepEqual(walk({ ...keymap('#include "a.dtsi"'), "config/a.dtsi": "x" }).keys, ["config/a.dtsi", KEYMAP_PATH]);
+  assert.deepEqual(walk({ ...keymap('#include "a.dtsi"'), "config/a.dtsi": "x" }).keys, ["config/a.dtsi", SOFLE_KEYMAP_PATH]);
   assert.deepEqual(
     walk({ ...keymap('#include "a.dtsi"'), "config/a.dtsi": '#include "sub/b.dtsi"', "config/sub/b.dtsi": "x" }).keys,
-    ["config/a.dtsi", KEYMAP_PATH, "config/sub/b.dtsi"],
+    ["config/a.dtsi", SOFLE_KEYMAP_PATH, "config/sub/b.dtsi"],
   );
 
   // Spaces in the directive do not hide it.
-  assert.deepEqual(walk({ ...keymap('  #  include   "c.dtsi"'), "config/c.dtsi": "x" }).keys, ["config/c.dtsi", KEYMAP_PATH]);
+  assert.deepEqual(walk({ ...keymap('  #  include   "c.dtsi"'), "config/c.dtsi": "x" }).keys, ["config/c.dtsi", SOFLE_KEYMAP_PATH]);
 
   // A line comment hides the directive.
-  assert.deepEqual(walk(keymap('// #include "d.dtsi"')).asked, [KEYMAP_PATH]);
+  assert.deepEqual(walk(keymap('// #include "d.dtsi"')).asked, [SOFLE_KEYMAP_PATH]);
 
   // A path with `..` is normalized, and it stays inside the repository.
-  assert.deepEqual(walk({ ...keymap('#include "../top.dtsi"'), "top.dtsi": "x" }).keys, [KEYMAP_PATH, "top.dtsi"]);
+  assert.deepEqual(walk({ ...keymap('#include "../top.dtsi"'), "top.dtsi": "x" }).keys, [SOFLE_KEYMAP_PATH, "top.dtsi"]);
 
   // A missing file stands with null.
   assert.equal(walk(keymap('#include "gone.dtsi"')).sources.get("config/gone.dtsi"), null);
@@ -2267,11 +2934,20 @@ function testKeymapSources(): void {
   const outside = walk(keymap('#include "../../out.dtsi"', '#include "/etc/x.dtsi"'));
   assert.equal(outside.sources.get("../out.dtsi"), null);
   assert.equal(outside.sources.get("/etc/x.dtsi"), null);
-  assert.deepEqual(outside.asked, [KEYMAP_PATH]);
+  assert.deepEqual(outside.asked, [SOFLE_KEYMAP_PATH]);
 
   // A cycle ends, and each path is read once.
   const cycle = walk({ ...keymap('#include "a.dtsi"'), "config/a.dtsi": '#include "sofle.keymap"' });
-  assert.deepEqual(cycle.asked, [KEYMAP_PATH, "config/a.dtsi"]);
+  assert.deepEqual(cycle.asked, [SOFLE_KEYMAP_PATH, "config/a.dtsi"]);
+
+  // The walk starts at the keymap of the keyboard that it gets.
+  const corneAsked: string[] = [];
+  const corneSources = keymapSources(CORNE, (path) => {
+    corneAsked.push(path);
+    return path === CORNE_KEYMAP_PATH ? '#include "corne-only.dtsi"\n' : path === "config/corne-only.dtsi" ? "x" : null;
+  });
+  assert.deepEqual(corneAsked, [CORNE_KEYMAP_PATH, "config/corne-only.dtsi"]);
+  assert.deepEqual([...corneSources.keys()], ["config/corne-only.dtsi", CORNE_KEYMAP_PATH]);
 
   // The keys come out sorted.
   const sorted = walk({ ...keymap('#include "z.dtsi"', '#include "b.dtsi"'), "config/z.dtsi": "x", "config/b.dtsi": "x" }).keys;
@@ -2339,25 +3015,61 @@ function rawBindingMap(json: unknown): Record<string, unknown> {
   return map as Record<string, unknown>;
 }
 
-/** Test the label map and keymap-drawer, with the real `uvx`. */
+/**
+ * The macros that only old commits of `config/corne.keymap` hold, each with the
+ * key of the current Corne keymap that the fixture changes to it. `f1773d9`
+ * holds `&browsertab`, and `c0657e1` holds `&adob`.
+ */
+const OLD_CORNE_MACROS = [
+  ["&kp TAB ", "&browsertab "],
+  ["&kp Q ", "&adob "],
+] as const;
+
+/** Test the label map and keymap-drawer for each keyboard, with the real `uvx`. */
 function testLabelMap(f: Fixture): void {
   const root = repoRoot();
   const labelMap = requireLabelMap(root);
 
-  // The acceptance test: the real keymap shows no raw binding.
-  const raw = withScratch((scratch) => rawBindings(keymapJson(parseKeymap(f.root, f.c3, labelMap, scratch))));
-  assert.deepEqual(raw, [], `these bindings show raw. Add a label for each one to ${LABEL_MAP_FILE}: ${raw.join(", ")}`);
-
-  // The guard can fail: with an empty map, raw bindings show. The label map names each one.
-  const bare = withScratch((scratch) => {
-    const emptyMap = join(scratch, "empty-labels.yaml");
-    writeFileSync(emptyMap, "parse_config:\n  raw_binding_map: {}\n");
-    return rawBindings(keymapJson(parseKeymap(f.root, f.c3, emptyMap, scratch)));
-  });
-  assert.ok(bare.length > 0, "an empty label map must show raw bindings");
   const labels = rawBindingMap(keymapJson(labelMap));
-  for (const binding of bare) {
-    assert.ok(binding in labels, `${LABEL_MAP_FILE} has no label for ${binding}`);
+  // No current keymap holds the old macros of the Corne, thus a side commit puts
+  // each one on a key of the Corne keymap.
+  const macroKeymap = OLD_CORNE_MACROS.reduce((text, [key, macro]) => {
+    assert.ok(text.includes(key), `the Corne keymap holds no ${key}`);
+    return text.replace(key, macro);
+  }, f.corneKeymap);
+  const cases = [
+    ...KEYBOARDS.map((keyboard) => ({ name: `the ${keyboard} keymap`, keyboard, commit: f.c3, needed: [] as string[] })),
+    {
+      name: "the corne keymap with the old macros",
+      keyboard: CORNE,
+      commit: sideCommit(f, { "corne.keymap": macroKeymap }),
+      needed: OLD_CORNE_MACROS.map(([, macro]) => macro.trim()),
+    },
+  ];
+  for (const { name, keyboard, commit, needed } of cases) {
+    // The acceptance test: the keymap shows no raw binding.
+    const raw = withScratch((scratch) =>
+      rawBindings(keymapJson(parseKeymap(f.root, commit, keyboard, labelMap, scratch))),
+    );
+    assert.deepEqual(
+      raw,
+      [],
+      `${name} shows these bindings raw. Add a label for each one to ${LABEL_MAP_FILE}: ${raw.join(", ")}`,
+    );
+
+    // The guard can fail: with an empty map, raw bindings show. The label map names each one.
+    const bare = withScratch((scratch) => {
+      const emptyMap = join(scratch, "empty-labels.yaml");
+      writeFileSync(emptyMap, "parse_config:\n  raw_binding_map: {}\n");
+      return rawBindings(keymapJson(parseKeymap(f.root, commit, keyboard, emptyMap, scratch)));
+    });
+    assert.ok(bare.length > 0, `an empty label map must show raw bindings of ${name}`);
+    for (const binding of needed) {
+      assert.ok(bare.includes(binding), `with an empty label map, ${name} must show ${binding} raw`);
+    }
+    for (const binding of bare) {
+      assert.ok(binding in labels, `${LABEL_MAP_FILE} has no label for ${binding} of ${name}`);
+    }
   }
 
   // The labels are short. A key is narrow.
@@ -2369,15 +3081,44 @@ function testLabelMap(f: Fixture): void {
   }
 
   // The parse reads the keymap of the commit that it gets.
-  const oldNames = withScratch((scratch) => layerNames(keymapJson(parseKeymap(f.root, f.c1, labelMap, scratch))));
+  const oldNames = withScratch((scratch) => layerNames(keymapJson(parseKeymap(f.root, f.c1, SOFLE, labelMap, scratch))));
   assert.ok(oldNames.every((name) => name.startsWith("Old")), `old layers: ${oldNames.join(", ")}`);
-  const newNames = withScratch((scratch) => layerNames(keymapJson(parseKeymap(f.root, f.c3, labelMap, scratch))));
+  const newNames = withScratch((scratch) => layerNames(keymapJson(parseKeymap(f.root, f.c3, SOFLE, labelMap, scratch))));
   assert.ok(newNames.length > 0);
   assert.ok(newNames.every((name) => !name.startsWith("Old")), `new layers: ${newNames.join(", ")}`);
 
   // A checkout with no label map is an error that names the file.
   withScratch((scratch) => {
     plainError(() => requireLabelMap(scratch), /keymap-drawer\.yaml/);
+  });
+}
+
+/** Test the parse and the drawing of the Corne keymap, with the real `uvx`. */
+function testCorneDrawing(f: Fixture): void {
+  const labelMap = requireLabelMap(repoRoot());
+  const layersAt = (commit: string): string[] =>
+    withScratch((scratch) => layerNames(keymapJson(parseKeymap(f.root, commit, CORNE, labelMap, scratch))));
+
+  // The parse reads the Corne keymap of the commit that it gets.
+  assert.deepEqual(layersAt(f.c3), ["Base", "NavNum", "Symbols", "System", "Extra"]);
+  const oldNames = layersAt(f.c1);
+  assert.ok(oldNames.length > 0 && oldNames.every((name) => name.startsWith("Old")), `old layers: ${oldNames.join(", ")}`);
+
+  // The drawing uses the layout of the Corne, and it draws every layer when none is named.
+  withScratch((scratch) => {
+    const yamlPath = parseKeymap(f.root, f.c3, CORNE, labelMap, scratch);
+    const svgPath = join(scratch, "corne.svg");
+    drawSvg(yamlPath, labelMap, CORNE, [], svgPath);
+    const svg = readFileSync(svgPath, "utf8");
+    for (const name of ["Base", "NavNum", "Symbols", "System", "Extra"]) {
+      assert.ok(svg.includes(`${name}:`), `the SVG holds no title for the layer ${name}`);
+    }
+    // A named layer draws that layer alone.
+    const oneSvgPath = join(scratch, "corne-one.svg");
+    drawSvg(yamlPath, labelMap, CORNE, ["Base"], oneSvgPath);
+    const one = readFileSync(oneSvgPath, "utf8");
+    assert.ok(one.includes("Base:"));
+    assert.ok(!one.includes("NavNum:"), "a named layer draws that layer alone");
   });
 }
 
@@ -2468,22 +3209,23 @@ function wholeRun(f: Fixture, args: readonly string[], options: { cwd: string; i
 }
 
 /** Give the layer names of the keymap of a commit, as keymap-drawer parses it. */
-function layersOf(root: string, commit: string, labelMap: string): string[] {
-  return withScratch((scratch) => layerNames(keymapJson(parseKeymap(root, commit, labelMap, scratch))));
+function layersOf(root: string, commit: string, keyboard: Keyboard, labelMap: string): string[] {
+  return withScratch((scratch) => layerNames(keymapJson(parseKeymap(root, commit, keyboard, labelMap, scratch))));
 }
 
 /** Test the whole tool, with the real `uvx` and a shim `rsvg-convert` and `ic`. */
 function testWholeRuns(f: Fixture): void {
   installTool(f);
   const labelMap = join(f.root, LABEL_MAP_FILE);
-  const newLayers = layersOf(f.root, f.c3, labelMap);
-  const oldLayers = layersOf(f.root, f.c1, labelMap);
+  const newLayers = layersOf(f.root, f.c3, SOFLE, labelMap);
+  const oldLayers = layersOf(f.root, f.c1, SOFLE, labelMap);
   const callsOf = (run: WholeRun, tool: string): string[] => run.log.filter((line) => line.startsWith(`${tool} `));
 
   // W1: no argument shows firmware/sofle/latest, from any directory.
   const w1 = wholeRun(f, [], { cwd: outsideDir(f, "w1") });
   assert.equal(w1.status, 0, w1.stderr);
   const w1Lines = w1.stdout.split("\n");
+  assert.ok(w1Lines.includes("keymap  config/sofle.keymap"), w1.stdout);
   assert.ok(w1Lines.includes(`commit  ${shortSha(f.c3)}  c3`), w1.stdout);
   assert.ok(w1Lines.includes(`route   manifest firmware/sofle/2026-01-03-${shortSha(f.c3)}/MANIFEST.md`), w1.stdout);
   const w1Rsvg = callsOf(w1, "rsvg-convert");
@@ -2552,7 +3294,7 @@ function testWholeRuns(f: Fixture): void {
 
   // W7: a local include of the keymap reaches the parse. The hold-tap of the include does not show raw.
   const ht = sideCommit(f, {
-    [`${ZMK_KEYBOARD}.keymap`]: holdTapKeymap(f.keymap, FIXTURE_INCLUDE),
+    "sofle.keymap": holdTapKeymap(f.keymap, FIXTURE_INCLUDE),
     [FIXTURE_INCLUDE]: FIXTURE_HOLD_TAP_DTSI,
   });
   const w7 = wholeRun(f, [COMMIT_OPTION, ht], { cwd: outsideDir(f, "w7") });
@@ -2565,13 +3307,53 @@ function testWholeRuns(f: Fixture): void {
     ["w8", TOP_INCLUDE],
     ["w9", DASH_TOP_INCLUDE],
   ] as const) {
-    const top = sideCommit(f, { [`${ZMK_KEYBOARD}.keymap`]: holdTapKeymap(f.keymap, `../${name}`) }, {
+    const top = sideCommit(f, { "sofle.keymap": holdTapKeymap(f.keymap, `../${name}`) }, {
       [name]: FIXTURE_HOLD_TAP_DTSI,
     });
     const run = wholeRun(f, [COMMIT_OPTION, top], { cwd: outsideDir(f, label) });
     assert.equal(run.status, 0, run.stderr);
     assert.ok(!run.shown.includes(FIXTURE_HOLD_TAP), `${label}: the hold-tap of the include outside config/ shows raw`);
   }
+}
+
+/** Test the whole tool on the Corne, with the real `uvx` and a shim `rsvg-convert` and `ic`. */
+function testCorneWholeRuns(f: Fixture): void {
+  installTool(f);
+  const labelMap = join(f.root, LABEL_MAP_FILE);
+  const newLayers = layersOf(f.root, f.c3, CORNE, labelMap);
+  const oldLayers = layersOf(f.root, f.c1, CORNE, labelMap);
+  assert.ok(oldLayers.length >= 2, `old Corne layers: ${oldLayers.join(", ")}`);
+
+  // C1: the word corne shows firmware/corne/latest, from any directory.
+  const c1 = wholeRun(f, ["corne"], { cwd: outsideDir(f, "c1") });
+  assert.equal(c1.status, 0, c1.stderr);
+  const c1Lines = c1.stdout.split("\n");
+  assert.ok(c1Lines.includes("keymap  config/corne.keymap"), c1.stdout);
+  assert.ok(c1Lines.includes(`commit  ${shortSha(f.c3)}  c3`), c1.stdout);
+  assert.ok(c1Lines.includes(`route   manifest firmware/corne/2026-01-03-${shortSha(f.c3)}/MANIFEST.md`), c1.stdout);
+  for (const name of newLayers) assert.ok(c1.shown.includes(`${name}:`), `the image holds no layer ${name}`);
+  assert.ok(!c1.shown.includes("Old"), "the image holds an old layer of the Corne");
+
+  // C2: the word with --commit and one --layer.
+  const c2 = wholeRun(f, ["corne", COMMIT_OPTION, shortSha(f.c1), LAYER_OPTION, oldLayers[0]], {
+    cwd: outsideDir(f, "c2"),
+  });
+  assert.equal(c2.status, 0, c2.stderr);
+  assert.ok(c2.shown.includes(`${oldLayers[0]}:`), "the image holds no title of the named layer");
+  assert.ok(!c2.shown.includes(`${oldLayers[1]}:`), "the image holds the second old layer");
+
+  // C3: a file of the peripheral half of the Corne gives exit 1 and no image work.
+  const c3 = wholeRun(f, [join("firmware", "corne", LATEST_LINK, "corne_right.uf2")], { cwd: f.root });
+  assert.equal(c3.status, 1, c3.stderr);
+  assert.match(c3.stderr, /holds no keymap/);
+  assert.match(c3.stderr, /corne_left/);
+  assert.deepEqual(c3.log, []);
+
+  // C4: the word and a path stand together. That is exit 2 and no image work.
+  const c4 = wholeRun(f, ["sofle", join("firmware", "corne", LATEST_LINK)], { cwd: f.root });
+  assert.equal(c4.status, 2, c4.stderr);
+  assert.match(c4.stderr, /names its own keyboard/);
+  assert.deepEqual(c4.log, []);
 }
 
 /** Run every test of this script. */
@@ -2581,14 +3363,18 @@ function selfTest(): void {
   testMissingTools();
   testKeymapDrawerShapes();
   testKeymapSources();
+  testKeyboardOfPath();
   const fixture = makeFixture();
   try {
     testFixture(fixture);
     testCentralHalf(fixture);
     testFindKeymap(fixture);
+    testFindCorneKeymap(fixture);
     testDescribe(fixture);
     testLabelMap(fixture);
+    testCorneDrawing(fixture);
     testWholeRuns(fixture);
+    testCorneWholeRuns(fixture);
   } finally {
     dropFixture(fixture);
   }
@@ -2624,11 +3410,11 @@ function main(): void {
   const commit = found.commits[0];
   const scratch = mkdtempSync(join(tmpdir(), scratchName("keymap-image") + "-"));
   try {
-    const yamlPath = parseKeymap(root, commit, labelMap, scratch);
+    const yamlPath = parseKeymap(root, commit, found.keyboard, labelMap, scratch);
     if (command.layers.length > 0) requireLayers(keymapJson(yamlPath), command.layers, commit);
     const svgPath = join(scratch, "keymap.svg");
     const pngPath = join(scratch, "keymap.png");
-    drawSvg(yamlPath, labelMap, command.layers, svgPath);
+    drawSvg(yamlPath, labelMap, found.keyboard, command.layers, svgPath);
     toPng(svgPath, pngPath);
     if (command.out !== null) {
       const target = resolve(command.out);

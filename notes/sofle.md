@@ -962,7 +962,10 @@ deletes the artifact of that run on 2026-12-30.
 
 `scripts/keymap-image.ts` shows the keymap of a firmware as an image in the
 terminal. It works for each firmware in `firmware/sofle/`, for a `.uf2` file in a
-different directory, and for a commit with no firmware.
+different directory, and for a commit with no firmware. The same tool serves the
+Corne, and the Sofle is its default keyboard. See
+[Procedure: see the keymap of a firmware](corne.md#procedure-see-the-keymap-of-a-firmware)
+in the notes of the Corne.
 
 1. Open a terminal that shows images, for example iTerm2. `ic` draws the image.
 2. Run `./scripts/keymap-image.ts`, and name the firmware to look at.
@@ -972,6 +975,7 @@ different directory, and for a commit with no firmware.
 | Command | Result |
 | --- | --- |
 | `./scripts/keymap-image.ts` | The keymap of `firmware/sofle/latest` |
+| `./scripts/keymap-image.ts sofle` | The same. The word `sofle` names the keyboard. |
 | `./scripts/keymap-image.ts firmware/sofle/2026-10-02-c588d45` | The keymap of one firmware directory |
 | `./scripts/keymap-image.ts ~/Downloads/sofle_right.uf2` | The keymap of the `.uf2` file of the central half, in a different directory |
 | `./scripts/keymap-image.ts --commit 6ff5669` | The keymap of a commit, with no firmware |
@@ -982,6 +986,25 @@ different directory, and for a commit with no firmware.
 The tool reads the `firmware/sofle/` directory and the git history of the checkout
 that holds the tool, not of the current directory. Thus it works from each
 directory. A path that you give is relative to the current directory.
+
+### How the tool finds the keyboard
+
+The tool finds the keyboard before it finds the commit:
+
+- A path names its keyboard. A `firmware/sofle/` part of the real path names
+  the Sofle, and so does a file name that starts with `sofle_left` or
+  `sofle_right`. For a path in the checkout, only the part below the root
+  counts. When the two parts of a path name different keyboards, the
+  tool stops with exit code 1. A path that names no keyboard, for example
+  `~/Downloads/settings_reset.uf2`, gets the Sofle.
+- With no path, the word `sofle` or `corne` names the keyboard. The word can
+  stand with `--commit`. With no word, the keyboard is the Sofle. A path and a
+  word cannot stand together. For a directory with the name `sofle`, write
+  `./sofle`.
+- Each manifest that the tool reads must name the files of that keyboard. Each
+  commit since the two configs moved into this repository holds both keymaps.
+  Thus a Corne manifest proves a commit that also holds `config/sofle.keymap`,
+  and the tool must not draw the Sofle keymap from it.
 
 ### How the tool finds the keymap
 
@@ -1025,9 +1048,10 @@ for each commit, because a build needs Docker and minutes.
 
 Two builds can give the same file. For example, the left file of `c588d45`,
 `65c1aa3`, and `96964e1` is the same. At those commits the left half is
-central, and each commit holds the same `config/sofle.keymap` and the same
-local files that it includes. The tool then
-shows that keymap and names each commit.
+central, and keymap-drawer parses the same keymap from each commit. The tool
+then shows that keymap and names each commit. The text of the keymap files can
+differ between the commits, for example through a renamed include. The tool then
+parses the keymap of each commit, and it compares the parses.
 
 The tool reads `MANIFEST.md` with `parseManifest` of `get-firmware.ts`, the
 inverse of the function that writes it. A round-trip test in the self-test of
@@ -1047,8 +1071,8 @@ It then shows no image:
   `firmware/sofle/` for the scan. The scan does not skip a bad manifest.
 - The file stands beside a manifest that does not hold its SHA-256. The file
   is not the firmware that the manifest names.
-- The manifests of two commits hold the SHA-256, and the keymaps, or the local
-  files that they include, are different. Give the firmware directory, or `--commit`.
+- The manifests of two commits hold the SHA-256, and keymap-drawer parses
+  different keymaps from them. Give the firmware directory, or `--commit`.
 - The file is `settings_reset.uf2` or the file of the peripheral half. Those
   files hold no keymap. Give the file of the central half of the same build,
   the firmware directory, or `--commit`. The message names the central half
@@ -1065,11 +1089,20 @@ It then shows no image:
   with no hash does not get them. The message names every missing commit and
   gives one `git fetch origin <hash>...` command. If the fetch fails, use
   `--commit` with the commit that the branch merged as.
-- The commit holds no `config/sofle.keymap`.
+- The commit holds no `config/sofle.keymap`. When the commit holds
+  `config/corne.keymap`, the message tells you to give the word `corne` with
+  `--commit`. Each commit from the history of `zmk-config-corne` is such a
+  commit.
+- A manifest names a file of the Corne, for example a copy of a Corne build
+  directory outside `firmware/corne/`. The message gives the rule of the
+  keyboard of a path.
+- A path names two keyboards, for example `corne_left.uf2` in
+  `firmware/sofle/`.
 
-Exit code 2 means that the tool could not run. A bad argument, a path that
-does not exist, a missing tool, a missing `keymap-drawer.yaml`, an unknown
-`--layer`, or a failure of keymap-drawer, `rsvg-convert`, or `ic` gives it.
+Exit code 2 means that the tool could not run. A bad argument, a keyboard
+word with a path, a keyboard word two times, a path that does not exist, a
+missing tool, a missing `keymap-drawer.yaml`, an unknown `--layer`, or a
+failure of keymap-drawer, `rsvg-convert`, or `ic` gives it.
 The message names the cause. With `--out`, the PNG stays even when `ic`
 fails.
 
@@ -1099,8 +1132,9 @@ a short label to each binding that keymap-drawer cannot name, for example
 commit. Thus an old firmware gets the new labels too.
 
 When you add a behavior that keymap-drawer cannot name, add its label to
-`keymap-drawer.yaml`. The self-test parses `config/sofle.keymap` with each local
-file that it includes, and it fails on each raw binding that shows.
+`keymap-drawer.yaml`. Both keyboards use this one label map. The self-test
+parses `config/corne.keymap` and `config/sofle.keymap` with each local file that
+they include, and it fails on each raw binding that shows.
 
 Lock-Free-Labs/keyboards#5 parses this keymap with keymap-drawer too. It must use
 `keymap-drawer.yaml`, so that the two images agree.
