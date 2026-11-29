@@ -1333,12 +1333,20 @@ function collectRawBindings(value: unknown, found: Set<string>): void {
  *
  * @param yamlPath The YAML file that `parseKeymap` wrote.
  * @param labelMap The path of the label map.
+ * @param keyboard The keyboard. Its name is the ZMK keyboard for `keymap draw -z`,
+ *   and it decides the physical layout of the keys.
  * @param layers The layers to draw. An empty list draws every layer.
  * @param svgPath The SVG file to write.
  * @throws Error When keymap-drawer fails.
  */
-export function drawSvg(yamlPath: string, labelMap: string, layers: readonly string[], svgPath: string): void {
-  const base = ["keymap", "-c", labelMap, "draw", "-z", DEFAULT_KEYBOARD, yamlPath, "-o", svgPath];
+export function drawSvg(
+  yamlPath: string,
+  labelMap: string,
+  keyboard: Keyboard,
+  layers: readonly string[],
+  svgPath: string,
+): void {
+  const base = ["keymap", "-c", labelMap, "draw", "-z", keyboard, yamlPath, "-o", svgPath];
   keymapDrawer(layers.length > 0 ? [...base, "-s", ...layers] : base);
 }
 
@@ -2934,7 +2942,7 @@ function main(): void {
     if (command.layers.length > 0) requireLayers(keymapJson(yamlPath), command.layers, commit);
     const svgPath = join(scratch, "keymap.svg");
     const pngPath = join(scratch, "keymap.png");
-    drawSvg(yamlPath, labelMap, command.layers, svgPath);
+    drawSvg(yamlPath, labelMap, found.keyboard, command.layers, svgPath);
     toPng(svgPath, pngPath);
     if (command.out !== null) {
       const target = resolve(command.out);
