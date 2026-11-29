@@ -59,7 +59,8 @@
  *      keyboard.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
@@ -219,7 +220,17 @@ export function readSources(root: string): Sources {
  * @returns `keyboards-pair-ble-` and the SHA-256 of both files, in hex.
  */
 export function cacheDirName(sources: Sources): string {
-  return CACHE_PREFIX;
+  const hash = createHash("sha256");
+  // The name and the length of each file go into the hash before its bytes.
+  // Thus a byte that moves from one file to the other changes the hash.
+  for (const [name, bytes] of [
+    [SWIFT_FILE, sources.swift],
+    [PLIST_FILE, sources.plist],
+  ] as const) {
+    hash.update(`${name}\0${bytes.length}\0`);
+    hash.update(bytes);
+  }
+  return `${CACHE_PREFIX}${hash.digest("hex")}`;
 }
 
 /**
@@ -231,7 +242,7 @@ export function cacheDirName(sources: Sources): string {
  * @returns The arguments, after `swiftc`.
  */
 export function compileArgs(swift: string, plist: string, out: string): string[] {
-  return [swift, "-o", out];
+  return ["-O", "-o", out, swift, "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", plist];
 }
 
 /** Run one compile. The tool gives `swiftc`, and the tests give a fake. */
@@ -261,7 +272,27 @@ export interface ProgramPlace {
  * @throws Error When the compile fails, or when it writes no program.
  */
 export function ensureProgram(place: ProgramPlace): { readonly program: string; readonly compiled: boolean } {
-  throw new Error("the compile is not built yet");
+  const sources = readSources(place.root);
+  const dir = join(place.cacheBase, cacheDirName(sources));
+  const program = join(dir, PROGRAM_NAME);
+  if (existsSync(program)) return { program, compiled: false };
+
+  place.say(`compiling ${join(PAIR_DIR, SWIFT_FILE)} into ${dir}`);
+  const build = mkdtempSync(join(place.cacheBase, BUILD_PREFIX));
+  try {
+    const swift = join(build, SWIFT_FILE);
+    const plist = join(build, PLIST_FILE);
+    const built = join(build, PROGRAM_NAME);
+    writeFileSync(swift, sources.swift);
+    writeFileSync(plist, sources.plist);
+    place.compile(compileArgs(swift, plist, built));
+    if (!existsSync(built)) throw new Error(`the compile of ${SWIFT_FILE} wrote no program`);
+    mkdirSync(dir, { recursive: true });
+    renameSync(built, program);
+  } finally {
+    rmSync(build, { recursive: true, force: true });
+  }
+  return { program, compiled: true };
 }
 
 // ---------------------------------------------------------------------------
