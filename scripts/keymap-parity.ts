@@ -6937,9 +6937,14 @@ function selfTest(): void {
 
   // The report of the ADJ layers fails when no route reaches the ADJ of one
   // wireless keyboard, and it names that keyboard. A route on the other
-  // keyboard must not hide it. One fixture for each keyboard that can miss
-  // its route.
+  // keyboard must not hide it, and the report must name the route of the other
+  // keyboard and not call it missing. One fixture for each keyboard that can
+  // miss its route.
   const sameAdj: AdjComparison = { compared: SHARED_PER_LAYER, mismatches: [] };
+  const routeLine = (keyboard: string): string =>
+    `route to the ${keyboard} ${ADJ_LAYER}: the conditional layer adj_layer, when NAV and SYM are on`;
+  const noRouteLine = (keyboard: string): RegExp =>
+    new RegExp(`no key and no conditional layer reaches the ${keyboard} ${ADJ_LAYER} layer`);
   const adjReport = (corne: LayerRoute | undefined, sofle: LayerRoute | undefined): Captured<boolean> =>
     captured(() =>
       reportAdj(KEYMAP_PATH, SOFLE_KEYMAP_PATH, sameAdj, [
@@ -6950,26 +6955,23 @@ function selfTest(): void {
   const bothRoutes = adjReport(byConditional, byConditional);
   assert.equal(bothRoutes.value, true, "a route to the ADJ of each keyboard passes the report");
   for (const keyboard of [CORNE, SOFLE]) {
-    assert.ok(
-      bothRoutes.out.includes(
-        `route to the ${keyboard} ${ADJ_LAYER}: the conditional layer adj_layer, when NAV and SYM are on`,
-      ),
-      `the report names the route to the ${keyboard} ${ADJ_LAYER}`,
-    );
+    assert.ok(bothRoutes.out.includes(routeLine(keyboard)), `the report names the route to the ${keyboard} ${ADJ_LAYER}`);
   }
   assert.equal(bothRoutes.err, "", "a route to the ADJ of each keyboard writes nothing on stderr");
-  const missingRoutes: readonly (readonly [string, LayerRoute | undefined, LayerRoute | undefined])[] = [
-    [CORNE, undefined, byConditional],
-    [SOFLE, byConditional, undefined],
+  // Each fixture: the keyboard with no route, the keyboard with a route, and
+  // the routes of the Corne and the Sofle.
+  const missingRoutes: readonly (readonly [string, string, LayerRoute | undefined, LayerRoute | undefined])[] = [
+    [CORNE, SOFLE, undefined, byConditional],
+    [SOFLE, CORNE, byConditional, undefined],
   ];
-  for (const [keyboard, corne, sofle] of missingRoutes) {
+  for (const [keyboard, other, corne, sofle] of missingRoutes) {
     const report = adjReport(corne, sofle);
     assert.equal(report.value, false, `no route to the ${keyboard} ${ADJ_LAYER} fails the report`);
-    assert.match(
-      report.err,
-      new RegExp(`no key and no conditional layer reaches the ${keyboard} ${ADJ_LAYER} layer`),
-      `the report names the ${keyboard} as the keyboard with no route`,
-    );
+    assert.match(report.err, noRouteLine(keyboard), `the report names the ${keyboard} as the keyboard with no route`);
+    // MUTATION: a report that writes the no-route line for each keyboard when
+    // one route is missing also names the other keyboard, which has a route.
+    assert.doesNotMatch(report.err, noRouteLine(other), `the report does not call the route to the ${other} missing`);
+    assert.ok(report.out.includes(routeLine(other)), `the report names the route to the ${other} ${ADJ_LAYER}`);
   }
 
   // A conditional layer locks its then-layer when each of its if-layers is
