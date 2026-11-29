@@ -2259,6 +2259,93 @@ CAUTION: A GREEN CHECK MEANS THAT THE FILES AGREE, NOT THE KEYBOARD IN MY HANDS.
 IT KNOWS NOTHING ABOUT THE FIRMWARE ON EACH HALF, A SAVED STUDIO CHANGE, OR THE
 TRACKPAD.
 
+## Procedure: pair when macOS shows no Connect button
+
+Do this procedure when System Settings > Bluetooth shows `SofleWireless` with no
+Connect button. On 2026-11-28, macOS 27.2 showed the keyboard in that state. The
+keyboard had no bond, and it advertised as a connectable keyboard. "Forget This
+Device" on the Mac, `BT_CLR` on the keyboard, a restart of `bluetoothd`, and a
+flash of `settings_reset` to both halves did not help. `scripts/pair.ts` paired
+the keyboard in 4 seconds.
+
+1. Turn on both halves. Hold `NAV`, then hold the right inner thumb key, to
+   reach `ADJ`. Press the `BT_SEL` key of the profile for this Mac. If that
+   profile holds the bond of a different computer, press `BT_CLR`.
+2. In a terminal of this Mac, in the checkout, run:
+
+   ```sh
+   ./scripts/pair.ts sofle
+   ```
+
+   The first run compiles the program, and that takes some seconds.
+3. Terminal opens a window and runs the program. On the first run only, macOS
+   asks for the Bluetooth permission of Terminal. Click "Allow".
+4. macOS asks to pair `SofleWireless`. Click "Connect".
+5. Read the log that the tool prints. The tool waits at most 150 seconds for
+   the last line of the log, and it exits with the code of the program:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The encrypted read worked. The Mac and the keyboard are paired. |
+| 1 | The tool failed: the usage, the compile, `open`, or no last log line in 150 s. |
+| 2 | The keyboard connected, but the connection, the service discovery, or the Studio service failed. |
+| 3 | No Bluetooth permission, or Bluetooth is off. |
+| 4 | No pairing in 120 s. The message tells if the program found the keyboard. |
+
+A code of the program that the table does not give also gives exit code 1, and
+the message names that code. After exit code 1 for the bound of 150 seconds,
+the log stays in its directory, and the message gives its path.
+
+When the Mac already holds a bond, the read works with no dialog, and the tool
+exits 0. Thus a second run does no harm.
+
+`./scripts/pair.ts sofle --here` runs the program in the current terminal, with
+no Terminal window. Use it only in a terminal app that has the Bluetooth
+permission. Under Zellij, macOS refuses the permission with no prompt, and the
+program exits 3.
+
+The Bluetooth permission of Terminal stays after the pairing. To remove it, open
+System Settings > Privacy & Security > Bluetooth, and turn off Terminal.
+
+### How the tool pairs
+
+The program `scripts/pair/pair-ble.swift` connects to the keyboard with
+CoreBluetooth. It reads the RPC value
+`00000001-0196-6107-c967-c5cfb1c2482a` of the ZMK Studio service
+`00000000-0196-6107-c967-c5cfb1c2482a`. That value has
+`BT_GATT_PERM_READ_ENCRYPT` (`app/src/studio/gatt_rpc_transport.c` of ZMK
+`128d801`). Thus macOS must pair to read it, and it shows its "Just Works"
+pairing dialog. The read changes nothing on the keyboard. The program also reads
+the Battery Level value `2A19` of the Battery Service `180F`, and it prints the
+level. That read needs no encryption. The program writes nothing to the keyboard,
+and it reads no other value.
+
+`config/sofle.conf` turns on `CONFIG_ZMK_STUDIO`, and
+`CONFIG_ZMK_STUDIO_TRANSPORT_BLE` is `y` by default when `ZMK_BLE` is on. Thus
+the central half holds the Studio service over Bluetooth. A firmware with no
+Studio service gives exit code 2. The pairing needs no change of the firmware.
+
+macOS gives the Bluetooth permission (TCC) to the app that is responsible for a
+process. Under Zellij, no app with a window is responsible, because the parent
+of the Zellij server is `launchd`. CoreBluetooth then gives `.unauthorized`, and
+macOS shows no prompt. Thus the tool writes a `.command` file and runs
+`open -a Terminal` on it. Terminal is then the responsible app, and macOS asks
+one time for the permission of Terminal. The `.command` file copies the output
+of the program to a log with `tee`, and the last line of the log is
+`exit code <N>`.
+
+The tool reads the Bluetooth name from `CONFIG_ZMK_KEYBOARD_NAME` in
+`config/sofle.conf`. It compiles the program into a directory under the
+temporary directory of the OS, and the SHA-256 of `pair-ble.swift` and
+`Info.plist` is in the name of that directory. Thus it compiles again only after
+a change of one of the two files. The compile embeds `Info.plist` in the
+program, because macOS stops a program that uses Bluetooth with no
+`NSBluetoothAlwaysUsageDescription`.
+
+`./scripts/pair.ts --self-test` runs the tests of the tool. They need no radio
+and no Mac. The `tool-test` job of `.github/workflows/build.yml` runs them, and
+the `pair-compile` job compiles the program on macOS.
+
 ## Procedure: change the keymap with ZMK Studio
 
 1. Open `zmk.studio`.
@@ -2300,6 +2387,7 @@ The commit messages and the issues of timmattison/keyboards are the record.
 | One `flash.ts` for both wireless keyboards, timmattison/keyboards#38 | Flash the Corne and the Sofle with one `scripts/flash.ts`. Each command names the keyboard, `corne` or `sofle`, and the tool picks no keyboard, because a default keyboard is how a half gets the firmware of the other keyboard. Each keyboard has its own `firmware/<keyboard>/`, flash log, and links, and git tracks both directories. `both` flashes the peripheral half first and the central half last: left, then right on the Sofle, and right, then left on the Corne. Each half of both keyboards shows the same `NICENANO` drive and board ID, thus the tool reads `CURRENT.UF2` before each copy, and it stops when the half runs a left or a right image of a build of the other keyboard. `--identify` compares the half with the builds of both keyboards. |
 | The reset pin of the trackpad, timmattison/keyboards#48 | The right half needed a charge each day or each second day, and the drain was larger with the power switch on overnight. Deep sleep worked. In deep sleep, ZMK turns off VCC, but the reset pin of the TPS43 stayed a push-pull output at 3.3 V into the unpowered chip. Give `rst-gpios` the flag `GPIO_OPEN_DRAIN`, because NRST has a permanent pull-up. Let a devicetree case name one cell of a phandle array, `name[index].cell`, and add `tests/tps43-reset-open-drain`. Keep `idle-sleep` off, because with it the trackpad does not respond until a key push after 30 seconds with no activity. Flash the right half only. Measure the result with [the sleep drain test](#procedure-the-sleep-drain-test). |
 | The result of the open-drain reset pin, timmattison/keyboards#49 | After the flash of 2026-11-22, the trackpad started after a power cycle and after a wake from deep sleep. On 2026-11-24, the right half still had charge after 2 to 3 days with the power switch on, and before the flash it needed a charge each day or each second day. Record that result in use in place of a night of the sleep drain test. Keep the procedure of the test for a later drain. |
+| The pair tool, timmattison/keyboards#57 | macOS 27.2 showed `SofleWireless` with no Connect button, and no step on the Mac or on the keyboard helped. Pair with `scripts/pair.ts`: a CoreBluetooth program reads the encrypted Studio RPC value, and macOS must pair to read it. The program writes nothing to the keyboard. Run the program in a Terminal window through a `.command` file, because under Zellij macOS refuses the Bluetooth permission with no prompt. Read the Bluetooth name from `config/<keyboard>.conf`, and serve the Corne with the same tool. Do not use `noble`, because it needs a native build and gets the same refusal. Do not use `blueutil --pair`, because IOBluetooth pairs only Bluetooth Classic devices. No flash. |
 
 Each change merges into `main` as one commit, so this table names the issue of
 each change and no commit of its branch. `git log --oneline 2d3502e..main`
