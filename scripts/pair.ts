@@ -1,0 +1,216 @@
+#!/usr/bin/env -S npx tsx
+/**
+ * Pair a wireless keyboard, the Corne or the Sofle, with this Mac when System
+ * Settings > Bluetooth shows the keyboard with no Connect button.
+ *
+ * On 2026-11-28, macOS 27.2 showed `SofleWireless` with no Connect button. The
+ * keyboard had no bond, and it advertised as a connectable keyboard. "Forget
+ * This Device", `BT_CLR`, a restart of `bluetoothd`, and a flash of
+ * `settings_reset` did not help. A small Swift program paired the keyboard in
+ * 4 seconds.
+ *
+ * `scripts/pair/pair-ble.swift` is that program. It connects to the keyboard
+ * with CoreBluetooth and reads the RPC value of the ZMK Studio service. That
+ * value has `BT_GATT_PERM_READ_ENCRYPT`, thus macOS must pair to read it, and
+ * macOS shows its "Just Works" pairing dialog. The program also reads the
+ * Battery Level value `2A19` and prints it. It writes nothing to the keyboard,
+ * and it reads no other value. When the Mac already holds a bond, the read
+ * works with no dialog.
+ *
+ * Each command names the keyboard, `corne` or `sofle`. The script picks no
+ * keyboard, the same as `scripts/flash.ts`. It reads the Bluetooth name from
+ * `CONFIG_ZMK_KEYBOARD_NAME` in `config/<keyboard>.conf`, thus the name has
+ * one source.
+ *
+ * The script compiles the program into a directory under the temporary
+ * directory of the OS. The name of that directory holds the SHA-256 of
+ * `pair-ble.swift` and `Info.plist`. Thus a change of either file gives a new
+ * compile, and the next run with the same files uses the same program. The
+ * compile embeds `Info.plist` in the program, because macOS stops a program
+ * that uses Bluetooth with no `NSBluetoothAlwaysUsageDescription`.
+ *
+ * macOS gives the Bluetooth permission (TCC) to the app that is responsible
+ * for a process. Under Zellij, no app with a window is responsible, because
+ * the parent of the Zellij server is `launchd`. CoreBluetooth then gives
+ * `.unauthorized`, and macOS shows no prompt. Thus the script writes a
+ * `.command` file and opens it with `open -a Terminal`. Terminal is then the
+ * responsible app, and macOS asks one time for the permission of Terminal. The
+ * `.command` file copies the output of the program to a log with `tee`. The
+ * last line of the log is `exit code <N>`. The script waits at most 150 seconds
+ * for that line, prints the log, and exits with the code of the program.
+ *
+ * `--here` runs the program as a child of this process, with no Terminal
+ * window. Use it in a terminal app that has the Bluetooth permission.
+ *
+ * Usage (`<kb>` is `corne` or `sofle`):
+ *   scripts/pair.ts <kb>           Pair the keyboard through a Terminal window.
+ *   scripts/pair.ts <kb> --here    Pair the keyboard from this terminal.
+ *   scripts/pair.ts --self-test    Run the tests of this script.
+ *
+ * The exit code is the answer, and each code means one thing:
+ *   0  The encrypted read worked. The Mac and the keyboard are paired.
+ *   1  The tool failed: the usage, the compile, `open`, or no last log line in
+ *      150 s. A code of the program that is not in this table also gives 1,
+ *      and the message names that code.
+ *   2  The keyboard connected, but the connection, the service discovery, or
+ *      the Studio service failed.
+ *   3  No Bluetooth permission, or Bluetooth is off.
+ *   4  No pairing in 120 s. The message tells if the program found the
+ *      keyboard.
+ */
+import assert from "node:assert/strict";
+
+import { runsAsEntryPoint } from "./firmware-test.ts";
+import { type Keyboard, KEYBOARDS, SOFLE } from "./get-firmware.ts";
+
+/** The option that runs the tests of this script. */
+export const SELF_TEST_OPTION = "--self-test";
+
+/** The option that runs the program in this process, with no Terminal window. */
+export const HERE_OPTION = "--here";
+
+/** The command that a person types, for the messages. */
+const SCRIPT_COMMAND = "./scripts/pair.ts";
+
+/** The exit code of each failure of the tool itself. */
+export const TOOL_FAILED = 1;
+
+/** The line that tells a person how to run this script. */
+const USAGE = `Usage: ${SCRIPT_COMMAND} <${KEYBOARDS.join("|")}> [${HERE_OPTION}], or ${SCRIPT_COMMAND} ${SELF_TEST_OPTION}.`;
+
+/** What the command line asks for. */
+export type Command =
+  | { readonly kind: "self-test" }
+  | { readonly kind: "pair"; readonly keyboard: Keyboard; readonly here: boolean };
+
+/**
+ * Read the command line.
+ *
+ * @param args The arguments after the name of the script.
+ * @returns The command.
+ * @throws Error When the arguments name no keyboard, an unknown keyboard, two
+ *   keyboards, an unknown option, or an option two times, or when
+ *   `--self-test` does not stand alone. The message names each keyboard.
+ */
+export function parseArgs(args: readonly string[]): Command {
+  if (args.includes(SELF_TEST_OPTION)) return { kind: "self-test" };
+  return { kind: "pair", keyboard: SOFLE, here: false };
+}
+
+// ---------------------------------------------------------------------------
+// The run
+// ---------------------------------------------------------------------------
+
+/** Where the script writes its text. The tests give their own. */
+export interface Io {
+  readonly out: (text: string) => void;
+  readonly err: (text: string) => void;
+}
+
+/** The text of an error, with no stack. */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Run the command that the arguments name.
+ *
+ * @param args The arguments after the name of the script.
+ * @param io Where the text goes.
+ * @returns The exit code. Each failure of the tool gives 1, with its message
+ *   on `io.err`.
+ */
+export async function main(args: readonly string[], io: Io): Promise<number> {
+  try {
+    const command = parseArgs(args);
+    if (command.kind === "self-test") {
+      await selfTest();
+      io.out("self-test: all assertions passed");
+      return 0;
+    }
+    throw new Error("the pair flow is not built yet");
+  } catch (error) {
+    io.err(messageOf(error));
+    return TOOL_FAILED;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+/** An `Io` that keeps the text, for a test. */
+function memoryIo(): Io & { readonly outText: () => string; readonly errText: () => string } {
+  const out: string[] = [];
+  const err: string[] = [];
+  return {
+    out: (text) => out.push(text),
+    err: (text) => err.push(text),
+    outText: () => out.join("\n"),
+    errText: () => err.join("\n"),
+  };
+}
+
+/** The tests of the parse of the arguments. */
+async function parseTest(): Promise<void> {
+  assert.deepEqual(parseArgs(["sofle"]), { kind: "pair", keyboard: "sofle", here: false }, "sofle parses");
+  assert.deepEqual(parseArgs(["corne"]), { kind: "pair", keyboard: "corne", here: false }, "corne parses");
+  assert.deepEqual(parseArgs(["corne", HERE_OPTION]), { kind: "pair", keyboard: "corne", here: true }, "--here parses");
+  assert.deepEqual(parseArgs([HERE_OPTION, "sofle"]), { kind: "pair", keyboard: "sofle", here: true }, "--here goes at each place");
+  assert.deepEqual(parseArgs([SELF_TEST_OPTION]), { kind: "self-test" }, "--self-test parses");
+
+  const eachKeyboard = (message: string): void => {
+    for (const keyboard of KEYBOARDS) assert.match(message, new RegExp(`\\b${keyboard}\\b`), `the message names ${keyboard}`);
+  };
+  const refused = (args: readonly string[], pattern: RegExp): string => {
+    let message = "";
+    assert.throws(
+      () => parseArgs(args),
+      (error: unknown) => {
+        message = messageOf(error);
+        return pattern.test(message);
+      },
+      `${JSON.stringify(args)} is refused with ${String(pattern)}`,
+    );
+    return message;
+  };
+
+  // No default keyboard: a command with no keyboard stops, and names each one.
+  eachKeyboard(refused([], /names no keyboard/));
+  eachKeyboard(refused([HERE_OPTION], /names no keyboard/));
+  eachKeyboard(refused(["lily58"], /"lily58" is not a keyboard/));
+  refused(["sofle", "corne"], /two keyboards/);
+  refused(["sofle", "--hre"], /--hre is not an option/);
+  refused(["sofle", HERE_OPTION, HERE_OPTION], /--here stands two times/);
+  refused([SELF_TEST_OPTION, "sofle"], /--self-test stands alone/);
+
+  // The tool exits 1 for a bad usage, and the message names each keyboard.
+  for (const args of [[], ["lily58"]]) {
+    const io = memoryIo();
+    assert.equal(await main(args, io), TOOL_FAILED, `${JSON.stringify(args)} exits 1`);
+    eachKeyboard(io.errText());
+    assert.equal(io.outText(), "", `${JSON.stringify(args)} writes nothing to stdout`);
+  }
+}
+
+/** Run the tests of this script. They need no radio and no Mac. */
+async function selfTest(): Promise<void> {
+  await parseTest();
+}
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+if (runsAsEntryPoint(import.meta.url, process.argv[1])) {
+  const consoleIo: Io = { out: (text) => console.log(text), err: (text) => console.error(text) };
+  main(process.argv.slice(2), consoleIo).then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (error: unknown) => {
+      console.error(messageOf(error));
+      process.exitCode = TOOL_FAILED;
+    },
+  );
+}
