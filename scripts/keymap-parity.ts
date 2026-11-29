@@ -2096,26 +2096,6 @@ function readKeymapTree(
   return { ...keymapSource, layers: keymap.children, bindings: layers, words };
 }
 
-/**
- * Read the bindings of every layer of a ZMK keymap. `readKeymapTree` gives the
- * rules and the errors.
- *
- * @param source The whole text of the keymap file, comments and all.
- * @param layerNames Every layer name that the keymap must hold, in file order.
- * @param perLayer The count of bindings that each layer must hold.
- * @param place Where the keymap file stands. A reader of a real keymap file
- *   must give it. `readKeymapTree` gives the details.
- * @returns The bindings of each layer, by layer name, without a leading `&`.
- */
-function readKeymap(
-  source: string,
-  layerNames: readonly string[],
-  perLayer: number,
-  place?: KeymapPlace,
-): Record<string, string[]> {
-  return readKeymapTree(source, layerNames, perLayer, place).bindings;
-}
-
 /** What the Corne keymap holds. */
 export interface CorneKeymap {
   /** The 42 bindings of each layer, by layer name, without a leading `&`. */
@@ -5683,11 +5663,12 @@ function selfTest(): void {
   }
 
   // The same reader serves a keymap of another shape, with other layer names
-  // and 60 bindings on each layer. The Corne is one call of it.
+  // and 60 bindings on each layer. The Corne reader and the Sofle reader are
+  // two calls of it.
   const wideCount = 60;
   const wide = keymapWithLayers(() => transparentBindings(wideCount), "", "", ["BASE", "LOWER"]);
   assert.deepEqual(
-    readKeymap(wide, ["BASE", "LOWER"], wideCount),
+    readKeymapTree(wide, ["BASE", "LOWER"], wideCount).bindings,
     {
       BASE: Array.from({ length: wideCount }, () => TRANSPARENT),
       LOWER: Array.from({ length: wideCount }, () => TRANSPARENT),
@@ -5695,12 +5676,12 @@ function selfTest(): void {
     "a keymap of other layers and 60 bindings each",
   );
   assert.throws(
-    () => readKeymap(wide, ["BASE", "LOWER"], SHARED_PER_LAYER),
+    () => readKeymapTree(wide, ["BASE", "LOWER"], SHARED_PER_LAYER),
     /layer BASE: expected 42 bindings, got 60/,
     "the count is the caller's, not the Corne's",
   );
   assert.throws(
-    () => readKeymap(wide, CORNE_LAYERS, wideCount),
+    () => readKeymapTree(wide, CORNE_LAYERS, wideCount),
     /expected the layers DEF, NAV, SYM, ADJ, EXTRA, found BASE, LOWER/,
     "the layer names are the caller's, not the Corne's",
   );
