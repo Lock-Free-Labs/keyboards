@@ -2586,6 +2586,14 @@ function testFindCorneKeymap(f: Fixture): void {
   writeFileSync(conflict, "corne left 3");
   noKeymap(() => find(path(conflict)), /names more than one keyboard: corne and sofle/);
 
+  // A Corne manifest in a path with no keyboard. The manifest names files that the Sofle has not.
+  const wrong = join(outsideDir(f, "corne-no-keyboard"), "copy");
+  cpSync(f.corneBuilds.c1, wrong, { recursive: true });
+  const wrongDirectory = noKeymap(() => find(path(wrong)), /corne_left\.uf2, which is no file of the sofle/);
+  assert.match(wrongDirectory.message, /A path names its keyboard/);
+  const wrongFile = noKeymap(() => find(path(join(wrong, "settings_reset.uf2"))), /which is no file of the sofle/);
+  assert.match(wrongFile.message, /A path names its keyboard/);
+
   // A path with no keyboard still gives the Sofle.
   assert.equal(find(path(outsideFile("plain-sofle", "file.uf2", "right 3"))).keyboard, "sofle");
   const sofleCopy = join(outsideDir(f, "sofle-copy"), "copy");
