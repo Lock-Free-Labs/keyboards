@@ -2657,6 +2657,35 @@ function testLabelMap(f: Fixture): void {
   });
 }
 
+/** Test the parse and the drawing of the Corne keymap, with the real `uvx`. */
+function testCorneDrawing(f: Fixture): void {
+  const labelMap = requireLabelMap(repoRoot());
+  const layersAt = (commit: string): string[] =>
+    withScratch((scratch) => layerNames(keymapJson(parseKeymap(f.root, commit, CORNE, labelMap, scratch))));
+
+  // The parse reads the Corne keymap of the commit that it gets.
+  assert.deepEqual(layersAt(f.c3), ["Base", "NavNum", "Symbols", "System", "Extra"]);
+  const oldNames = layersAt(f.c1);
+  assert.ok(oldNames.length > 0 && oldNames.every((name) => name.startsWith("Old")), `old layers: ${oldNames.join(", ")}`);
+
+  // The drawing uses the layout of the Corne, and it draws every layer when none is named.
+  withScratch((scratch) => {
+    const yamlPath = parseKeymap(f.root, f.c3, CORNE, labelMap, scratch);
+    const svgPath = join(scratch, "corne.svg");
+    drawSvg(yamlPath, labelMap, CORNE, [], svgPath);
+    const svg = readFileSync(svgPath, "utf8");
+    for (const name of ["Base", "NavNum", "Symbols", "System", "Extra"]) {
+      assert.ok(svg.includes(`${name}:`), `the SVG holds no title for the layer ${name}`);
+    }
+    // A named layer draws that layer alone.
+    const oneSvgPath = join(scratch, "corne-one.svg");
+    drawSvg(yamlPath, labelMap, CORNE, ["Base"], oneSvgPath);
+    const one = readFileSync(oneSvgPath, "utf8");
+    assert.ok(one.includes("Base:"));
+    assert.ok(!one.includes("NavNum:"), "a named layer draws that layer alone");
+  });
+}
+
 /** The shim `rsvg-convert`. It logs the call and copies the SVG to the file after `-o`. */
 const RSVG_SHIM = `#!/bin/sh
 printf 'rsvg-convert %s\\n' "$*" >> "$SHIM_LOG"
@@ -2864,6 +2893,7 @@ function selfTest(): void {
     testFindKeymap(fixture);
     testDescribe(fixture);
     testLabelMap(fixture);
+    testCorneDrawing(fixture);
     testWholeRuns(fixture);
   } finally {
     dropFixture(fixture);
