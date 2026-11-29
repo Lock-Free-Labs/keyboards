@@ -2439,12 +2439,14 @@ function testDescribe(f: Fixture): void {
 
   // The route is a commit.
   assert.deepEqual(describe(findKeymap({ kind: "commit", rev: shortSha(f.c1), keyboard: SOFLE }, f.root), f.root, subjects), [
+    `keymap  config/sofle.keymap`,
     `commit  ${shortSha(f.c1)}  first subject`,
     `route   --commit ${shortSha(f.c1)}`,
   ]);
 
   // The route is a manifest.
   assert.deepEqual(describe(findKeymap({ kind: "latest", keyboard: SOFLE }, f.root), f.root, subjects), [
+    `keymap  config/sofle.keymap`,
     `commit  ${shortSha(f.c3)}  third subject`,
     `route   manifest firmware/sofle/2026-01-03-${shortSha(f.c3)}/MANIFEST.md`,
   ]);
@@ -2453,6 +2455,7 @@ function testDescribe(f: Fixture): void {
   const left = join(outsideDir(f, "describe-left"), "sofle_left.uf2");
   writeFileSync(left, "left 1");
   assert.deepEqual(describe(findKeymap({ kind: "path", path: left }, f.root), f.root, subjects), [
+    `keymap  config/sofle.keymap`,
     `commit  ${shortSha(f.c1)}  first subject`,
     `commit  ${shortSha(f.c2)}  second subject`,
     "note    these commits hold the same config/sofle.keymap",
@@ -2462,8 +2465,25 @@ function testDescribe(f: Fixture): void {
 
   // The route is a directory name.
   assert.deepEqual(describe(findKeymap({ kind: "path", path: f.vendor }, f.root), f.root, subjects), [
+    `keymap  config/sofle.keymap`,
     `commit  ${shortSha(f.c1)}  first subject`,
     `route   directory name ${shortSha(f.c1)}-vendor, through git rev-parse ${shortSha(f.c1)}`,
+  ]);
+
+  // The Corne: the first line names the keymap of the Corne, and so does the note.
+  assert.deepEqual(describe(findKeymap({ kind: "latest", keyboard: CORNE }, f.root), f.root, subjects), [
+    `keymap  config/corne.keymap`,
+    `commit  ${shortSha(f.c3)}  third subject`,
+    `route   manifest firmware/corne/2026-01-03-${shortSha(f.c3)}/MANIFEST.md`,
+  ]);
+  // c1 and c2 hold the same Corne keymap, thus the result can name both.
+  const corneTwo = { ...findKeymap({ kind: "commit", rev: shortSha(f.c1), keyboard: CORNE }, f.root), commits: [f.c1, f.c2] };
+  const corneSame = describe(corneTwo, f.root, subjects);
+  assert.deepEqual(corneSame.slice(0, 4), [
+    `keymap  config/corne.keymap`,
+    `commit  ${shortSha(f.c1)}  first subject`,
+    `commit  ${shortSha(f.c2)}  second subject`,
+    "note    these commits hold the same config/corne.keymap",
   ]);
 
   // A commit with no subject is an error.
