@@ -154,7 +154,21 @@ export function confPathOf(root: string, keyboard: Keyboard): string {
  *   Kconfig reads those two characters as an escape, and this script does not.
  */
 export function bluetoothNameOf(root: string, keyboard: Keyboard): string {
-  return "";
+  const path = confPathOf(root, keyboard);
+  const shown = relative(root, path);
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    throw new Error(`cannot read ${shown}, which gives the Bluetooth name: ${messageOf(error)}`);
+  }
+  const name = parseKconfig(text).get(NAME_SYMBOL);
+  if (name === undefined) throw new Error(`${shown} sets no ${NAME_SYMBOL}, thus the Bluetooth name is not known`);
+  if (name === "") throw new Error(`${shown} gives an empty ${NAME_SYMBOL}`);
+  if (/["\\]/.test(name)) {
+    throw new Error(`the ${NAME_SYMBOL} of ${shown} holds a quote or a backslash. This script does not read the escapes of Kconfig.`);
+  }
+  return name;
 }
 
 // ---------------------------------------------------------------------------
