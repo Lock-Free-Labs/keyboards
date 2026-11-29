@@ -2886,25 +2886,33 @@ function rawBindingMap(json: unknown): Record<string, unknown> {
   return map as Record<string, unknown>;
 }
 
-/** Test the label map and keymap-drawer, with the real `uvx`. */
+/** Test the label map and keymap-drawer for each keyboard, with the real `uvx`. */
 function testLabelMap(f: Fixture): void {
   const root = repoRoot();
   const labelMap = requireLabelMap(root);
 
-  // The acceptance test: the real keymap shows no raw binding.
-  const raw = withScratch((scratch) => rawBindings(keymapJson(parseKeymap(f.root, f.c3, SOFLE, labelMap, scratch))));
-  assert.deepEqual(raw, [], `these bindings show raw. Add a label for each one to ${LABEL_MAP_FILE}: ${raw.join(", ")}`);
-
-  // The guard can fail: with an empty map, raw bindings show. The label map names each one.
-  const bare = withScratch((scratch) => {
-    const emptyMap = join(scratch, "empty-labels.yaml");
-    writeFileSync(emptyMap, "parse_config:\n  raw_binding_map: {}\n");
-    return rawBindings(keymapJson(parseKeymap(f.root, f.c3, SOFLE, emptyMap, scratch)));
-  });
-  assert.ok(bare.length > 0, "an empty label map must show raw bindings");
   const labels = rawBindingMap(keymapJson(labelMap));
-  for (const binding of bare) {
-    assert.ok(binding in labels, `${LABEL_MAP_FILE} has no label for ${binding}`);
+  for (const keyboard of KEYBOARDS) {
+    // The acceptance test: the real keymap of the keyboard shows no raw binding.
+    const raw = withScratch((scratch) =>
+      rawBindings(keymapJson(parseKeymap(f.root, f.c3, keyboard, labelMap, scratch))),
+    );
+    assert.deepEqual(
+      raw,
+      [],
+      `the ${keyboard} keymap shows these bindings raw. Add a label for each one to ${LABEL_MAP_FILE}: ${raw.join(", ")}`,
+    );
+
+    // The guard can fail: with an empty map, raw bindings show. The label map names each one.
+    const bare = withScratch((scratch) => {
+      const emptyMap = join(scratch, "empty-labels.yaml");
+      writeFileSync(emptyMap, "parse_config:\n  raw_binding_map: {}\n");
+      return rawBindings(keymapJson(parseKeymap(f.root, f.c3, keyboard, emptyMap, scratch)));
+    });
+    assert.ok(bare.length > 0, `an empty label map must show raw bindings of the ${keyboard}`);
+    for (const binding of bare) {
+      assert.ok(binding in labels, `${LABEL_MAP_FILE} has no label for ${binding} of the ${keyboard}`);
+    }
   }
 
   // The labels are short. A key is narrow.
