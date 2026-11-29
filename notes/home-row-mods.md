@@ -21,7 +21,10 @@ same.
 | Left | `hml` | `A` = Control, `S` = Alt, `D` = GUI | `tap-preferred` |
 | Left | `hsl` | `F` = Shift | `balanced` |
 | Right | `hsr` | `J` = Shift | `balanced` |
-| Right | `hmr` | `K` = GUI, `L` = Alt, `;` = Control | `tap-preferred` |
+| Right | `hmr` | `K` = GUI, `L` = Left Alt, `;` = Control | `tap-preferred` |
+
+`L` sends Left Alt, not Right Alt. [Why `L` sends Left Alt](#why-l-sends-left-alt)
+gives the reason.
 
 The four nodes have the same values, except the flavor and the trigger
 positions.
@@ -129,6 +132,46 @@ Two things broke on that rule:
 The wired Sofle has no idle rule either. Its Flow Tap term, Vial setting 27,
 is 0.
 
+## Why `L` sends Left Alt
+
+Until issue timmattison/keyboards#45, `L` sent Right Alt. The modifiers of the
+right hand were a mirror of the left hand.
+
+macOS gives the same special characters to both Option keys. Option+X types
+`≈`. But some programs give the two Option keys different jobs. By default,
+WezTerm on macOS sends Alt for Left Option, and it types the special character
+for Right Option. Thus `S`+`X` gave Alt+X in WezTerm, and `L`+`X` typed `≈`.
+
+Now `L` sends Left Alt on the wireless Sofle and the wireless Corne:
+`&hmr LEFT_ALT L`. The node stays `hmr`, so `L` keeps the timing and the
+trigger keys of the right hand. The test `hrm-right-alt-held-over-a-tap`
+expects `0xE2`, the code of Left Alt.
+
+The wired Sofle still sends Right Alt on `L` (`RALT_T(KC_L)`) until the Vial
+step. The follow-up issue of issue timmattison/keyboards#45 holds that step,
+and issue timmattison/keyboards#45 gives the number of the follow-up issue. In
+the Vial app, the follow-up issue sets `L` to `LALT_T(KC_L)` and exports a new
+`.vil` file (step 7). Then it changes the name of the export in
+`config/sofle.keymap`, `notes/sofle.md`, and `notes/corne.md` (step 8), and it
+maps `LALT_T(KC_L)` to `hmr LEFT_ALT L` again in `scripts/keymap-parity.ts`.
+Until then, `./check-parity.sh` names `home L` as a difference on both wireless
+keyboards.
+
+`K` stays Right GUI, and `;` stays Right Control. Command and Control type no
+special characters, so the side of these keys does not change what a program
+gets. The right thumb key of both Sofles still sends Right Alt, for a program
+that needs Right Alt. The wireless Corne has no thumb Alt key, so no key of the
+Corne sends Right Alt.
+
+The cost: `L`+`;` now gives Left Alt and Right Control. If the dictation
+software records the side of each modifier, the chord stops. Then record the
+hotkey again in the dictation software with `L`+`;`. Issue
+timmattison/keyboards#46 does a board test of this chord.
+
+A WezTerm setting, `send_composed_key_when_right_alt_is_pressed = false`, was
+rejected. It fixes WezTerm only, and each other program with the same split
+needs its own setting.
+
 ## The costs of these rules
 
 The first cost: Control, Alt, and GUI need the full 200 ms. A fast Alt+Backspace
@@ -224,6 +267,7 @@ Each case exists one time, and it runs on both keyboards:
 | `hrm-right-gui-over-a-fast-tap-stays-letters` | `K` held for 100 ms over a tap of `E` gives "ke", not GUI+E |
 | `hrm-alt-held-over-a-tap` | `S` held for 250 ms over a tap of `M` that comes before the tapping term gives Alt+M. It is a guard |
 | `hrm-right-gui-held-over-a-tap` | `K` held for 250 ms over a tap of `E` that comes before the tapping term gives GUI+E. It is a guard |
+| `hrm-right-alt-held-over-a-tap` | `L` held for 250 ms over a tap of `E` that comes before the tapping term gives Left Alt+E, not Right Alt+E |
 | `hrm-alt-over-a-fast-thumb-stays-letters` | `S` held for 100 ms over a tap of Backspace gives "s" and Backspace. It pins a known cost |
 | `hrm-rollover-then-shift` | A roll from `E` into `F`, then a tap of `/` inside `F`, gives "e?". The release of `E` does not count as a key tapped inside `F` |
 | `hrm-right-rollover-then-shift` | The same rule on `J`: a roll from `P` into `J`, then a tap of `E`, gives "pE" |
@@ -267,6 +311,10 @@ guard that the comment of its keymap names:
 - The case `hrm-same-hand-arrow-types-the-letter` came after the fix. It pins a
   cost, not a rule. It passed at once. A mutation that removed
   `hold-trigger-key-positions` from `hml` made it fail.
+- On the commit before the fix of issue timmattison/keyboards#45 changed `L`
+  to Left Alt, `hrm-right-alt-held-over-a-tap` and
+  `hrm-chord-soon-after-a-letter` failed. `L` sent Right Alt (`0xE6`), and
+  their snapshots expect Left Alt (`0xE2`).
 
 ### How to add a test
 
