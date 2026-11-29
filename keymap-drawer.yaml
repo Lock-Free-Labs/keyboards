@@ -1,4 +1,4 @@
-# The label map of keymap-drawer for config/sofle.keymap.
+# The label map of keymap-drawer for config/corne.keymap and config/sofle.keymap.
 #
 # keymap-drawer names most ZMK bindings by itself. For each other binding it
 # prints the raw binding, for example `&studio_unlock`, and a raw binding is
@@ -6,11 +6,12 @@
 #
 # scripts/keymap-image.ts reads this file from the checkout that holds the
 # script, for each commit. Thus an old firmware gets these labels too. The
-# self-test of that script parses config/sofle.keymap with this file, and it
-# fails on each raw binding that shows. When you add a behavior that
+# self-test of that script parses both keymaps (config/corne.keymap and
+# config/sofle.keymap) with this file, and it fails on each raw binding that
+# shows. When you add a behavior that
 # keymap-drawer cannot name, add its label here.
 #
-# timmattison/keyboards#5 parses the same keymap for the HUD. It must use this
+# timmattison/keyboards#5 parses the Sofle keymap for the HUD. It must use this
 # file too, so that the two images agree.
 parse_config:
   raw_binding_map:
@@ -18,7 +19,21 @@ parse_config:
     "&mkp RCLK": RClk
     "&studio_unlock": Unlock
     "&bootloader": Boot
-    # Only the vendor keymap of 2d3502e holds this binding.
+    # The Corne moves the pointer and scrolls from keys. These labels are the
+    # labels of scripts/keymap-art.ts, thus the art in config/corne.keymap and
+    # the image show one label for one key.
+    "&mmv MOVE_UP": MS ↑
+    "&mmv MOVE_DOWN": MS ↓
+    "&mmv MOVE_LEFT": MS ←
+    "&mmv MOVE_RIGHT": MS →
+    "&msc SCRL_UP": SCRL ↑
+    "&msc SCRL_DOWN": SCRL ↓
+    # Only old commits of config/corne.keymap hold these two macros. The first
+    # one sends Ctrl+Tab. The second one holds Shift+Right Alt and taps keypad
+    # 1, 3, and 2. Only c0657e1 holds it.
+    "&browsertab": Ctrl Tab
+    "&adob": Alt 132
+    # The vendor keymap of 2d3502e and old commits of config/corne.keymap hold this binding.
     "&caps_word": Caps Word
 draw_config:
   # With dark mode, the SVG has no background, and the layer titles draw badly
