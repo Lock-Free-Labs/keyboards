@@ -1104,7 +1104,7 @@ kinds of case, with no flash:
 
 | Kind | Marker file | What it tests |
 | --- | --- | --- |
-| Snapshot case | `native_sim.keymap` | The real listener chain of the trackpad, or the real home row mods. ZMK builds the firmware code for the `native_sim` board, feeds mock events to `config/tps43-listener.dtsi` or `config/homerow-mods.dtsi`, and compares the log with a saved snapshot. |
+| Snapshot case | `native_sim.keymap` | The real listener chain of the trackpad, the real home row mods, or the layers of a real keymap. ZMK builds the firmware code for the `native_sim` board, feeds mock events to `config/tps43-listener.dtsi`, `config/homerow-mods.dtsi`, or `config/corne.keymap`, and compares the log with a saved snapshot. |
 | Devicetree case | `devicetree.json` | The trackpad settings that the driver of the right half compiles in. The script configures the real build of one shield, as GitHub Actions does, and stops after CMake. It then compares the properties of one node in the generated devicetree header with the values in the file. |
 | Build case | `build-case.json` | The Kconfig values of one half. The script configures the shield with the real ZMK build (`west build --cmake-only`), with the board and the snippet that `build.yaml` gives it. It then compares `zephyr/.config` with the expected values. |
 
