@@ -102,6 +102,7 @@ import { parseKconfig, runsAsEntryPoint, YAML_TO_JSON } from "./firmware-test.ts
 import {
   CORNE,
   firmwareDir,
+  KEYBOARDS,
   LATEST_LINK,
   MANIFEST_FILE,
   firmwareNames,
@@ -1005,8 +1006,37 @@ function missingCommits(missing: readonly { readonly commit: string; readonly ma
 }
 
 /**
+ * Build the tail of the refusal for a commit that holds the keymap of another keyboard.
+ *
+ * A person who gives `--commit` and no keyboard word gets the Sofle. The commit
+ * can hold only the Corne keymap, and the tail tells the person which word to give.
+ * The other routes name a firmware directory or a file of a keyboard, thus they get no tail.
+ *
+ * @param root The real path of the checkout.
+ * @param keyboard The keyboard whose keymap the commit lacks.
+ * @param commit The full hash of the commit.
+ * @param route How the lookup found the commit.
+ * @returns A sentence that starts with a space, or the empty string when the
+ *   route is not `commit` or the commit holds no keymap of another keyboard.
+ * @throws Error When git fails.
+ */
+function otherKeymapHint(root: string, keyboard: Keyboard, commit: string, route: Route): string {
+  if (route.kind !== "commit") return "";
+  for (const candidate of KEYBOARDS) {
+    if (candidate === keyboard) continue;
+    const other = filesOf(candidate);
+    if (readAt(root, commit, other.keymapPath) === null) continue;
+    return ` It holds ${other.keymapPath}. Give the word ${other.keyboard} with ${COMMIT_OPTION} to show that keymap.`;
+  }
+  return "";
+}
+
+/**
  * Check that each commit holds the keymap, and that all keymaps, with the local
  * files that they include, are the same.
+ *
+ * When a commit of the `commit` route holds no keymap of the keyboard, but it
+ * holds the keymap of another keyboard, the message says so (`otherKeymapHint`).
  *
  * @param root The real path of the checkout.
  * @param keyboard The keyboard whose keymap each commit must hold.
@@ -1021,7 +1051,9 @@ function prove(root: string, keyboard: Keyboard, candidates: readonly Candidate[
   for (const { commit } of candidates) {
     const sources = keymapSources(keyboard, (path) => readAt(root, commit, path));
     const keymapPath = filesOf(keyboard).keymapPath;
-    if (sources.get(keymapPath) === null) throw new NoKeymap(`the commit ${commit} holds no ${keymapPath}.`);
+    if (sources.get(keymapPath) === null) {
+      throw new NoKeymap(`the commit ${commit} holds no ${keymapPath}.${otherKeymapHint(root, keyboard, commit, route)}`);
+    }
     distinct.add(JSON.stringify([...sources]));
   }
   if (distinct.size > 1) {
