@@ -12,7 +12,8 @@
  * The keyboard comes first:
  *   - A path names its keyboard. A `firmware/<keyboard>/` part of its real path
  *     names it, and so does a file name that starts with `<keyboard>_left` or
- *     `<keyboard>_right`. When the two name different keyboards, the script
+ *     `<keyboard>_right`. For a path in the checkout, only the part below the
+ *     root counts. When the two name different keyboards, the script
  *     stops. A path that names no keyboard gets the Sofle.
  *   - With no path, the word `corne` or `sofle` names the keyboard. The word
  *     can stand with `--commit`, and the Sofle is the default. A path and a word
@@ -427,6 +428,7 @@ export function runChild(command: string, args: readonly string[], options: Chil
 const KEYBOARD_RULE =
   `A path names its keyboard through a ${FIRMWARE_ROOT}/<keyboard>/ part, ` +
   `or through a file name that starts with <keyboard>_left or <keyboard>_right. ` +
+  `For a path in the checkout, only the part below the root of the checkout counts. ` +
   `A path that names no keyboard gets the ${DEFAULT_KEYBOARD}.`;
 
 /**
@@ -443,14 +445,21 @@ const KEYBOARD_RULE =
  * `sofle_right-nice_nano_v2-zmk.uf2` are examples. `settings_reset.uf2` names
  * nothing. A directory never names a keyboard by its own name.
  *
+ * For a path in the checkout, rule A reads only the part below the root. Thus a
+ * checkout at `~/firmware/corne/keyboards` does not make each path in it name
+ * the Corne. A path outside the checkout keeps all of its parts.
+ *
  * @param real The real path.
  * @param isFile True when the path is a regular file.
+ * @param root The real path of the checkout.
  * @returns The keyboard that the rules name. When no rule names a keyboard,
  *   the default keyboard.
  * @throws NoKeymap When the rules name more than one keyboard.
  */
-export function keyboardOfPath(real: string, isFile: boolean): Keyboard {
-  const parts = real.split(sep);
+export function keyboardOfPath(real: string, isFile: boolean, root: string): Keyboard {
+  const below = relative(root, real);
+  const outside = below === ".." || below.startsWith(`..${sep}`) || isAbsolute(below);
+  const parts = (outside ? real : below).split(sep);
   const named = new Set<Keyboard>();
   parts.forEach((part, index) => {
     const next = parts[index + 1];
@@ -522,7 +531,7 @@ export function findKeymap(target: Target, root: string): Found {
       const full = resolve(target.path);
       if (!existsSync(full)) throw new Error(`${full} does not exist.`);
       const real = realpathSync(full);
-      return fromExistingPath(real, realRoot, keyboardOfPath(real, statSync(real).isFile()));
+      return fromExistingPath(real, realRoot, keyboardOfPath(real, statSync(real).isFile(), realRoot));
     }
   }
 }

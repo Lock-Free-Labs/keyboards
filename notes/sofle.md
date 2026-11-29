@@ -981,7 +981,8 @@ The tool finds the keyboard before it finds the commit:
 
 - A path names its keyboard. A `firmware/sofle/` part of the real path names
   the Sofle, and so does a file name that starts with `sofle_left` or
-  `sofle_right`. When the two parts of a path name different keyboards, the
+  `sofle_right`. For a path in the checkout, only the part below the root
+  counts. When the two parts of a path name different keyboards, the
   tool stops with exit code 1. A path that names no keyboard, for example
   `~/Downloads/settings_reset.uf2`, gets the Sofle.
 - With no path, the word `sofle` or `corne` names the keyboard. The word can

@@ -674,7 +674,8 @@ in the notes of the Sofle gives the routes, the exit codes, the tools, and the
 label map. These facts are different on the Corne:
 
 - **The keyboard.** A path names the Corne through a `firmware/corne/` part, or
-  through a file name that starts with `corne_left` or `corne_right`. With no
+  through a file name that starts with `corne_left` or `corne_right`. For a
+  path in the checkout, only the part below the root counts. With no
   path, give the word `corne`. Without the word, the tool shows the Sofle.
   Thus `./scripts/keymap-image.ts --commit f1773d9` stops with exit code 1,
   because that commit holds no `config/sofle.keymap`. The message tells you to
