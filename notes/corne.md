@@ -758,8 +758,8 @@ label map. These facts are different on the Corne:
   change, but the text of the keymap files did. keymap-drawer parses the same
   keymap from both commits. Thus a copy of that left file shows the keymap, and
   the header names both commits.
-- **The old keymaps.** 49 commits change `config/corne.keymap`, and 46 of them
-  parse. None of the 46 shows a raw binding. Some old keymaps name no layer.
+- **The old keymaps.** 51 commits change `config/corne.keymap`, and 48 of them
+  parse. None of the 48 shows a raw binding. Some old keymaps name no layer.
   At `f1773d9`, keymap-drawer names the layers `0`, `1`, `2`, and `3`, thus
   `--layer 1` draws one of them. Three commits do not parse. The tool stops
   with exit code 2 and shows the message of keymap-drawer:
