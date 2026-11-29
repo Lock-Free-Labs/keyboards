@@ -6,7 +6,7 @@ and a reader starts at this file.
 
 ## Turn on Permissive Hold and Chordal Hold on the wired Sofle
 
-Opened 2026-10-08. Changed 2026-11-19. Open. Issue timmattison/keyboards#11.
+Opened 2026-10-08. Changed 2026-11-19. Open. Issue Lock-Free-Labs/keyboards#11.
 
 The wireless Sofle and the wireless Corne give Shift when a key of the other
 hand goes down and comes up under `F` or `J`. They give Control, Alt, and GUI
@@ -20,7 +20,7 @@ timmattison/vial-qmk PR #10 (branch `issue-35`) merged into `vial` on
 2026-11-19. The `vial` branch now defines `PERMISSIVE_HOLD_SHIFT_ONLY` in the
 `config.h` of the `bertotrackpad` keymap. Then the firmware gives the switch to
 the Shift mod-taps only (`quantum/permissive_hold_shift_only.h`, issue
-timmattison/keyboards#35). The QMK test
+Lock-Free-Labs/keyboards#35). The QMK test
 `tests/tap_hold_configurations/permissive_hold_shift_only` tests that rule.
 Without this firmware, the Permissive Hold switch gives Alt+M for a fast
 "smile". The `vial` branch also
@@ -64,28 +64,28 @@ FAST "SMILE" THEN TYPES ALT+M.
 15. Run `./check-parity.sh`. It must exit 0.
 16. Do the board test on the wired Sofle. The checklist is in "The board test
     after a flash" in `notes/home-row-mods.md`. Record the counts in issue
-    timmattison/keyboards#11.
+    Lock-Free-Labs/keyboards#11.
 
 ## Flash the split home row mods, and do the board tests
 
-Opened 2026-10-08. Changed 2026-11-20. Open. Issues timmattison/keyboards#10,
+Opened 2026-10-08. Changed 2026-11-20. Open. Issues Lock-Free-Labs/keyboards#10,
 #11, #35, and #37.
 
 On 2026-11-17, a fast "smile" typed Alt+M on the wireless Sofle, which had the
 `balanced` rules since its flash of 2026-10-12. The wireless Corne still had
 the old `tap-preferred` rules, and it never typed Alt+M. This was the open
-decision of issue timmattison/keyboards#11. The decision: Shift keeps
+decision of issue Lock-Free-Labs/keyboards#11. The decision: Shift keeps
 `balanced`, and Control, Alt, and GUI go back to `tap-preferred`, with no idle
-rule. Issue timmattison/keyboards#35 gives the decisions.
+rule. Issue Lock-Free-Labs/keyboards#35 gives the decisions.
 
 Done:
 
 - Four PRs made that change, and each one merged:
-  timmattison/keyboards PR #36 (branch `issue-35`),
+  Lock-Free-Labs/keyboards PR #36 (branch `issue-35`),
   timmattison/zmk-config-corne PR #9 (branch `issue-35`),
   timmattison/zmk-config-sofle PR #18 (branch `issue-35`), and
-  timmattison/vial-qmk PR #10 (branch `issue-35`). Issue
-  timmattison/keyboards#38 then moved the two ZMK repositories into this one.
+  Lock-Free-Labs/vial-qmk PR #10 (branch `issue-35`). Issue
+  Lock-Free-Labs/keyboards#38 then moved the two ZMK repositories into this one.
 - On 2026-11-19, both halves of the wireless Sofle got the build
   `firmware/sofle/2026-11-19-829a4e4`. `firmware/sofle/flash-log.md` records
   both flashes.

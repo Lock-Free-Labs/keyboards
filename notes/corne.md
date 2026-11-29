@@ -157,7 +157,7 @@ the route are the same as on the wireless Sofle.
 
 A `&mo 3` key on `NAV` gives no `ADJ`. ZMK turns `ADJ` on, and then the
 conditional layer turns it off again at once, because `SYM` is off. Until
-timmattison/keyboards#34, the right inner thumb key of `NAV` held `&mo 3`, and
+Lock-Free-Labs/keyboards#34, the right inner thumb key of `NAV` held `&mo 3`, and
 no key reached `ADJ`.
 
 CAUTION: THE CONDITIONAL LAYER IS THE ONLY ROUTE TO `ADJ` AND THE BLUETOOTH KEYS.
@@ -186,10 +186,10 @@ has no thumb Alt key, so no key of the Corne sends Right Alt. [Why `L` sends
 Left Alt](home-row-mods.md#why-l-sends-left-alt) gives the details.
 
 The wired Sofle still sends Right Alt on `L` (`RALT_T(KC_L)`) until the Vial
-step. The follow-up issue of issue timmattison/keyboards#45 holds that step:
+step. The follow-up issue of issue Lock-Free-Labs/keyboards#45 holds that step:
 the Vial export with `LALT_T(KC_L)` (step 7), and the change of the name of the
 export in `config/sofle.keymap`, `notes/sofle.md`, and this file (step 8).
-Issue timmattison/keyboards#45 gives the number of the follow-up issue.
+Issue Lock-Free-Labs/keyboards#45 gives the number of the follow-up issue.
 
 ### The keys that are not on a normal Corne
 
@@ -232,12 +232,12 @@ the `.vil` file is the keymap:
 - The `combo`, `key_override`, `alt_repeat_key`, and `macro` blocks are empty.
 
 The ZMK timing lives in `config/homerow-mods.dtsi` and in `corne.conf`. After
-timmattison/keyboards#19, `scripts/keymap-parity.ts`
+Lock-Free-Labs/keyboards#19, `scripts/keymap-parity.ts`
 compares the rules of the home row mods with the `settings` block of the
 export: Permissive Hold, Hold On Other Key Press, Retro Tapping, Chordal Hold,
 and Flow Tap. It compares no millisecond
 value, because QMK and ZMK count the times in different ways. Until the Vial
-steps of timmattison/keyboards#19, settings 22 and 26 of the export are off.
+steps of Lock-Free-Labs/keyboards#19, settings 22 and 26 of the export are off.
 Thus that check gives exit 1 with 12 differences: 6 against this keymap and 6
 against the keymap of the wireless Sofle.
 
@@ -256,7 +256,7 @@ shifted number row, the left hand arrows, `LSFT`, `` ` ``, `~`, `\`, and `|`.
 The right inner thumb of `NAV` is `&trans` on both keyboards. The conditional
 layer `l3` turns on `ADJ`, as
 [How to reach each layer](#how-to-reach-each-layer) tells. Until
-timmattison/keyboards#34, this keymap held `&mo 3` there, which gave no `ADJ`,
+Lock-Free-Labs/keyboards#34, this keymap held `&mo 3` there, which gave no `ADJ`,
 and the count of kept keys was 21.
 
 CAUTION: A LITERAL COPY OF THE SOFLE KEYMAP ERASES `&mo 4`.
@@ -606,7 +606,7 @@ Git tracks `firmware/corne/`, as it tracks `firmware/sofle/`, because the
 flash log names each build that a half ran. `--identify` and the guard of
 `scripts/flash.ts` also compare each half with the builds on the disk. Commit
 each build that a half of the Corne runs, with its rows in the log. Before
-issue timmattison/keyboards#38, `.gitignore` kept `firmware/corne/` out. The
+issue Lock-Free-Labs/keyboards#38, `.gitignore` kept `firmware/corne/` out. The
 first tracked build is `2026-11-19-a328685`, which both halves got on
 2026-11-19.
 
@@ -685,7 +685,7 @@ row mod cases holds no `SYM` layer, no `ADJ` layer, and no conditional layer.
 It holds the left inner thumb key, then the right inner thumb key, and then it
 taps the `Q` position. It expects `F1` from `ADJ`. A `&mo 3` key at the right
 inner thumb of `NAV` gives `1` from `NAV`, which is the fault of
-timmattison/keyboards#34.
+Lock-Free-Labs/keyboards#34.
 
 | Command | Result |
 | --- | --- |
@@ -725,9 +725,9 @@ The commit messages are the record. The important ones:
 | `58dec5b` | Turn off the 2M PHY, to get better range |
 | `05b389d` | Remove the upstream files I do not use |
 | `7a5cf04` | Match the wired Sofle keymap at every shared key position |
-| `1f1cdb3` | Give each home row key the `balanced` flavor and no idle rule, so that "what?" and a fast "!" give Shift (issues timmattison/keyboards#10 and #11) |
-| issue timmattison/keyboards#35 | Give Control, Alt, and GUI the `tap-preferred` flavor again, and move Shift to `hsl` and `hsr` with `balanced`, because a fast "smile" typed Alt+M on the wireless Sofle |
-| issue timmattison/keyboards#34 | Put `&trans` at the right inner thumb of `NAV`, where `3938193` (2025-10-28) put `&mo 3`. `&mo 3` turned `ADJ` on, and the conditional layer `l3` turned it off again at once, because `SYM` was off. Thus no key reached the Bluetooth keys, `bootloader`, or `studio_unlock`. Now the key falls through to `&mo 2`, and `l3` turns on `ADJ`, as on the wireless Sofle. The parity check now looks for a route to the `ADJ` of the Corne too, and `tests/corne-nav-then-sym-thumb-gives-adj` presses the gesture in the real ZMK. The firmware with the fault cannot reach `bootloader`, so double-tap the reset button of the left half to flash the fix |
+| `1f1cdb3` | Give each home row key the `balanced` flavor and no idle rule, so that "what?" and a fast "!" give Shift (issues Lock-Free-Labs/keyboards#10 and #11) |
+| issue Lock-Free-Labs/keyboards#35 | Give Control, Alt, and GUI the `tap-preferred` flavor again, and move Shift to `hsl` and `hsr` with `balanced`, because a fast "smile" typed Alt+M on the wireless Sofle |
+| issue Lock-Free-Labs/keyboards#34 | Put `&trans` at the right inner thumb of `NAV`, where `3938193` (2025-10-28) put `&mo 3`. `&mo 3` turned `ADJ` on, and the conditional layer `l3` turned it off again at once, because `SYM` was off. Thus no key reached the Bluetooth keys, `bootloader`, or `studio_unlock`. Now the key falls through to `&mo 2`, and `l3` turns on `ADJ`, as on the wireless Sofle. The parity check now looks for a route to the `ADJ` of the Corne too, and `tests/corne-nav-then-sym-thumb-gives-adj` presses the gesture in the real ZMK. The firmware with the fault cannot reach `bootloader`, so double-tap the reset button of the left half to flash the fix |
 
 ## The upstream of this keyboard
 

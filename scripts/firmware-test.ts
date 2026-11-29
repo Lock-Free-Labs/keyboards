@@ -1797,7 +1797,7 @@ function selfTest(): void {
     "values that match pass",
   );
   // MUTATION TEST: a property with the wrong value must fail. A swipe that is on is the defect of
-  // timmattison/keyboards#14.
+  // Lock-Free-Labs/keyboards#14.
   const wrongSwipes = devicetreeProblems(header, expecting({ swipes: false, scroll: true }));
   assert.equal(wrongSwipes.length, 1, "one wrong value gives one problem");
   assert.match(wrongSwipes[0] ?? "", /swipes .*is 1, expected 0/, "the problem names the property and both values");

@@ -1308,7 +1308,7 @@ export async function flash(command: FlashCommand, place: Place): Promise<FlashR
  * The central half of each keyboard. It runs the keymap, and it talks to the
  * computer. `both` flashes it last, thus it types during the flash of the
  * other half. The right half of the Sofle holds the trackpad
- * (timmattison/keyboards#15). The left half of the Corne talks to ZMK Studio.
+ * (Lock-Free-Labs/keyboards#15). The left half of the Corne talks to ZMK Studio.
  */
 const CENTRAL_HALF: Readonly<Record<Keyboard, Half>> = { corne: LEFT_WORD, sofle: RIGHT_WORD };
 

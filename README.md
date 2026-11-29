@@ -69,7 +69,7 @@ The wired Sofle gives one file for both halves.
 ## The wireless Corne — `config/corne.keymap`
 
 ZMK, not QMK. It lived in the repository `zmk-config-corne` before issue
-timmattison/keyboards#38 moved it here, with its history. The tags
+Lock-Free-Labs/keyboards#38 moved it here, with its history. The tags
 `corne/hrm-original` and `corne/hrm-before-split` mark the old home row mods.
 
 - Controllers are nice!nano v2, and `build.yaml` names the board
@@ -103,7 +103,7 @@ not in this repository. Read `notes/corne.md` instead.
 ## The wireless Sofle — `config/sofle.keymap`
 
 ZMK, not QMK. It lived in the repository `zmk-config-sofle` before issue
-timmattison/keyboards#38 moved it here, with its history. The tags
+Lock-Free-Labs/keyboards#38 moved it here, with its history. The tags
 `sofle/hrm-original` and `sofle/hrm-before-split` mark the old home row mods.
 
 The keyboard came from KeyboardHoarders, with the vendor config
@@ -119,7 +119,7 @@ in from the vendor remote.
   workflow names the same hash. The one pin holds `128d801`: `5b51501` plus the
   fix of the hold-tap from timmattison/zmk#1. `5b51501` is the merge of
   zmkfirmware/zmk#3110, and it stops the freeze of the right half
-  (timmattison/keyboards#9). timmattison/zmk-config-sofle#11 moved the pin to
+  (Lock-Free-Labs/keyboards#9). timmattison/zmk-config-sofle#11 moved the pin to
   the fork. [`scripts/bump-zmk.ts`](scripts/bump-zmk.ts) moves it. See
   [The ZMK pin of both wireless keyboards](#the-zmk-pin-of-both-wireless-keyboards--scriptsbump-zmkts).
   `build.yaml` names the board `nice_nano@2.0.0//zmk`, as the Corne does.
@@ -129,27 +129,27 @@ in from the vendor remote.
   into `firmware/sofle/<date>-<short hash>/`, with a manifest that names the
   commit. With no `--branch` option, the branch is the branch of the checkout.
 - `scripts/flash.ts sofle` flashes one half or both halves, and adds a row for
-  each half to `firmware/sofle/flash-log.md` (timmattison/keyboards#24). Each
+  each half to `firmware/sofle/flash-log.md` (Lock-Free-Labs/keyboards#24). Each
   command names the keyboard, `sofle` or `corne`, and the script picks no
   keyboard for me.
   `./scripts/flash.ts sofle both` flashes the left half, then the right half,
   with the files of one build. No key press is necessary between the two
-  halves (timmattison/keyboards#28).
+  halves (Lock-Free-Labs/keyboards#28).
   `./scripts/flash.ts sofle --status` shows the last row of each half in that
   log. `./scripts/flash.ts sofle --identify` reads the firmware back from a
   half in the bootloader, and names the build in `firmware/` that the half
-  runs (timmattison/keyboards#27).
+  runs (Lock-Free-Labs/keyboards#27).
 - Each half of both wireless keyboards shows the same `NICENANO` drive. Before
   each copy, `scripts/flash.ts` reads the firmware back from the half. It stops
   when the half runs a build of the other keyboard in `firmware/`.
 - The keymap is `config/sofle.keymap`. The options are `config/sofle.conf`.
   The home row mods are in `config/homerow-mods.dtsi`.
 
-The right half is the central half (timmattison/keyboards#15). It holds the
+The right half is the central half (Lock-Free-Labs/keyboards#15). It holds the
 trackpad and runs the keymap, so the trackpad events go to the computer
-directly. Before timmattison/keyboards#15, the left half was the central half.
+directly. Before Lock-Free-Labs/keyboards#15, the left half was the central half.
 
-CAUTION: FOR THE FIRST FLASH AFTER timmattison/keyboards#15, DO THE SWITCH PROCEDURE IN `notes/sofle.md`.
+CAUTION: FOR THE FIRST FLASH AFTER Lock-Free-Labs/keyboards#15, DO THE SWITCH PROCEDURE IN `notes/sofle.md`.
 THAT PROCEDURE FLASHES `settings_reset` TO BOTH HALVES, AND THEN THE NEW FILES TO BOTH HALVES.
 IF YOU FLASH ONLY ONE HALF AT THAT TIME, THE HALVES DO NOT CONNECT.
 
@@ -176,7 +176,7 @@ procedure. The vendor `README.md` is not in this repository. Read
 
 ## The wired keyboards — `vial-qmk/`
 
-Vial and QMK. Remote is `git@github.com:timmattison/vial-qmk.git`.
+Vial and QMK. Remote is `git@github.com:Lock-Free-Labs/vial-qmk.git`.
 The branch is `vial`, not `master`.
 
 `build-my-keyboard.sh` is the list of what I actually build. This README
@@ -267,7 +267,7 @@ its bootloader or its keymap location cannot go unnoticed.
 
 This folder of this repository holds the `.vil` files that I export from the
 Vial GUI. Each file is a live keymap, saved from the keyboard. It was a small
-repository of its own, `timmattison/vial`, before issue timmattison/keyboards#38
+repository of its own, `timmattison/vial`, before issue Lock-Free-Labs/keyboards#38
 moved it here, with its history.
 
 `2026-08-14-wired.vil` is the **wired Sofle**. I confirmed this from the `uid` field.
@@ -312,7 +312,7 @@ held key cannot be pressed again, and the conditional layers settle after each
 change. A conditional layer turns its then-layer off when its if-layers are not
 all on, also when `&mo` turned that layer on. Thus a `&mo 3` key on `NAV` is no
 route beside a conditional layer of `NAV` and `SYM`, and that fault left the
-Corne with no route until timmattison/keyboards#34. `&tog` and `&to` lock their
+Corne with no route until Lock-Free-Labs/keyboards#34. `&tog` and `&to` lock their
 layer, and a release of `&mo` cannot turn a locked layer off. The search waits
 after each step, which defeats each combo of two or more positions, and it never
 presses a position that a combo of one position takes. So a route that it finds
@@ -363,7 +363,7 @@ same keys on both keyboards over the cleaner pattern on one.
 CAUTION: A GREEN `--check` MEANS THE KEYMAP FILES AGREE, NOT THE KEYBOARDS.
 THE CORNE CARRIES THE OLD KEYMAP UNTIL I FLASH BOTH HALVES.
 THE WIRELESS SOFLE CARRIES THE KEYMAP OF ITS LAST FLASH UNTIL I FLASH ITS RIGHT HALF.
-FOR THE FIRST FLASH AFTER timmattison/keyboards#15, DO THE SWITCH PROCEDURE IN `notes/sofle.md`.
+FOR THE FIRST FLASH AFTER Lock-Free-Labs/keyboards#15, DO THE SWITCH PROCEDURE IN `notes/sofle.md`.
 IF I FLASH ONLY ONE HALF AT THAT TIME, THE HALVES DO NOT CONNECT.
 
 The script reads the keymaps and the Vial exports from the working tree that
@@ -395,7 +395,7 @@ of a keymap.
 
 I keep the keyboards the same in their settings too, as far as each firmware
 lets me. [`CLAUDE.md`](CLAUDE.md#keep-the-keyboards-in-sync) gives that rule. So
-the script also checks the rules of the home row mods (timmattison/keyboards#10
+the script also checks the rules of the home row mods (Lock-Free-Labs/keyboards#10
 and #11). The wired Sofle keeps its rules in the `settings` block of the export.
 Both wireless keyboards keep them in four nodes of one file,
 `config/homerow-mods.dtsi`, which each keymap includes: `hml` and `hmr` for
@@ -409,7 +409,7 @@ Vial holds one Permissive Hold switch for the whole keyboard. The
 in its `config.h`. Then the firmware gives the switch to its Shift mod-taps
 only (`vial-qmk/quantum/permissive_hold_shift_only.h`). So a fast "smile"
 types "smile" on all three keyboards, and a fast `J`+`1` still types "!"
-(issue timmattison/keyboards#35). The script reads the flag with the C
+(issue Lock-Free-Labs/keyboards#35). The script reads the flag with the C
 preprocessor (`cc -dM -E`), so a define in a comment or under `#if 0` does not
 count. `WIRED_PERMISSIVE_HOLD_MOD_TAPS` in the script repeats which mod-taps
 the flag keeps.
