@@ -1489,12 +1489,12 @@ export function requireLayers(json: unknown, layers: readonly string[], commit: 
 /**
  * Read the command line.
  *
- * @param args The command line after the name of the script.
- * @returns The work that the command line asks for.
  * A word that `isKeyboard` accepts (`corne` or `sofle`) names the keyboard. It
  * can stand at any place. Each other argument without a dash is a path, thus
  * `./corne` is a path. With no word, the keyboard is `DEFAULT_KEYBOARD`.
  *
+ * @param args The command line after the name of the script.
+ * @returns The work that the command line asks for.
  * @throws Error When an option is unknown, when an option has no value or
  *   stands twice (`--layer` can repeat), when more than one path stands there,
  *   when a path and `--commit` stand together, when `--self-test` does not
