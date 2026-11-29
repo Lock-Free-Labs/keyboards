@@ -2587,36 +2587,47 @@ function testFindKeymap(f: Fixture): void {
 /** Test `keyboardOfPath` alone. It reads no file, so the paths here need not exist. */
 function testKeyboardOfPath(): void {
   const zmkCorne = "corne_right nice_view_adapter nice_view-nice_nano@2.0.0__zmk-zmk.uf2";
+  // Rule A reads only the part below the root of the checkout. A path outside the root keeps all of its parts.
+  const below = "/h/firmware/corne/keyboards";
+  assert.equal(keyboardOfPath(`${below}/firmware/sofle/latest`, false, below), "sofle");
+  assert.equal(keyboardOfPath(`${below}/firmware/sofle/b/x.uf2`, true, below), "sofle");
+  assert.equal(keyboardOfPath(`${below}/config`, false, below), DEFAULT_KEYBOARD);
+  assert.equal(keyboardOfPath(below, false, below), DEFAULT_KEYBOARD, "the root itself names nothing");
+  assert.equal(keyboardOfPath("/d/firmware/corne/x/corne_left.uf2", true, "/h/r"), "corne");
+  assert.equal(keyboardOfPath("/h/r2/firmware/corne/x", false, "/h/r"), "corne", "a sibling with the same prefix is outside");
+  const outside = thrown(() => keyboardOfPath("/d/firmware/corne/firmware/sofle/b", false, "/h/r"));
+  assert.ok(outside instanceof NoKeymap, "expected NoKeymap for a path outside the root");
+  assert.match(outside.message, /names more than one keyboard: corne and sofle/);
   // Rule A: a `firmware/<keyboard>` pair names the keyboard, for a file and for a directory.
-  assert.equal(keyboardOfPath("/r/firmware/corne/2026-01-01-abc", false), "corne");
-  assert.equal(keyboardOfPath("/r/firmware/sofle/2026-01-01-abc/x.uf2", true), "sofle");
-  assert.equal(keyboardOfPath("/r/firmware/corne", false), "corne");
+  assert.equal(keyboardOfPath("/r/firmware/corne/2026-01-01-abc", false, "/r"), "corne");
+  assert.equal(keyboardOfPath("/r/firmware/sofle/2026-01-01-abc/x.uf2", true, "/r"), "sofle");
+  assert.equal(keyboardOfPath("/r/firmware/corne", false, "/r"), "corne");
   // Rule B: a file name that starts with `<keyboard>_left` or `<keyboard>_right`.
-  assert.equal(keyboardOfPath("/t/corne_left.uf2", true), "corne");
-  assert.equal(keyboardOfPath(`/t/${zmkCorne}`, true), "corne");
-  assert.equal(keyboardOfPath("/t/sofle_right-nice_nano_v2-zmk.uf2", true), "sofle");
-  assert.equal(keyboardOfPath("/t/sofle_left.uf2", true), "sofle");
+  assert.equal(keyboardOfPath("/t/corne_left.uf2", true, "/t"), "corne");
+  assert.equal(keyboardOfPath(`/t/${zmkCorne}`, true, "/t"), "corne");
+  assert.equal(keyboardOfPath("/t/sofle_right-nice_nano_v2-zmk.uf2", true, "/t"), "sofle");
+  assert.equal(keyboardOfPath("/t/sofle_left.uf2", true, "/t"), "sofle");
   // Names that tell nothing give the default keyboard.
-  assert.equal(keyboardOfPath("/t/settings_reset.uf2", true), DEFAULT_KEYBOARD);
-  assert.equal(keyboardOfPath("/t/file.uf2", true), DEFAULT_KEYBOARD);
-  assert.equal(keyboardOfPath("/t/corne_left", false), DEFAULT_KEYBOARD, "a directory never names a keyboard by its name");
-  assert.equal(keyboardOfPath("/t/firmwares/corne", false), DEFAULT_KEYBOARD);
-  assert.equal(keyboardOfPath("/t/firmware/cornea", false), DEFAULT_KEYBOARD);
-  assert.equal(keyboardOfPath("/t/firmware", false), DEFAULT_KEYBOARD);
+  assert.equal(keyboardOfPath("/t/settings_reset.uf2", true, "/t"), DEFAULT_KEYBOARD);
+  assert.equal(keyboardOfPath("/t/file.uf2", true, "/t"), DEFAULT_KEYBOARD);
+  assert.equal(keyboardOfPath("/t/corne_left", false, "/t"), DEFAULT_KEYBOARD, "a directory never names a keyboard by its name");
+  assert.equal(keyboardOfPath("/t/firmwares/corne", false, "/t"), DEFAULT_KEYBOARD);
+  assert.equal(keyboardOfPath("/t/firmware/cornea", false, "/t"), DEFAULT_KEYBOARD);
+  assert.equal(keyboardOfPath("/t/firmware", false, "/t"), DEFAULT_KEYBOARD);
   // A conflict throws NoKeymap, and the message names the keyboards in the order of KEYBOARDS.
   for (const [path, isFile] of [
     ["/t/firmware/sofle/b/corne_left.uf2", true],
     ["/t/firmware/corne/firmware/sofle/b", false],
     ["/t/firmware/sofle/firmware/corne", false],
   ] as const) {
-    const error = thrown(() => keyboardOfPath(path, isFile));
+    const error = thrown(() => keyboardOfPath(path, isFile, "/t"));
     assert.ok(error instanceof NoKeymap, `expected NoKeymap for ${path}`);
     assert.match(error.message, /names more than one keyboard: corne and sofle\. The script cannot tell/);
     assert.match(error.message, /A path names its keyboard/);
   }
   // The same keyboard from two rules is no conflict.
-  assert.equal(keyboardOfPath("/t/firmware/corne/b/corne_left.uf2", true), "corne");
-  assert.equal(keyboardOfPath("/t/firmware/corne/firmware/corne", false), "corne");
+  assert.equal(keyboardOfPath("/t/firmware/corne/b/corne_left.uf2", true, "/t"), "corne");
+  assert.equal(keyboardOfPath("/t/firmware/corne/firmware/corne", false, "/t"), "corne");
 }
 
 /** Test that a path names its keyboard, through `firmware/<keyboard>/` or its file name. */
