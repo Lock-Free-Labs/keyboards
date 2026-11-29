@@ -63,6 +63,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { parseKconfig, runsAsEntryPoint } from "./firmware-test.ts";
 import { isKeyboard, type Keyboard, KEYBOARDS, SOFLE } from "./get-firmware.ts";
@@ -413,7 +414,55 @@ export interface TerminalOutcome {
  * @throws Error When the opener fails.
  */
 export async function runInTerminal(run: TerminalRun): Promise<TerminalOutcome> {
-  return { programCode: 0, log: "", logPath: "" };
+  const commandFile = join(run.runDir, COMMAND_FILE);
+  const logPath = join(run.runDir, LOG_FILE);
+  // Terminal runs a .command file through its shebang, thus the file must be executable.
+  writeFileSync(commandFile, commandFileText(run.program, run.name, logPath), { mode: 0o700 });
+  run.say(`Terminal runs ${PROGRAM_NAME} for ${run.name}. The wait for the last line of the log has a bound of ${seconds(run.boundMs)} s.`);
+  run.open(commandFile);
+
+  const deadline = Date.now() + run.boundMs;
+  let nextTick = Date.now() + run.tickMs;
+  for (;;) {
+    const log = readLog(logPath);
+    const programCode = exitCodeOf(log);
+    const now = Date.now();
+    if (programCode !== null || now >= deadline) return { programCode, log, logPath };
+    if (now >= nextTick) {
+      run.say(`${seconds(deadline - now)} s remain`);
+      nextTick += run.tickMs;
+    }
+    await sleep(Math.min(run.pollMs, deadline - now));
+  }
+}
+
+/** Whole seconds, rounded up, for a message. */
+function seconds(ms: number): number {
+  return Math.ceil(ms / 1000);
+}
+
+/** Read the log, or give an empty text while `tee` has not made it. */
+function readLog(path: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+    throw error;
+  }
+}
+
+/**
+ * Give the exit code of the tool for an exit code of the program.
+ *
+ * @param code The exit code of the program.
+ * @param io Where the message goes.
+ * @returns The code when the table of the header names it. Otherwise 1, with
+ *   a message that names the code.
+ */
+function programExitCode(code: number, io: Io): number {
+  if (PROGRAM_CODES.has(code)) return code;
+  io.err(`the program exited with code ${code}, which is not in the table of exit codes in the header of ${SCRIPT_COMMAND}`);
+  return TOOL_FAILED;
 }
 
 /**
@@ -426,7 +475,15 @@ export async function runInTerminal(run: TerminalRun): Promise<TerminalOutcome> 
  *   a message that names the reason.
  */
 export function finishTerminalRun(outcome: TerminalOutcome, boundMs: number, io: Io): number {
-  return outcome.programCode ?? 0;
+  if (outcome.log !== "") io.out(outcome.log.replace(/\n$/, ""));
+  if (outcome.programCode === null) {
+    io.err(
+      `the log has no last line "exit code <N>" after ${seconds(boundMs)} s. ` +
+        `The program can still run in Terminal. The log is ${outcome.logPath}.`,
+    );
+    return TOOL_FAILED;
+  }
+  return programExitCode(outcome.programCode, io);
 }
 
 // ---------------------------------------------------------------------------
@@ -442,6 +499,63 @@ export interface Io {
 /** The text of an error, with no stack. */
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** The app that runs the `.command` file, and that holds the Bluetooth permission. */
+const TERMINAL_APP = "Terminal";
+
+/** The start of the name of each run directory, which holds the `.command` file and the log. */
+const RUN_PREFIX = "keyboards-pair-run-";
+
+/** Compile with `swiftc`. */
+const swiftc: Compile = (args) => {
+  try {
+    runChild("swiftc", args);
+  } catch (error) {
+    throw new Error(`the compile of ${SWIFT_FILE} failed. swiftc comes with the Xcode command line tools: xcode-select --install. ${messageOf(error)}`);
+  }
+};
+
+/** Open a `.command` file in Terminal. */
+function openInTerminal(commandFile: string): void {
+  runChild("open", ["-a", TERMINAL_APP, commandFile]);
+}
+
+/**
+ * Pair one keyboard: compile the program, run it, and give its exit code.
+ *
+ * @param keyboard The keyboard.
+ * @param here True to run the program as a child of this process, with no Terminal window.
+ * @param io Where the text goes.
+ * @returns The exit code of the tool.
+ * @throws Error When this is not macOS, or when the name, the compile, or `open` fails.
+ */
+async function pair(keyboard: Keyboard, here: boolean, io: Io): Promise<number> {
+  if (process.platform !== "darwin") throw new Error(`${SCRIPT_COMMAND} runs only on macOS, because the program uses CoreBluetooth`);
+  const root = repoRoot();
+  const name = bluetoothNameOf(root, keyboard);
+  const { program } = ensureProgram({ root, cacheBase: tmpdir(), compile: swiftc, say: io.out });
+  const app = here ? "this terminal app" : TERMINAL_APP;
+  io.out(`pairing ${name}. If macOS asks for the Bluetooth permission of ${app}, click "Allow". When macOS asks to pair ${name}, click "Connect".`);
+
+  if (here) {
+    const done = runChild(program, [name], { inherit: true, acceptStatus: true });
+    return programExitCode(done.status, io);
+  }
+
+  const runDir = mkdtempSync(join(tmpdir(), RUN_PREFIX));
+  let outcome: TerminalOutcome;
+  try {
+    outcome = await runInTerminal({ program, name, runDir, open: openInTerminal, boundMs: WAIT_BOUND_MS, pollMs: POLL_MS, tickMs: TICK_MS, say: io.out });
+  } catch (error) {
+    rmSync(runDir, { recursive: true, force: true });
+    throw error;
+  }
+  const code = finishTerminalRun(outcome, WAIT_BOUND_MS, io);
+  // The program stopped, and the log is printed. When the bound expired, the
+  // program can still write the log, thus the directory stays.
+  if (outcome.programCode !== null) rmSync(runDir, { recursive: true, force: true });
+  return code;
 }
 
 /**
@@ -460,7 +574,7 @@ export async function main(args: readonly string[], io: Io): Promise<number> {
       io.out("self-test: all assertions passed");
       return 0;
     }
-    throw new Error("the pair flow is not built yet");
+    return await pair(command.keyboard, command.here, io);
   } catch (error) {
     io.err(messageOf(error));
     return TOOL_FAILED;
