@@ -628,6 +628,77 @@ repository, runs `scripts/get-firmware.ts --self-test`. That job runs no
 download. A download needs the API, a token, and a disk, and none of the
 three belongs in a check of a push.
 
+## Procedure: see the keymap of a firmware
+
+`scripts/keymap-image.ts` shows the keymap of a firmware as an image in the
+terminal. It works for each firmware in `firmware/corne/`, for a `.uf2` file in
+a different directory, and for a commit with no firmware. The same tool serves
+the Sofle, and the Sofle is its default keyboard. Thus each command for the
+Corne names the Corne, with the word `corne` or with a path that names it.
+
+1. Open a terminal that shows images, for example iTerm2. `ic` draws the image.
+2. Run `./scripts/keymap-image.ts corne`, or give the firmware to look at.
+3. Read the header above the image. It names the keymap, the commit, and the
+   route that the tool used to find that commit.
+
+| Command | Result |
+| --- | --- |
+| `./scripts/keymap-image.ts corne` | The keymap of `firmware/corne/latest` |
+| `./scripts/keymap-image.ts firmware/corne/2026-11-22-b17b378` | The keymap of one firmware directory |
+| `./scripts/keymap-image.ts ~/Downloads/corne_left.uf2` | The keymap of the `.uf2` file of the left half, in a different directory |
+| `./scripts/keymap-image.ts corne --commit f1773d9` | The keymap of a commit, with no firmware |
+| `./scripts/keymap-image.ts corne --layer Symbols` | One layer only. Give `--layer` one time for each layer. |
+| `./scripts/keymap-image.ts corne --out keymap.png` | The same image, and keep the PNG |
+
+[Procedure: see the keymap of a firmware](sofle.md#procedure-see-the-keymap-of-a-firmware)
+in the notes of the Sofle gives the routes, the exit codes, the tools, and the
+label map. These facts are different on the Corne:
+
+- **The keyboard.** A path names the Corne through a `firmware/corne/` part, or
+  through a file name that starts with `corne_left` or `corne_right`. With no
+  path, give the word `corne`. Without the word, the tool shows the Sofle.
+  Thus `./scripts/keymap-image.ts --commit f1773d9` stops with exit code 1,
+  because that commit holds no `config/sofle.keymap`. The message tells you to
+  give the word `corne`.
+- **A copy outside `firmware/corne/`.** Give the `corne_left.uf2` file of the
+  copy, not the directory. The name of a directory names no keyboard. Thus the
+  tool reads the copy as a build of the Sofle, and it stops at the manifest.
+- **The central half.** The left half is central at each commit. The
+  repository has only `config/corne.conf`, with no conf file for each half, and
+  the ZMK corne shield makes the left half central by default. Thus
+  `corne_right.uf2` and `settings_reset.uf2` hold no keymap. The tool stops
+  with exit code 1, and the message names `corne_left`.
+- **Two builds with one left file.** The left file of `2026-11-19-a328685` and
+  of `2026-11-22-b17b378` is the same. Between the two builds, commits
+  `beb32b9` and `16eebbf` gave the key positions of the home row mods their own
+  file, `config/corne-homerow-mods.dtsi`. The bytes of the build did not
+  change, but the text of the keymap files did. Thus the tool refuses a copy
+  of that left file with exit code 1. Give the firmware directory, or
+  `--commit`.
+- **The old keymaps.** 48 commits change `config/corne.keymap`, and 45 of them
+  parse. None of the 45 shows a raw binding. Some old keymaps name no layer.
+  At `f1773d9`, keymap-drawer names the layers `0`, `1`, `2`, and `3`, thus
+  `--layer 1` draws one of them. Three commits do not parse. The tool stops
+  with exit code 2 and shows the message of keymap-drawer:
+  - `d368572` and `4fa1f52` hold no `zmk,keymap` node.
+  - In `1659507`, layer `3` has 85 keys, and each other layer has 42.
+- **The labels.** `keymap-drawer.yaml` holds the labels of both keyboards. The
+  mouse keys show `MS ↑`, `MS ↓`, `MS ←`, `MS →`, `SCRL ↑`, and `SCRL ↓`, the
+  labels of `scripts/keymap-art.ts`. Thus the art in `config/corne.keymap` and
+  the image show one label for one key. `&studio_unlock` and `&bootloader`
+  show `Unlock` and `Boot`, as on the Sofle. Old keymaps add `Ctrl Tab` for
+  `&browsertab`, `Caps Word` for `&caps_word`, and `Alt 132` for `&adob`. The
+  `&` key of `Symbols` shows `&`.
+- **The art stays.** The image does not replace the art in
+  `config/corne.keymap`.
+  [The tool that keeps the art true](#the-tool-that-keeps-the-art-true) keeps
+  that art correct.
+
+The `tool-test` job in `.github/workflows/build.yml` runs
+`scripts/keymap-image.ts --self-test`. The self-test parses
+`config/corne.keymap` and `config/sofle.keymap`, and it runs each route of both
+keyboards against a fixture repository.
+
 ## The tests that run the real ZMK
 
 `scripts/firmware-test.ts` runs the key timing tests in `tests/`, in Docker.
@@ -688,6 +759,7 @@ The commit messages are the record. The important ones:
 | `7a5cf04` | Match the wired Sofle keymap at every shared key position |
 | `1f1cdb3` | Give each home row key the `balanced` flavor and no idle rule, so that "what?" and a fast "!" give Shift (issues timmattison/keyboards#10 and #11) |
 | issue timmattison/keyboards#35 | Give Control, Alt, and GUI the `tap-preferred` flavor again, and move Shift to `hsl` and `hsr` with `balanced`, because a fast "smile" typed Alt+M on the wireless Sofle |
+| issue timmattison/keyboards#23 | Show the keymap of a Corne firmware with `scripts/keymap-image.ts corne`. One script and one label map serve both keyboards, and the Sofle is the default. A path names its keyboard through `firmware/<keyboard>/` or its file name, and each manifest must name the files of that keyboard. The mouse keys get the labels of the art. |
 
 ## The upstream of this keyboard
 

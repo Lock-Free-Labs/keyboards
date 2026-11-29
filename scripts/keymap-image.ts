@@ -1,42 +1,60 @@
 #!/usr/bin/env -S npx tsx
 /**
- * Show the keymap of a wireless Sofle firmware as an image in the terminal.
+ * Show the keymap of a wireless Corne or wireless Sofle firmware as an image in
+ * the terminal.
  *
  * A `.uf2` file holds no keymap that a person can read. It also holds no
  * commit hash of this repository. Thus the file alone cannot give the image.
- * The `MANIFEST.md` that `scripts/get-firmware.ts sofle` writes beside each build
- * gives the link. It holds the full commit hash and the SHA-256 of each
+ * The `MANIFEST.md` that `scripts/get-firmware.ts <keyboard>` writes beside each
+ * build gives the link. It holds the full commit hash and the SHA-256 of each
  * `.uf2` file. This script uses that link.
+ *
+ * The keyboard comes first:
+ *   - A path names its keyboard. A `firmware/<keyboard>/` part of its real path
+ *     names it, and so does a file name that starts with `<keyboard>_left` or
+ *     `<keyboard>_right`. When the two name different keyboards, the script
+ *     stops. A path that names no keyboard gets the Sofle.
+ *   - With no path, the word `corne` or `sofle` names the keyboard. The word
+ *     can stand with `--commit`, and the Sofle is the default. A path and a word
+ *     cannot stand together. For a directory with the name `corne`, write
+ *     `./corne`.
+ *   - Each manifest that the lookup reads must name the files of that keyboard.
+ *     Each commit since the merge of the two configs holds both keymaps. Thus a
+ *     manifest of the other keyboard can prove a commit, and the script must
+ *     not draw the wrong keymap from it.
  *
  * The route has 5 steps:
  *   1. The firmware gives the commit.
  *   2. The commit gives its `config/` directory, with `git archive`. It also
  *      gives each local file that the keymap includes outside `config/`.
- *      keymap-drawer parses `config/sofle.keymap` there, thus each local
+ *      keymap-drawer parses `config/<keyboard>.keymap` there, thus each local
  *      `#include` resolves against the files of the same commit.
- *   3. keymap-drawer makes an SVG from the keymap.
+ *   3. keymap-drawer makes an SVG from the keymap, with the physical layout of
+ *      the keyboard (`keymap draw -z <keyboard>`).
  *   4. `rsvg-convert` makes a PNG from the SVG, because `ic` cannot open an SVG.
  *   5. `ic` shows the PNG in the terminal.
  *
  * The script proves the commit. It never guesses. The lookup order:
  *   - `--commit REV`: git resolves REV. The script needs no firmware.
- *   - No argument: the directory `firmware/sofle/latest`.
+ *   - No path: the directory `firmware/<keyboard>/latest`.
  *   - A directory with a `MANIFEST.md`: the manifest names the commit. Each
  *     `.uf2` file in the directory must have a SHA-256 that the manifest holds.
  *   - A directory with no manifest: the name of the directory must start with
  *     a commit hash, such as `2d3502e-vendor`. Git must know that hash.
  *   - A `.uf2` file: the manifest in the same directory decides. If the
  *     directory has no manifest, the script looks for the SHA-256 of the file in
- *     every `firmware/sofle/*\/MANIFEST.md`. Builds of different commits can share a
- *     file. The script then accepts the match only if each commit holds the
- *     same `config/sofle.keymap` and the same local files that it includes.
- *     The file must be the file of the central half at its commit. ZMK compiles
- *     the keymap into the central half only. The file of the other half and
- *     `settings_reset.uf2` hold no keymap, and their bytes stay the same across
- *     builds that hold different keymaps. The script finds the central half
- *     from the text of `config/sofle_left.conf` and `config/sofle_right.conf` at
- *     the commit. The symbol is `CONFIG_ZMK_SPLIT_ROLE_CENTRAL`, and the left
- *     half is central when no file names it.
+ *     every `firmware/<keyboard>/*\/MANIFEST.md`. Builds of different commits can
+ *     share a file. The script then accepts the match only if each commit holds
+ *     the same `config/<keyboard>.keymap` and the same local files that it
+ *     includes. The file must be the file of the central half at its commit.
+ *     ZMK compiles the keymap into the central half only. The file of the other
+ *     half and `settings_reset.uf2` hold no keymap, and their bytes stay the
+ *     same across builds that hold different keymaps. The script finds the
+ *     central half from the text of `config/<keyboard>_left.conf` and
+ *     `config/<keyboard>_right.conf` at the commit. The symbol is
+ *     `CONFIG_ZMK_SPLIT_ROLE_CENTRAL`, and the left half is central when no file
+ *     names it. The Corne has only `config/corne.conf`, thus its left half is
+ *     central at each commit.
  *
  * The script finds the root from its own place on the disk. It uses the
  * checkout that holds the script, not the checkout of the current directory.
@@ -45,9 +63,11 @@
  *
  * Usage:
  *   scripts/keymap-image.ts                              Show firmware/sofle/latest.
+ *   scripts/keymap-image.ts corne                        Show firmware/corne/latest.
  *   scripts/keymap-image.ts firmware/sofle/2026-10-02-c588d45  Show a firmware directory.
- *   scripts/keymap-image.ts ~/Downloads/sofle_right.uf2  Show the .uf2 file of the central half, in a different directory.
- *   scripts/keymap-image.ts --commit 6ff5669             Show any commit. No firmware is needed.
+ *   scripts/keymap-image.ts ~/Downloads/corne_left.uf2   Show the .uf2 file of the central half, in a different directory.
+ *   scripts/keymap-image.ts --commit 6ff5669             Show the Sofle keymap of any commit. No firmware is needed.
+ *   scripts/keymap-image.ts corne --commit f1773d9       Show the Corne keymap of any commit.
  *   scripts/keymap-image.ts --layer NavNum               Show one layer only. Repeat the option for more layers.
  *   scripts/keymap-image.ts --out keymap.png             Also save the PNG to a file.
  *   scripts/keymap-image.ts --self-test                  Run the tests for this script.
@@ -57,11 +77,13 @@
  *   1  The input names no keymap that this script can prove. The commit is
  *      unknown, the file is in no manifest, the commits disagree, the file
  *      holds no keymap (`settings_reset.uf2` or the file of the peripheral
- *      half), the config of a commit names no single central half, or a
- *      `MANIFEST.md` does not parse.
- *   2  The script could not run. A bad argument, a path that does not exist, a
- *      missing tool, a missing label map, an unknown layer, or a failure of
- *      keymap-drawer, `rsvg-convert`, or `ic`.
+ *      half), the config of a commit names no single central half, a
+ *      `MANIFEST.md` does not parse, a manifest names a file of the other
+ *      keyboard, a path names two keyboards, or the commit holds no keymap of
+ *      the keyboard.
+ *   2  The script could not run. A bad argument, a keyboard word with a path, a
+ *      path that does not exist, a missing tool, a missing label map, an
+ *      unknown layer, or a failure of keymap-drawer, `rsvg-convert`, or `ic`.
  *
  * The option `--out` copies the PNG to the file before `ic` runs, and prints
  * `saved   <path>`. The file stays when `ic` fails. The script removes every
@@ -69,8 +91,8 @@
  *
  * The image shows the keymap in the commit. It does not show:
  *   - A keymap change that ZMK Studio saved on the keyboard.
- *   - The rotations of the encoder.
- *   - The gestures of the trackpad.
+ *   - The rotations of the encoders of the Sofle.
+ *   - The gestures of the trackpad of the Sofle.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";

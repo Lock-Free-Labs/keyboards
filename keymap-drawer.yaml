@@ -8,8 +8,8 @@
 # script, for each commit. Thus an old firmware gets these labels too. The
 # self-test of that script parses both keymaps (config/corne.keymap and
 # config/sofle.keymap) with this file, and it fails on each raw binding that
-# shows. When you add a behavior that
-# keymap-drawer cannot name, add its label here.
+# shows. When you add a behavior that keymap-drawer cannot name, add its label
+# here.
 #
 # timmattison/keyboards#5 parses the Sofle keymap for the HUD. It must use this
 # file too, so that the two images agree.

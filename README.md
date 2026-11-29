@@ -89,6 +89,10 @@ timmattison/keyboards#38 moved it here, with its history. The tags
   because the left half is the central half. The same script flashes the
   Sofle, and each command names the keyboard. See
   [The wireless Sofle](#the-wireless-sofle--configsoflekeymap).
+- `scripts/keymap-image.ts corne` shows the keymap of a Corne firmware, a
+  `.uf2` file, or a commit as an image in the terminal. The same script serves
+  the Sofle, and the Sofle is its default keyboard. See
+  [Procedure: see the keymap of a firmware](notes/corne.md#procedure-see-the-keymap-of-a-firmware).
 - The keymap is `config/corne.keymap`. The options are `config/corne.conf`.
   The home row mods are in `config/homerow-mods.dtsi`.
 
@@ -139,6 +143,10 @@ in from the vendor remote.
   log. `./scripts/flash.ts sofle --identify` reads the firmware back from a
   half in the bootloader, and names the build in `firmware/` that the half
   runs (timmattison/keyboards#27).
+- `scripts/keymap-image.ts` shows the keymap of a Sofle firmware, a `.uf2`
+  file, or a commit as an image in the terminal. With no keyboard word, it
+  shows the Sofle. See
+  [Procedure: see the keymap of a firmware](notes/sofle.md#procedure-see-the-keymap-of-a-firmware).
 - Each half of both wireless keyboards shows the same `NICENANO` drive. Before
   each copy, `scripts/flash.ts` reads the firmware back from the half. It stops
   when the half runs a build of the other keyboard in `firmware/`.

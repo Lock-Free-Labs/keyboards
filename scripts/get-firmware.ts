@@ -44,8 +44,8 @@
  * archive or not stand there.
  *
  * `scripts/flash.ts` serves both keyboards, and each of its commands names the
- * keyboard. `scripts/keymap-image.ts` acts on the Sofle alone. Both import the
- * parts of this script.
+ * keyboard. `scripts/keymap-image.ts` serves both keyboards too, and the Sofle
+ * is its default. Both import the parts of this script.
  *
  * Usage:
  *   scripts/get-firmware.ts <keyboard>                Get the firmware of the checkout's branch.

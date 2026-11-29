@@ -98,7 +98,7 @@ jobs:
         run: npx --yes pnpm@12.18.0 typecheck
 
       # keymap-image.ts runs keymap-drawer through uvx, and its self-test parses
-      # the real keymap. A self-test that skips when uvx is missing reports green
+      # the real keymaps. A self-test that skips when uvx is missing reports green
       # and proves nothing, thus this job installs uv. The hash pins the action,
       # and `version` pins uv to the version that the Mac ran the self-test with.
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
@@ -113,9 +113,10 @@ jobs:
       - name: Test get-firmware.ts
         run: npx --yes tsx scripts/get-firmware.ts --self-test
 
-      # The self-test parses config/sofle.keymap with keymap-drawer.yaml, and it
-      # fails on each binding that shows raw. Shims replace rsvg-convert and ic,
-      # because this machine has no terminal that shows images.
+      # The self-test parses config/corne.keymap and config/sofle.keymap with
+      # keymap-drawer.yaml, and it fails on each binding that shows raw. Shims
+      # replace rsvg-convert and ic, because this machine has no terminal that
+      # shows images.
       - name: Test keymap-image.ts
         run: npx --yes tsx scripts/keymap-image.ts --self-test
 
