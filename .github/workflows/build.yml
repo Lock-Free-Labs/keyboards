@@ -83,6 +83,20 @@ jobs:
         with:
           node-version: 22
 
+      # The typecheck needs typescript and @types/node from node_modules/.
+      # bump-zmk.ts loads the YAML parser from node_modules/ when it starts, in
+      # each mode. Thus this step installs the packages from pnpm-lock.yaml
+      # first. The version pins pnpm, thus each run installs in the same way.
+      - name: Install the packages of package.json
+        run: npx --yes pnpm@12.18.0 install --frozen-lockfile
+
+      # tsx removes the types and does not do a check of them, thus no
+      # self-test finds a type error. This step runs tsc on each script that
+      # the glob of tsconfig.json takes, before the self-tests. A type error
+      # turns the job red.
+      - name: Check the types of the scripts
+        run: npx --yes pnpm@12.18.0 typecheck
+
       # keymap-image.ts runs keymap-drawer through uvx, and its self-test parses
       # the real keymap. A self-test that skips when uvx is missing reports green
       # and proves nothing, thus this job installs uv. The hash pins the action,
@@ -92,10 +106,10 @@ jobs:
           version: "0.9.13"
           enable-cache: false
 
-      # This job runs the self-tests of get-firmware.ts, keymap-image.ts,
-      # flash.ts, scoped-files.ts, and bump-zmk.ts. It runs no download and no
-      # flash. A download needs the API, a token, and a disk. A broken script
-      # is what this job catches.
+      # After the typecheck, this job runs the self-tests of get-firmware.ts,
+      # keymap-image.ts, flash.ts, scoped-files.ts, and bump-zmk.ts. It runs no
+      # download and no flash. A download needs the API, a token, and a disk. A
+      # broken script is what this job catches.
       - name: Test get-firmware.ts
         run: npx --yes tsx scripts/get-firmware.ts --self-test
 
@@ -115,13 +129,8 @@ jobs:
       - name: Test scoped-files.ts
         run: npx --yes tsx scripts/scoped-files.ts --self-test
 
-      # bump-zmk.ts loads the YAML parser from node_modules/ when it starts, in
-      # each mode. Thus this step installs the parser from pnpm-lock.yaml
-      # first. The version pins pnpm, thus each run installs in the same way.
-      - name: Install the packages of package.json
-        run: npx --yes pnpm@12.18.0 install --frozen-lockfile
-
-      # The self-test makes its git fixtures in a temporary directory, and its
+      # The install step at the start of this job gives the YAML parser. The
+      # self-test makes its git fixtures in a temporary directory, and its
       # fork is a local repository. It needs no network.
       - name: Test bump-zmk.ts
         run: npx --yes tsx scripts/bump-zmk.ts --self-test
