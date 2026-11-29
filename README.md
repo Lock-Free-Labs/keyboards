@@ -15,8 +15,9 @@ wired Sofle, the notes, the checks, and the scripts. The folders are:
 - `notes/`: [`corne.md`](notes/corne.md), [`sofle.md`](notes/sofle.md), and
   [`home-row-mods.md`](notes/home-row-mods.md).
 - `vial/`: the Vial exports of the wired Sofle.
-- `firmware/`: the firmware builds. The builds of the Sofle are tracked, and
-  the downloads of the Corne are not.
+- `firmware/`: the firmware builds that `scripts/get-firmware.ts` downloads,
+  flashed or not, and a flash log for each keyboard. A flash log names the
+  build that each half ran. Git tracks `firmware/corne/` and `firmware/sofle/`.
 - `.review-decisions/`: one file for each code review finding that I declined.
 
 The one child repository is `vial-qmk/`. It is a fork of Vial, with its own
@@ -24,8 +25,8 @@ history and its own remote, and `.gitignore` excludes it. It builds the firmware
 of the wired keyboards.
 
 The root of this repository holds [`CLAUDE.md`](CLAUDE.md),
-[`TODO.md`](TODO.md), `package.json`, `pnpm-lock.yaml`, and the two root
-scripts `check-parity.sh` and `check-readme.sh`.
+[`TODO.md`](TODO.md), `package.json`, `pnpm-lock.yaml`, `tsconfig.json`, and
+the two root scripts `check-parity.sh` and `check-readme.sh`.
 
 [`TODO.md`](TODO.md) holds the open tasks. Read it before every build and
 every flash.
@@ -678,3 +679,26 @@ temporary repository. That fetch is about 1 MB.
 
 The script needs the YAML parser that `pnpm install` installs in
 `~/code/keyboards`. `./scripts/bump-zmk.ts --self-test` runs its tests.
+
+## The types of the scripts — `pnpm typecheck`
+
+`tsx` runs each script in `scripts/`. It removes the types and does not do a
+check of them, thus a type error alone stops no run and no self-test. `tsc`
+does the check of the types. Run these commands from the root of the checkout
+or of a worktree:
+
+```bash
+pnpm install      # Once, and after each change of package.json.
+pnpm typecheck    # Do a check of the types of each script. Write no file.
+```
+
+`tsconfig.json` gives the rules: strict mode, and the glob `scripts/**/*.ts`.
+The glob takes each script, thus a new script gets the check with no change of
+`tsconfig.json`. `typescript` and `@types/node` are dev dependencies in
+`package.json`.
+
+The exit code is 0 when each script passes. A type error gives exit code 1,
+and `tsc` writes each error with its file and its line.
+
+The `tool-test` job in `.github/workflows/build.yml` runs `pnpm typecheck`
+before the self-tests of the scripts. A type error thus turns the job red.
