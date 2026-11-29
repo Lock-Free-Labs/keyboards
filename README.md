@@ -3,7 +3,7 @@
 This repository holds the firmware work for every keyboard that I use.
 Start here. The full path is `~/code/keyboards`.
 
-It is a private repository, `git@github.com:timmattison/keyboards.git`.
+It is a public repository, `git@github.com:Lock-Free-Labs/keyboards.git`.
 It holds the ZMK config of both wireless keyboards, the Vial exports of the
 wired Sofle, the notes, the checks, and the scripts. The folders are:
 
@@ -15,8 +15,9 @@ wired Sofle, the notes, the checks, and the scripts. The folders are:
 - `notes/`: [`corne.md`](notes/corne.md), [`sofle.md`](notes/sofle.md), and
   [`home-row-mods.md`](notes/home-row-mods.md).
 - `vial/`: the Vial exports of the wired Sofle.
-- `firmware/`: the firmware builds. The builds of the Sofle are tracked, and
-  the downloads of the Corne are not.
+- `firmware/`: the firmware builds that `scripts/get-firmware.ts` downloads,
+  flashed or not, and a flash log for each keyboard. A flash log names the
+  build that each half ran. Git tracks `firmware/corne/` and `firmware/sofle/`.
 - `.review-decisions/`: one file for each code review finding that I declined.
 
 The one child repository is `vial-qmk/`. It is a fork of Vial, with its own
@@ -381,9 +382,10 @@ worktree. The worktree then needs no folder of symlinks.
 `--keymap` changes the Corne keymap alone, and `--sofle-keymap` changes the
 wireless Sofle keymap alone. Neither one removes the need for `--root`.
 
-No CI job runs the parity check. The check reads `vial-qmk`, a separate private
-repository, and a CI job needs a checkout of it. Run `./check-parity.sh` by hand
-after each change of a keymap.
+No CI job runs the parity check. The check reads `vial-qmk`, a separate
+repository, and a CI job needs a checkout of it. `vial-qmk` is public, thus a
+checkout needs no credentials. Run `./check-parity.sh` by hand after each change
+of a keymap.
 
 ### The rules of the home row mods
 

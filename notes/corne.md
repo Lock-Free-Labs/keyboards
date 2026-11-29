@@ -280,6 +280,28 @@ EVERY STUDIO CHANGE.
 To keep a change, edit `config/corne.keymap` and commit it. Then do
 [Procedure: flash the firmware](#procedure-flash-the-firmware), step 6 included.
 
+## Why keymap-editor is not used
+
+The README of the old repository `zmk-config-corne` came from KeyboardHoarders.
+My commit `3e51d42` put a link to keymap-editor in that README:
+<https://nickcoutsos.github.io/keymap-editor/>. On 2026-11-22, I decided not
+to connect keymap-editor to this repository, and I did no test of it. Thus
+nobody knows if it reads a repository with two keymaps. The reasons:
+
+- Its maintainer wrote that its GitHub link can stop. The wiki page
+  "Discontinuing GitHub Integration" of `nickcoutsos/keymap-editor`, changed on
+  2026-10-29, says: "maybe I'll shut down the server at the end of this year."
+- A save commits straight to the branch that you select. No PR opens, so the
+  parity check, the review, and the merge gate never see the change.
+- A save changes one keyboard only. `CLAUDE.md` makes a change of one keyboard
+  a change of each keyboard that can carry it.
+- It reads and writes the repository through a GitHub App. Thus a server of a
+  third party can write to this repository.
+
+To change a key, edit `config/corne.keymap` and the keymap of each other
+keyboard. To try a key before that, use
+[Procedure: change the keymap with ZMK Studio](#procedure-change-the-keymap-with-zmk-studio).
+
 ## Procedure: flash the firmware
 
 `scripts/flash.ts` copies each file to the drive, and it records each flash in
@@ -650,10 +672,9 @@ new for the Corne:
 
 - One Docker volume keeps the west workspace for both keyboards. Its name is
   `keyboards-west-` and 12 hex digits of the hash of `config/west.yml`. The
-  Corne runner used the volume `zmk-config-corne-west`, and the Sofle runner
-  used volumes named `zmk-config-sofle-west-` with a hash. `docker volume ls`
-  lists those old volumes. Remove each one with `docker volume rm <name>`, for
-  example `docker volume rm zmk-config-corne-west`.
+  old Corne runner used the volume `zmk-config-corne-west`, and the old Sofle
+  runner used volumes named `zmk-config-sofle-west-` with a hash. Issue
+  timmattison/keyboards#39 removed those volumes on 2026-11-22.
 - The `firmware-tests` job in `.github/workflows/build.yml` runs `--self-test`
   and then every case, on every push. The `build` job does not wait for it. A
   red `firmware-tests` job is a real fault, but a new commit of the Zephyr
