@@ -291,7 +291,10 @@ export type Route =
 
 /** The answer of the lookup. */
 export interface Found {
-  /** Full hashes, one or more. keymap-drawer parses the same keymap of `keyboard` from each one, thus each one gives the same image. */
+  /**
+   * Full hashes, one or more. keymap-drawer parses the same keymap of
+   * `keyboard` from each one, thus each one gives the same image.
+   */
   readonly commits: readonly string[];
   /** The keyboard whose keymap the commits hold. */
   readonly keyboard: Keyboard;
@@ -494,9 +497,9 @@ export function keyboardOfPath(real: string, isFile: boolean, root: string): Key
  * (`keyboardOfPath`). A path that names no keyboard gets the Sofle.
  * When a `.uf2` file matches the manifests of more than one commit, keymap-drawer
  * must parse the same keymap from each commit (`prove`). If the parses differ,
- * the script cannot tell which keymap the file holds, and it stops. A `.uf2` file must also be the
- * file of the central half at each commit that it matches. Any other file holds
- * no keymap, and the script stops.
+ * the script cannot tell which keymap the file holds, and it stops. A `.uf2`
+ * file must also be the file of the central half at each commit that it
+ * matches. Any other file holds no keymap, and the script stops.
  *
  * @param target What the person named.
  * @param root The root of the checkout. The function resolves symbolic links in
@@ -2134,7 +2137,10 @@ const FIXTURE_HOLD_TAP_DTSI = `/ {
 };
 `;
 
-/** The fixture include, with one combo more. keymap-drawer shows a combo, thus its parse differs from the parse of `FIXTURE_HOLD_TAP_DTSI`. */
+/**
+ * The fixture include, with one combo more. keymap-drawer shows a combo, thus
+ * its parse differs from the parse of `FIXTURE_HOLD_TAP_DTSI`.
+ */
 const FIXTURE_HOLD_TAP_COMBO_DTSI = `/ {
     behaviors {
         ${FIXTURE_HOLD_TAP}: fixture_hold_tap {
@@ -2606,7 +2612,9 @@ function testFindKeymap(f: Fixture): void {
   const shorterTerm = FIXTURE_HOLD_TAP_DTSI.replace("<200>", "<150>");
   assert.notEqual(shorterTerm, FIXTURE_HOLD_TAP_DTSI);
 
-  // 34: two commits with one keymap blob and includes that differ only in the tapping term. The image shows no tapping term, thus keymap-drawer parses the same keymap, and the scan accepts both commits.
+  // 34: two commits with one keymap blob and includes that differ only in the
+  // tapping term. The image shows no tapping term, thus keymap-drawer parses the
+  // same keymap, and the scan accepts both commits.
   const htKeymap = holdTapKeymap(f.keymap, FIXTURE_INCLUDE);
   const htA = sideCommit(f, { "sofle.keymap": htKeymap, [FIXTURE_INCLUDE]: FIXTURE_HOLD_TAP_DTSI });
   const htB = sideCommit(f, { "sofle.keymap": htKeymap, [FIXTURE_INCLUDE]: shorterTerm });
@@ -2617,7 +2625,9 @@ function testFindKeymap(f: Fixture): void {
     for (const build of htBuilds) rmSync(build, { recursive: true, force: true });
   }
 
-  // 35: the walk follows a nested include. The inner file differs, the outer file does not. The inner file of B adds a combo, thus the parses differ, and the scan refuses.
+  // 35: the walk follows a nested include. The inner file differs, the outer
+  // file does not. The inner file of B adds a combo, thus the parses differ, and
+  // the scan refuses.
   const nestedKeymap = holdTapKeymap(f.keymap, "outer.dtsi");
   const nestedA = sideCommit(f, {
     "sofle.keymap": nestedKeymap,
@@ -2654,8 +2664,14 @@ function testFindKeymap(f: Fixture): void {
 
   // 37: two commits whose keymaps include one hold-tap under two file names, as
   // beb32b9 and 16eebbf did on the Corne. The text of the keymaps differs, the parse does not.
-  const renamedA = sideCommit(f, { "sofle.keymap": holdTapKeymap(f.keymap, FIXTURE_INCLUDE), [FIXTURE_INCLUDE]: FIXTURE_HOLD_TAP_DTSI });
-  const renamedB = sideCommit(f, { "sofle.keymap": holdTapKeymap(f.keymap, RENAMED_INCLUDE), [RENAMED_INCLUDE]: FIXTURE_HOLD_TAP_DTSI });
+  const renamedA = sideCommit(f, {
+    "sofle.keymap": holdTapKeymap(f.keymap, FIXTURE_INCLUDE),
+    [FIXTURE_INCLUDE]: FIXTURE_HOLD_TAP_DTSI,
+  });
+  const renamedB = sideCommit(f, {
+    "sofle.keymap": holdTapKeymap(f.keymap, RENAMED_INCLUDE),
+    [RENAMED_INCLUDE]: FIXTURE_HOLD_TAP_DTSI,
+  });
   const renamedBuilds = twinBuilds([renamedA, renamedB], "left renamed");
   try {
     assert.deepEqual(find(path(outsideFile("renamed-same", "left renamed"))).commits, [renamedA, renamedB]);
