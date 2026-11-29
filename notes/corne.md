@@ -366,6 +366,54 @@ To find the build that a half of the Corne runs, run
 gives the output. The tool compares the half with the builds of both
 keyboards.
 
+## Procedure: pair when macOS shows no Connect button
+
+Do this procedure when System Settings > Bluetooth shows `CorneWireless` with no
+Connect button. The same tool pairs the Sofle.
+[How the tool pairs](sofle.md#how-the-tool-pairs) in the notes of the Sofle
+gives the reasons for each step.
+
+1. Turn on both halves. Hold `NAV`, then hold the right inner thumb key, to
+   reach `ADJ`. Press the `BT_SEL` key of the profile for this Mac. If that
+   profile holds the bond of a different computer, press `BT_CLR`.
+2. In a terminal of this Mac, in the checkout, run:
+
+   ```sh
+   ./scripts/pair.ts corne
+   ```
+
+   The first run compiles the program, and that takes some seconds.
+3. Terminal opens a window and runs the program. On the first run only, macOS
+   asks for the Bluetooth permission of Terminal. Click "Allow".
+4. macOS asks to pair `CorneWireless`. Click "Connect".
+5. Read the log that the tool prints. The tool waits at most 150 seconds for
+   the last line of the log, and it exits with the code of the program:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The encrypted read worked. The Mac and the keyboard are paired. |
+| 1 | The tool failed: the usage, the compile, `open`, or no last log line in 150 s. |
+| 2 | The keyboard connected, but the connection, the service discovery, or the Studio service failed. |
+| 3 | No Bluetooth permission, or Bluetooth is off. |
+| 4 | No pairing in 120 s. The message tells if the program found the keyboard. |
+
+A code of the program that the table does not give also gives exit code 1, and
+the message names that code. When the Mac already holds a bond, the read works
+with no dialog, and the tool exits 0.
+
+`./scripts/pair.ts corne --here` runs the program in the current terminal, with
+no Terminal window. Use it only in a terminal app that has the Bluetooth
+permission. Under Zellij, macOS refuses the permission with no prompt, and the
+program exits 3.
+
+The Bluetooth permission of Terminal stays after the pairing. To remove it, open
+System Settings > Privacy & Security > Bluetooth, and turn off Terminal.
+
+The tool reads the name `CorneWireless` from `CONFIG_ZMK_KEYBOARD_NAME` in
+`config/corne.conf`. The program reads the encrypted value of the ZMK Studio
+service, and `config/corne.conf` turns on `CONFIG_ZMK_STUDIO`. The program
+writes nothing to the keyboard.
+
 ## Traps that the keymap file held
 
 The file held three traps. I removed all three. Read this section before you
