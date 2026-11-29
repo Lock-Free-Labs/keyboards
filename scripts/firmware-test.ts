@@ -16,10 +16,11 @@
  *   `native_sim` board, which runs as a program on the host. The case feeds
  *   mock input events to the code and compares the log of the run with a saved
  *   snapshot. Each snapshot case of this repository includes
- *   `config/tps43-listener.dtsi` or `config/<keyboard>-homerow-mods.dtsi` (the
- *   home row cases through `tests/keyboards/<keyboard>/hrm-keymap.dtsi`), the
- *   same files that the firmware uses. Thus a test runs the real listener
- *   chain or the real home row mods, not a copy of them.
+ *   `config/tps43-listener.dtsi`, `config/<keyboard>-homerow-mods.dtsi` (the
+ *   home row cases through `tests/keyboards/<keyboard>/hrm-keymap.dtsi`), or
+ *   `config/corne.keymap`, the same files that the firmware uses. Thus a test
+ *   runs the real listener chain, the real home row mods, or the layers of a
+ *   real keymap, not a copy of them.
  * - A **devicetree case** holds `devicetree.json`. It names a board, a shield,
  *   a compatible, and the value that each property of that node must have. The
  *   script configures the real build of the shield and reads the devicetree
