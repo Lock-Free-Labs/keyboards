@@ -306,7 +306,7 @@ export function ensureProgram(place: ProgramPlace): { readonly program: string; 
  * @returns The text in single quotes. Each single quote of the text becomes `'\''`.
  */
 export function shellQuote(value: string): string {
-  return value;
+  return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 /**
@@ -323,7 +323,12 @@ export function shellQuote(value: string): string {
  * @returns The text of the file.
  */
 export function commandFileText(program: string, name: string, log: string): string {
-  return ["#!/bin/sh", `${program} ${name} | tee ${log}`, ""].join("\n");
+  return [
+    "#!/bin/sh",
+    `# ${SCRIPT_COMMAND} wrote this file. It runs the program, and tee copies the output to the log.`,
+    `{ ${shellQuote(program)} ${shellQuote(name)} 2>&1; echo "exit code $?"; } | tee ${shellQuote(log)}`,
+    "",
+  ].join("\n");
 }
 
 // ---------------------------------------------------------------------------
