@@ -59,7 +59,7 @@
  *      keyboard.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
@@ -169,6 +169,99 @@ export function bluetoothNameOf(root: string, keyboard: Keyboard): string {
     throw new Error(`the ${NAME_SYMBOL} of ${shown} holds a quote or a backslash. This script does not read the escapes of Kconfig.`);
   }
   return name;
+}
+
+// ---------------------------------------------------------------------------
+// The program and its compile
+// ---------------------------------------------------------------------------
+
+/** The directory of the Swift program, relative to the root of the checkout. */
+export const PAIR_DIR = join("scripts", "pair");
+
+/** The source of the program. */
+export const SWIFT_FILE = "pair-ble.swift";
+
+/** The property list that the compile embeds in the program. */
+export const PLIST_FILE = "Info.plist";
+
+/** The name of the compiled program. */
+export const PROGRAM_NAME = "pair-ble";
+
+/** The start of the name of each cache directory. The SHA-256 comes after it. */
+export const CACHE_PREFIX = "keyboards-pair-ble-";
+
+/** The start of the name of each directory where one compile runs. */
+const BUILD_PREFIX = "keyboards-pair-build-";
+
+/** The bytes of the two files that make the program. */
+export interface Sources {
+  readonly swift: Buffer;
+  readonly plist: Buffer;
+}
+
+/**
+ * Read the two files that make the program.
+ *
+ * @param root The root of the checkout.
+ * @returns The bytes of `pair-ble.swift` and `Info.plist`.
+ */
+export function readSources(root: string): Sources {
+  return {
+    swift: readFileSync(join(root, PAIR_DIR, SWIFT_FILE)),
+    plist: readFileSync(join(root, PAIR_DIR, PLIST_FILE)),
+  };
+}
+
+/**
+ * Name the cache directory of the program.
+ *
+ * @param sources The bytes of the two files.
+ * @returns `keyboards-pair-ble-` and the SHA-256 of both files, in hex.
+ */
+export function cacheDirName(sources: Sources): string {
+  return CACHE_PREFIX;
+}
+
+/**
+ * Give the arguments of `swiftc` for one compile.
+ *
+ * @param swift The path of `pair-ble.swift`.
+ * @param plist The path of `Info.plist`.
+ * @param out The path of the program to write.
+ * @returns The arguments, after `swiftc`.
+ */
+export function compileArgs(swift: string, plist: string, out: string): string[] {
+  return [swift, "-o", out];
+}
+
+/** Run one compile. The tool gives `swiftc`, and the tests give a fake. */
+export type Compile = (args: readonly string[]) => void;
+
+/** What {@link ensureProgram} needs. */
+export interface ProgramPlace {
+  /** The root of the checkout, which holds `scripts/pair/`. */
+  readonly root: string;
+  /** The directory that holds each cache directory. The tool gives the temporary directory of the OS. */
+  readonly cacheBase: string;
+  readonly compile: Compile;
+  readonly say: (text: string) => void;
+}
+
+/**
+ * Find the compiled program, and compile it when its cache directory has no
+ * program.
+ *
+ * The compile runs in a directory of its own, on copies of the bytes that gave
+ * the hash. Thus the program always holds the files that its name gives. The
+ * program then moves into the cache directory with one rename, thus a second
+ * run at the same time never sees half a program.
+ *
+ * @param place The checkout, the cache, and the compile.
+ * @returns The path of the program, and whether this call compiled it.
+ * @throws Error When the compile fails, or when it writes no program.
+ */
+export function ensureProgram(place: ProgramPlace): { readonly program: string; readonly compiled: boolean } {
+  throw new Error("the compile is not built yet");
 }
 
 // ---------------------------------------------------------------------------
@@ -323,10 +416,93 @@ function nameTest(): void {
   assert.equal(new Set(names).size, KEYBOARDS.length, "each keyboard has its own name");
 }
 
+/** The tests of the cache name and of the compile. */
+function compileTest(): void {
+  const sources = (swift: string, plist: string): Sources => ({ swift: Buffer.from(swift), plist: Buffer.from(plist) });
+  const name = cacheDirName(sources("a swift file", "a plist"));
+  assert.match(name, new RegExp(`^${CACHE_PREFIX}[0-9a-f]{64}$`), "the name holds a SHA-256 in hex");
+  assert.equal(cacheDirName(sources("a swift file", "a plist")), name, "the same bytes give the same name");
+  assert.notEqual(cacheDirName(sources("a swift file!", "a plist")), name, "a change of the Swift file gives a new name");
+  assert.notEqual(cacheDirName(sources("a swift file", "a plist!")), name, "a change of Info.plist gives a new name");
+  assert.notEqual(
+    cacheDirName(sources("ab", "c")),
+    cacheDirName(sources("a", "bc")),
+    "a byte that moves from one file to the other gives a new name",
+  );
+  assert.match(cacheDirName(readSources(repoRoot())), new RegExp(`^${CACHE_PREFIX}[0-9a-f]{64}$`), "the real files give a name");
+
+  // The command of issue #57, which compiled the program that paired the Sofle.
+  assert.deepEqual(
+    compileArgs("/s/pair-ble.swift", "/s/Info.plist", "/o/pair-ble"),
+    ["-O", "-o", "/o/pair-ble", "/s/pair-ble.swift", "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__info_plist", "-Xlinker", "/s/Info.plist"],
+    "the compile embeds Info.plist in the __info_plist section",
+  );
+
+  const root = uniqueDir("pair-compile-root");
+  const cacheBase = uniqueDir("pair-compile-cache");
+  try {
+    mkdirSync(join(root, PAIR_DIR), { recursive: true });
+    const write = (swift: string, plist: string): void => {
+      writeFileSync(join(root, PAIR_DIR, SWIFT_FILE), swift);
+      writeFileSync(join(root, PAIR_DIR, PLIST_FILE), plist);
+    };
+    const compiles: { swift: string; plist: string }[] = [];
+    const fakeCompile: Compile = (args) => {
+      const out = args[args.indexOf("-o") + 1];
+      const swift = args.find((arg) => arg.endsWith(SWIFT_FILE));
+      const plist = args.at(-1);
+      assert.ok(out !== undefined && swift !== undefined && plist !== undefined, "the compile gets each path");
+      compiles.push({ swift: readFileSync(swift, "utf8"), plist: readFileSync(plist, "utf8") });
+      writeFileSync(out, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    };
+    const said: string[] = [];
+    const place: ProgramPlace = { root, cacheBase, compile: fakeCompile, say: (text) => said.push(text) };
+
+    write("one", "plist one");
+    const first = ensureProgram(place);
+    assert.equal(first.compiled, true, "the first run compiles");
+    assert.equal(first.program, join(cacheBase, cacheDirName(sources("one", "plist one")), PROGRAM_NAME), "the program is in the cache directory");
+    assert.ok(existsSync(first.program), "the program stands in the cache directory");
+    assert.deepEqual(compiles, [{ swift: "one", plist: "plist one" }], "the compile reads the bytes that gave the hash");
+    assert.ok(said.some((line) => line.includes(SWIFT_FILE)), "the tool tells that it compiles");
+
+    const second = ensureProgram(place);
+    assert.deepEqual(second, { program: first.program, compiled: false }, "a second run uses the same program");
+    assert.equal(compiles.length, 1, "a second run does not compile");
+
+    write("one", "plist two");
+    const third = ensureProgram(place);
+    assert.equal(third.compiled, true, "a change of Info.plist compiles again");
+    assert.notEqual(third.program, first.program, "the new program has its own directory");
+    assert.equal(compiles.length, 2, "the change gave one more compile");
+
+    // Each compile cleans up after itself. Only the cache directories stay.
+    assert.deepEqual(
+      readdirSync(cacheBase).sort(),
+      [cacheDirName(sources("one", "plist one")), cacheDirName(sources("one", "plist two"))].sort(),
+      "no build directory stays",
+    );
+
+    // MUTATION TEST: a failed compile and a compile that writes nothing both
+    // stop the run, and neither leaves a program that a later run takes.
+    write("broken", "plist");
+    const failing: ProgramPlace = { ...place, compile: () => { throw new Error("swiftc failed with exit status 1"); } };
+    assert.throws(() => ensureProgram(failing), /swiftc failed/, "a failed compile stops the run");
+    const silent: ProgramPlace = { ...place, compile: () => {} };
+    assert.throws(() => ensureProgram(silent), /wrote no program/, "a compile that writes nothing stops the run");
+    assert.ok(!existsSync(join(cacheBase, cacheDirName(sources("broken", "plist")))), "no cache directory for a failed compile");
+    assert.equal(readdirSync(cacheBase).length, 2, "a failed compile leaves no build directory");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(cacheBase, { recursive: true, force: true });
+  }
+}
+
 /** Run the tests of this script. They need no radio and no Mac. */
 async function selfTest(): Promise<void> {
   await parseTest();
   nameTest();
+  compileTest();
 }
 
 // ---------------------------------------------------------------------------
