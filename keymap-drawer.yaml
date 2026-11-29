@@ -10,7 +10,7 @@
 # fails on each raw binding that shows. When you add a behavior that
 # keymap-drawer cannot name, add its label here.
 #
-# timmattison/keyboards#5 parses the same keymap for the HUD. It must use this
+# Lock-Free-Labs/keyboards#5 parses the same keymap for the HUD. It must use this
 # file too, so that the two images agree.
 parse_config:
   raw_binding_map:

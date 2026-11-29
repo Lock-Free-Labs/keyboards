@@ -2141,7 +2141,7 @@ function wirelessFixture(bullets: readonly string[], keyboard: ZmkKeyboard = WIR
     "",
     `## The ${keyboard.title}`,
     "",
-    "ZMK, not QMK. Remote is `git@github.com:timmattison/keyboards.git`.",
+    "ZMK, not QMK. Remote is `git@github.com:Lock-Free-Labs/keyboards.git`.",
     "",
     ...bullets,
     "",
@@ -3042,8 +3042,8 @@ function selfTest(): void {
     parseWirelessPaths(
       wirelessFixture(
         [
-          "- [`config/sofle.keymap`](https://github.com/timmattison/keyboards) is the keymap.",
-          "- [`config/sofle.conf`](//github.com/timmattison/keyboards) holds the options.",
+          "- [`config/sofle.keymap`](https://github.com/Lock-Free-Labs/keyboards) is the keymap.",
+          "- [`config/sofle.conf`](//github.com/Lock-Free-Labs/keyboards) holds the options.",
           "- [`scripts/flash.ts`](#the-wireless-sofle) flashes one half.",
           "- [`scripts/get-firmware.ts`]() gets the firmware.",
         ],
@@ -3070,8 +3070,8 @@ function selfTest(): void {
           "- [`config/sofle.keymap`][keymap] is the keymap.",
           "",
           "[bump]: scripts/bump-zmk.ts",
-          "[bump]: https://github.com/timmattison/keyboards",
-          "[keymap]: https://github.com/timmattison/keyboards",
+          "[bump]: https://github.com/Lock-Free-Labs/keyboards",
+          "[keymap]: https://github.com/Lock-Free-Labs/keyboards",
           "[keymap]: config/sofle.keymap",
         ],
         WIRELESS_SOFLE,

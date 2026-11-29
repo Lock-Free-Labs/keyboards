@@ -21,7 +21,7 @@
 # The studio-rpc-usb-uart snippet goes to the central half of each keyboard,
 # because ZMK Studio talks to the central half over USB. On the Corne, the
 # central half is the left half. On the Sofle, it is the right half
-# (timmattison/keyboards#15).
+# (Lock-Free-Labs/keyboards#15).
 #
 # Both keyboards use the same board, thus one settings_reset target serves
 # both. scripts/get-firmware.ts takes it with the files of each keyboard.

@@ -1,5 +1,5 @@
 {
-  "description": "The left half is the peripheral half (timmattison/keyboards#15). It sends its keys and its encoder to the right half. It has no USB keyboard, no ZMK Studio, no trackpad driver, and no trackpad listener. No split proxy carries the trackpad: DT_HAS_ZMK_INPUT_SPLIT_ENABLED is n.",
+  "description": "The left half is the peripheral half (Lock-Free-Labs/keyboards#15). It sends its keys and its encoder to the right half. It has no USB keyboard, no ZMK Studio, no trackpad driver, and no trackpad listener. No split proxy carries the trackpad: DT_HAS_ZMK_INPUT_SPLIT_ENABLED is n.",
   "shield": "sofle_left",
   "kconfig": {
     "CONFIG_ZMK_SPLIT": "y",

@@ -8,7 +8,7 @@
  *
  * The file that includes this one must define a node with the label
  * tps43_trackpad. The right overlay gives that label to the TPS43 node. The
- * right half is the central half (timmattison/keyboards#15), so the listener
+ * right half is the central half (Lock-Free-Labs/keyboards#15), so the listener
  * reads the trackpad directly, with no split proxy. A test gives the label to
  * an input mock.
  */
@@ -67,7 +67,7 @@
             // left a Space. See "The tests after the flash" in notes/sofle.md.
             // The right half sends no swipe code now, because
             // sofle_right.overlay turns the swipes off. This mapper stays
-            // for timmattison/keyboards#14.
+            // for Lock-Free-Labs/keyboards#14.
             bindings = <&kp LC(UP)>, <&kp LC(RIGHT)>, <&kp LC(DOWN)>, <&kp LC(LEFT)>;
 #endif
         };

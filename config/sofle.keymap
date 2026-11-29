@@ -12,10 +12,10 @@
  * One key differs: L sends left Alt here and on the wireless Corne
  * (&hmr LEFT_ALT L), but the wired Sofle still sends right Alt on L
  * (RALT_T(KC_L)) until the Vial step. The follow-up issue of issue
- * timmattison/keyboards#45 holds that step: the export with LALT_T(KC_L)
+ * Lock-Free-Labs/keyboards#45 holds that step: the export with LALT_T(KC_L)
  * (step 7), and the change of the name of the export in this file,
  * notes/sofle.md, and notes/corne.md (step 8). Issue
- * timmattison/keyboards#45 gives the number of the follow-up issue.
+ * Lock-Free-Labs/keyboards#45 gives the number of the follow-up issue.
  * ADJ holds the ADJ layer of config/corne.keymap, so the Bluetooth keys stand
  * at the same positions on both wireless keyboards. scripts/keymap-parity.ts
  * compares this file with both sources. Run ./check-parity.sh after each
@@ -110,7 +110,7 @@
         // Layer 0 of vial/2026-08-14-wired.vil, except L. L sends left Alt
         // here and on the wireless Corne, but the wired Sofle still sends right
         // Alt on L (RALT_T(KC_L)) until the Vial step. The follow-up issue of
-        // issue timmattison/keyboards#45 holds that step (steps 7 and 8).
+        // issue Lock-Free-Labs/keyboards#45 holds that step (steps 7 and 8).
         // The thumb keys give the layers as numbers, &mo 1 and &mo 2, because
         // keymap-parity.ts compares the text of each binding.
         DEF {

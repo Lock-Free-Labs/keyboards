@@ -131,7 +131,7 @@
     // Hold the two inner thumbs, NAV and then SYM, and ADJ comes on. This is
     // the only route to ADJ and the Bluetooth keys. No key holds &mo 3: while
     // SYM is off, this conditional layer turns ADJ off again at once, so a
-    // &mo 3 key on NAV gives no ADJ (timmattison/keyboards#34). Thus the right
+    // &mo 3 key on NAV gives no ADJ (Lock-Free-Labs/keyboards#34). Thus the right
     // inner thumb of NAV is &trans, and it falls through to the &mo 2 of DEF.
     conditional_layers {
         compatible = "zmk,conditional-layers";

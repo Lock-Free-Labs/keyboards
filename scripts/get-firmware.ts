@@ -131,7 +131,7 @@ export const ALL_FIRMWARE_NAMES: readonly FirmwareName[] = [
 /**
  * Where each file goes. The manifest prints this table beside the files.
  *
- * The right half is the central half (timmattison/keyboards#15). It runs the
+ * The right half is the central half (Lock-Free-Labs/keyboards#15). It runs the
  * keymap and the trackpad listener, so most changes need the right file alone.
  * `notes/sofle.md` names the changes that act on the left half.
  */
@@ -1828,7 +1828,7 @@ function selfTest(): void {
     assert.ok(text.includes(FLASH_TARGET[file.name]), `the manifest says where ${file.name} goes`);
   }
 
-  // The right half is the central half (timmattison/keyboards#15). It runs the
+  // The right half is the central half (Lock-Free-Labs/keyboards#15). It runs the
   // keymap and the trackpad listener, so most changes need the right file
   // alone, and the left file only a change that acts on the left half.
   assert.ok(
