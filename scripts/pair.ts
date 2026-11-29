@@ -314,7 +314,10 @@ const EXIT_LINE = /^exit code (\d+)$/;
  *   `exit code <N>`.
  */
 export function exitCodeOf(log: string): number | null {
-  return null;
+  if (!log.endsWith("\n")) return null;
+  const last = log.slice(0, -1).split("\n").at(-1) ?? "";
+  const match = EXIT_LINE.exec(last);
+  return match === null ? null : Number(match[1]);
 }
 
 // ---------------------------------------------------------------------------
