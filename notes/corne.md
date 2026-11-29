@@ -715,7 +715,9 @@ label map. These facts are different on the Corne:
 
 The `tool-test` job in `.github/workflows/build.yml` runs
 `scripts/keymap-image.ts --self-test`. The self-test parses
-`config/corne.keymap` and `config/sofle.keymap`, and it runs each route of both
+`config/corne.keymap` and `config/sofle.keymap`. It also parses a copy of the
+Corne keymap with `&browsertab` and `&adob` on two keys, because only old
+commits hold those macros. It runs each route of both
 keyboards against a fixture repository.
 
 ## The tests that run the real ZMK

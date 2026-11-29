@@ -2908,32 +2908,60 @@ function rawBindingMap(json: unknown): Record<string, unknown> {
   return map as Record<string, unknown>;
 }
 
+/**
+ * The macros that only old commits of `config/corne.keymap` hold, each with the
+ * key of the current Corne keymap that the fixture changes to it. `f1773d9`
+ * holds `&browsertab`, and `c0657e1` holds `&adob`.
+ */
+const OLD_CORNE_MACROS = [
+  ["&kp TAB ", "&browsertab "],
+  ["&kp Q ", "&adob "],
+] as const;
+
 /** Test the label map and keymap-drawer for each keyboard, with the real `uvx`. */
 function testLabelMap(f: Fixture): void {
   const root = repoRoot();
   const labelMap = requireLabelMap(root);
 
   const labels = rawBindingMap(keymapJson(labelMap));
-  for (const keyboard of KEYBOARDS) {
-    // The acceptance test: the real keymap of the keyboard shows no raw binding.
+  // No current keymap holds the old macros of the Corne, thus a side commit puts
+  // each one on a key of the Corne keymap.
+  const macroKeymap = OLD_CORNE_MACROS.reduce((text, [key, macro]) => {
+    assert.ok(text.includes(key), `the Corne keymap holds no ${key}`);
+    return text.replace(key, macro);
+  }, f.corneKeymap);
+  const cases = [
+    ...KEYBOARDS.map((keyboard) => ({ name: `the ${keyboard} keymap`, keyboard, commit: f.c3, needed: [] as string[] })),
+    {
+      name: "the corne keymap with the old macros",
+      keyboard: CORNE,
+      commit: sideCommit(f, { "corne.keymap": macroKeymap }),
+      needed: OLD_CORNE_MACROS.map(([, macro]) => macro.trim()),
+    },
+  ];
+  for (const { name, keyboard, commit, needed } of cases) {
+    // The acceptance test: the keymap shows no raw binding.
     const raw = withScratch((scratch) =>
-      rawBindings(keymapJson(parseKeymap(f.root, f.c3, keyboard, labelMap, scratch))),
+      rawBindings(keymapJson(parseKeymap(f.root, commit, keyboard, labelMap, scratch))),
     );
     assert.deepEqual(
       raw,
       [],
-      `the ${keyboard} keymap shows these bindings raw. Add a label for each one to ${LABEL_MAP_FILE}: ${raw.join(", ")}`,
+      `${name} shows these bindings raw. Add a label for each one to ${LABEL_MAP_FILE}: ${raw.join(", ")}`,
     );
 
     // The guard can fail: with an empty map, raw bindings show. The label map names each one.
     const bare = withScratch((scratch) => {
       const emptyMap = join(scratch, "empty-labels.yaml");
       writeFileSync(emptyMap, "parse_config:\n  raw_binding_map: {}\n");
-      return rawBindings(keymapJson(parseKeymap(f.root, f.c3, keyboard, emptyMap, scratch)));
+      return rawBindings(keymapJson(parseKeymap(f.root, commit, keyboard, emptyMap, scratch)));
     });
-    assert.ok(bare.length > 0, `an empty label map must show raw bindings of the ${keyboard}`);
+    assert.ok(bare.length > 0, `an empty label map must show raw bindings of ${name}`);
+    for (const binding of needed) {
+      assert.ok(bare.includes(binding), `with an empty label map, ${name} must show ${binding} raw`);
+    }
     for (const binding of bare) {
-      assert.ok(binding in labels, `${LABEL_MAP_FILE} has no label for ${binding} of the ${keyboard}`);
+      assert.ok(binding in labels, `${LABEL_MAP_FILE} has no label for ${binding} of ${name}`);
     }
   }
 
