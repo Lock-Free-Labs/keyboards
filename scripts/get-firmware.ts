@@ -1892,6 +1892,18 @@ function selfTest(): void {
   assert.deepEqual(parseManifest(renderManifest(baseManifest)), baseManifest, "a manifest makes the round trip");
   assert.deepEqual(parseManifest(renderManifest(pipedManifest)), pipedManifest, "a manifest with pipes makes the round trip");
 
+  // scripts/keymap-image.ts reads each manifest of firmware/corne/ with parseManifest, thus a Corne manifest makes the round trip too.
+  const corneManifest: Manifest = {
+    ...baseManifest,
+    directory: "2026-11-22-b17b378",
+    files: [
+      { name: "corne_left", original: MAIN_CORNE_LEFT_FILE, bytes: 862208, sha256: "d".repeat(64) },
+      { name: "corne_right", original: MAIN_CORNE_RIGHT_FILE, bytes: 644096, sha256: "e".repeat(64) },
+      { name: "settings_reset", original: RESET_FILE, bytes: 105472, sha256: "f".repeat(64) },
+    ],
+  };
+  assert.deepEqual(parseManifest(renderManifest(corneManifest)), corneManifest, "a Corne manifest makes the round trip");
+
   // A backslash before a pipe and a trailing backslash prove that the unescape is exact.
   const slashManifest: Manifest = { ...baseManifest, subject: "a\\|b and a\\" };
   assert.ok(
