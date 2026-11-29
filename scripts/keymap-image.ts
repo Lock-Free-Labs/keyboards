@@ -3044,22 +3044,23 @@ function wholeRun(f: Fixture, args: readonly string[], options: { cwd: string; i
 }
 
 /** Give the layer names of the keymap of a commit, as keymap-drawer parses it. */
-function layersOf(root: string, commit: string, labelMap: string): string[] {
-  return withScratch((scratch) => layerNames(keymapJson(parseKeymap(root, commit, SOFLE, labelMap, scratch))));
+function layersOf(root: string, commit: string, keyboard: Keyboard, labelMap: string): string[] {
+  return withScratch((scratch) => layerNames(keymapJson(parseKeymap(root, commit, keyboard, labelMap, scratch))));
 }
 
 /** Test the whole tool, with the real `uvx` and a shim `rsvg-convert` and `ic`. */
 function testWholeRuns(f: Fixture): void {
   installTool(f);
   const labelMap = join(f.root, LABEL_MAP_FILE);
-  const newLayers = layersOf(f.root, f.c3, labelMap);
-  const oldLayers = layersOf(f.root, f.c1, labelMap);
+  const newLayers = layersOf(f.root, f.c3, SOFLE, labelMap);
+  const oldLayers = layersOf(f.root, f.c1, SOFLE, labelMap);
   const callsOf = (run: WholeRun, tool: string): string[] => run.log.filter((line) => line.startsWith(`${tool} `));
 
   // W1: no argument shows firmware/sofle/latest, from any directory.
   const w1 = wholeRun(f, [], { cwd: outsideDir(f, "w1") });
   assert.equal(w1.status, 0, w1.stderr);
   const w1Lines = w1.stdout.split("\n");
+  assert.ok(w1Lines.includes("keymap  config/sofle.keymap"), w1.stdout);
   assert.ok(w1Lines.includes(`commit  ${shortSha(f.c3)}  c3`), w1.stdout);
   assert.ok(w1Lines.includes(`route   manifest firmware/sofle/2026-01-03-${shortSha(f.c3)}/MANIFEST.md`), w1.stdout);
   const w1Rsvg = callsOf(w1, "rsvg-convert");
@@ -3150,6 +3151,46 @@ function testWholeRuns(f: Fixture): void {
   }
 }
 
+/** Test the whole tool on the Corne, with the real `uvx` and a shim `rsvg-convert` and `ic`. */
+function testCorneWholeRuns(f: Fixture): void {
+  installTool(f);
+  const labelMap = join(f.root, LABEL_MAP_FILE);
+  const newLayers = layersOf(f.root, f.c3, CORNE, labelMap);
+  const oldLayers = layersOf(f.root, f.c1, CORNE, labelMap);
+  assert.ok(oldLayers.length >= 2, `old Corne layers: ${oldLayers.join(", ")}`);
+
+  // C1: the word corne shows firmware/corne/latest, from any directory.
+  const c1 = wholeRun(f, ["corne"], { cwd: outsideDir(f, "c1") });
+  assert.equal(c1.status, 0, c1.stderr);
+  const c1Lines = c1.stdout.split("\n");
+  assert.ok(c1Lines.includes("keymap  config/corne.keymap"), c1.stdout);
+  assert.ok(c1Lines.includes(`commit  ${shortSha(f.c3)}  c3`), c1.stdout);
+  assert.ok(c1Lines.includes(`route   manifest firmware/corne/2026-01-03-${shortSha(f.c3)}/MANIFEST.md`), c1.stdout);
+  for (const name of newLayers) assert.ok(c1.shown.includes(`${name}:`), `the image holds no layer ${name}`);
+  assert.ok(!c1.shown.includes("Old"), "the image holds an old layer of the Corne");
+
+  // C2: the word with --commit and one --layer.
+  const c2 = wholeRun(f, ["corne", COMMIT_OPTION, shortSha(f.c1), LAYER_OPTION, oldLayers[0]], {
+    cwd: outsideDir(f, "c2"),
+  });
+  assert.equal(c2.status, 0, c2.stderr);
+  assert.ok(c2.shown.includes(`${oldLayers[0]}:`), "the image holds no title of the named layer");
+  assert.ok(!c2.shown.includes(`${oldLayers[1]}:`), "the image holds the second old layer");
+
+  // C3: a file of the peripheral half of the Corne gives exit 1 and no image work.
+  const c3 = wholeRun(f, [join("firmware", "corne", LATEST_LINK, "corne_right.uf2")], { cwd: f.root });
+  assert.equal(c3.status, 1, c3.stderr);
+  assert.match(c3.stderr, /holds no keymap/);
+  assert.match(c3.stderr, /corne_left/);
+  assert.deepEqual(c3.log, []);
+
+  // C4: the word and a path stand together. That is exit 2 and no image work.
+  const c4 = wholeRun(f, ["sofle", join("firmware", "corne", LATEST_LINK)], { cwd: f.root });
+  assert.equal(c4.status, 2, c4.stderr);
+  assert.match(c4.stderr, /names its own keyboard/);
+  assert.deepEqual(c4.log, []);
+}
+
 /** Run every test of this script. */
 function selfTest(): void {
   testParseArgs();
@@ -3168,6 +3209,7 @@ function selfTest(): void {
     testLabelMap(fixture);
     testCorneDrawing(fixture);
     testWholeRuns(fixture);
+    testCorneWholeRuns(fixture);
   } finally {
     dropFixture(fixture);
   }
