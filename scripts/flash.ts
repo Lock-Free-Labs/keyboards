@@ -4729,7 +4729,57 @@ async function selfTest(): Promise<void> {
     });
   });
 
-  // --- flash: a copy that fails stops the tool, and the message names the way out
+  // --- flash: a copy that fails, and a drive that closes after the error ---------
+  // The bootloader closes its drive after it gets the last block. On macOS 27,
+  // the write can then give EIO, because the half restarts before macOS writes
+  // the size of the file. The message gives the --already-flashed command.
+  for (const [half, image, resetWords] of [
+    ["right", "sofle_right", []],
+    ["left", SETTINGS_RESET, [SETTINGS_RESET_OPTION]],
+  ] as const) {
+    await withRoot(async (t) => {
+      const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
+      pointLatest(t.firmwareRoot, build.name);
+      const logPath = join(t.firmwareRoot, FLASH_LOG_FILE);
+      const drive = join(t.volumes, DRIVE_PREFIX);
+      // A directory stands where the file must go, thus the write throws.
+      mkdirSync(join(drive, `${image}.uf2`), { recursive: true });
+      writeFileSync(join(drive, UF2_INFO_FILE), "UF2 Bootloader\n");
+      const failedLine = `the copy to ${drive} failed: `;
+      const label = `a copy of ${image}.uf2 to the ${half} half that fails, and a drive that closes after the error`;
+      // The half restarts: its drive closes when the tool starts to wait for the close.
+      const place: Place = {
+        ...t.place,
+        say: (line) => {
+          t.events.push(line);
+          if (line.startsWith(failedLine)) rmSync(drive, { recursive: true, force: true });
+        },
+      };
+      const stopped = await run([SOFLE, half, ...resetWords], place);
+      const text = stopped.err.join("\n");
+      assert.equal(stopped.exitCode, 2, `${label}: exit code 2`);
+      assert.ok(
+        t.events.some((line) => line.startsWith(failedLine) && line.endsWith(". Waiting up to 0.5 s for the drive to close.")),
+        `${label}: the tool says that it waits for the drive to close: ${t.events.join(" | ")}`,
+      );
+      assert.ok(text.startsWith(failedLine), `${label}: the message gives the error of the write: ${text}`);
+      assert.ok(
+        text.includes(
+          "The drive closed after the error. The bootloader closes its drive after it gets the last block of the file. Thus, if the cable stayed connected and nobody pressed the reset button, the half got every block.",
+        ),
+        `${label}: the message tells that the half got every block: ${text}`,
+      );
+      assert.ok(
+        text.includes(
+          `Run the tests of the half. If they pass, run this command to add the row:\n./scripts/flash.ts sofle ${half}${resetWords.map((word) => ` ${word}`).join("")} --already-flashed --firmware 2026-10-09-8b50040 --flashed-at 2026-10-09T20:15:03Z`,
+        ),
+        `${label}: the message gives the --already-flashed command: ${text}`,
+      );
+      assert.equal(existsSync(logPath), false, `${label}: the log stays absent`);
+    });
+  }
+
+  // --- flash: a copy that fails, and a drive that stays open: the message gives the flash command again
   await withRoot(async (t) => {
     const build = writeFakeBuild(t.firmwareRoot, "2026-10-09-8b50040");
     pointLatest(t.firmwareRoot, build.name);
@@ -4739,11 +4789,12 @@ async function selfTest(): Promise<void> {
     writeFileSync(join(drive, UF2_INFO_FILE), "UF2 Bootloader\n");
     await assertStopKeepsLog(t, {
       command: { kind: "flash", keyboard: SOFLE, half: "right", image: "sofle_right", firmware: null },
-      message: /copy to .* failed.*--already-flashed.*after/s,
+      message:
+        /copy to .* failed: .*The drive did not close in 0\.5 s after the error, thus the bootloader did not get every block of the file\. .*Run this command to copy the file again:\n\.\/scripts\/flash\.ts sofle right --firmware 2026-10-09-8b50040/s,
       half: null,
       beforeCopy: false,
       oneRowLog,
-      label: "a copy that fails",
+      label: "a copy that fails, and a drive that stays open",
     });
   });
 
