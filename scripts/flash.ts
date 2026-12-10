@@ -1168,8 +1168,9 @@ async function assertSameKeyboard(drive: string, keyboard: Keyboard, others: rea
  * What a stop of a flash tells about the half: did the half take the file?
  * `took the file` means the drive closed. `did not take the file` means the
  * copy did not start, or the drive did not close. `can have taken part of the
- * file` means the copy failed in the middle, thus the half can run a broken
- * file.
+ * file` means the write to the drive failed, thus the half can run a broken
+ * file. A drive that closes after the error tells that the half got every
+ * block, but only the tests of the half prove it (see `failedCopyStop`).
  */
 type HalfOutcome = "took the file" | "did not take the file" | "can have taken part of the file";
 
@@ -1206,6 +1207,99 @@ function outcomeOf(error: unknown): HalfOutcome {
 }
 
 /**
+ * Give the words that select an image on the command line of a half:
+ * `--settings-reset` for the recovery image, and no words for the image of
+ * the half.
+ *
+ * @param image The image.
+ * @returns The words with a space before them, or an empty string.
+ */
+function imageWords(image: FirmwareName): string {
+  return image === RESET_IMAGE ? ` ${SETTINGS_RESET_OPTION}` : "";
+}
+
+/**
+ * Give the command that flashes an image of a build to a half.
+ *
+ * @param keyboard The keyboard.
+ * @param half The half.
+ * @param image The image.
+ * @param dirName The name of the build directory.
+ * @returns The command line, for example `./scripts/flash.ts sofle right --firmware 2026-10-12-0e6bfa6`.
+ */
+function flashCommandLine(keyboard: Keyboard, half: Half, image: FirmwareName, dirName: string): string {
+  return `${commandOf(keyboard)} ${half}${imageWords(image)} ${FIRMWARE_OPTION} ${dirName}`;
+}
+
+/**
+ * Give the command that adds the row of a flash with the source `by hand`.
+ *
+ * @param keyboard The keyboard.
+ * @param half The half.
+ * @param image The image.
+ * @param dirName The name of the build directory.
+ * @param time The time of the flash, for `--flashed-at`.
+ * @returns The command line.
+ */
+function alreadyFlashedCommandLine(keyboard: Keyboard, half: Half, image: FirmwareName, dirName: string, time: string): string {
+  return `${commandOf(keyboard)} ${half}${imageWords(image)} ${ALREADY_FLASHED_OPTION} ${FIRMWARE_OPTION} ${dirName} ${FLASHED_AT_OPTION} ${time}`;
+}
+
+/**
+ * Wait for the drive of a half to close: `INFO_UF2.TXT` goes away when the
+ * bootloader restarts.
+ *
+ * @param drive The path of the drive.
+ * @param place The world to act on. The wait has the bound `place.closeTimeoutMs`.
+ * @returns True when the drive closed in the bound.
+ */
+async function waitForClose(drive: string, place: Place): Promise<boolean> {
+  const closed = await waitUntil(
+    () => (existsSync(join(drive, UF2_INFO_FILE)) ? null : true),
+    place.closeTimeoutMs,
+    place.pollMs,
+  );
+  return closed !== null;
+}
+
+/**
+ * Make the stop of a copy that failed. The function first says that it waits
+ * for the drive to close, and it waits up to `place.closeTimeoutMs`.
+ *
+ * The bootloader closes its drive after it gets the last block of the file,
+ * and the half then restarts. On macOS 27, the write can fail with EIO at that
+ * moment: the FAT driver writes the size of the file after the last block, and
+ * the half is already off the USB bus. Thus a drive that closes after the
+ * error tells that the half got every block, unless a cable came out or a
+ * person pressed the reset button. The message then gives the command that
+ * adds the row, after the tests of the half pass. A drive that stays open
+ * tells that the bootloader did not get every block. The message then gives
+ * the command that copies the file again.
+ *
+ * @param error The error of the write.
+ * @param drive The path of the drive.
+ * @param checked The flash, after `checkFlashes`.
+ * @param place The world to act on.
+ * @returns The stop. Its outcome is `can have taken part of the file` in both
+ *   cases, because only the tests of the half can prove the file.
+ */
+async function failedCopyStop(error: unknown, drive: string, { command, dir, board }: CheckedFlash, place: Place): Promise<FlashStop> {
+  const failed = `the copy to ${drive} failed: ${error instanceof Error ? error.message : String(error)}`;
+  place.say(`${failed}. Waiting up to ${seconds(place.closeTimeoutMs)} for the drive to close.`);
+  if (await waitForClose(drive, place)) {
+    const record = alreadyFlashedCommandLine(board.keyboard, command.half, command.image, dir.name, place.now());
+    return new FlashStop(
+      `${failed}. The drive closed after the error. The bootloader closes its drive after it gets the last block of the file. Thus, if the cable stayed connected and nobody pressed the reset button, the half got every block. On macOS, the write gives an error such as EIO when the half restarts before macOS writes the size of the file. Run the tests of the half. If they pass, run this command to add the row:\n${record}`,
+      "can have taken part of the file",
+    );
+  }
+  return new FlashStop(
+    `${failed}. The drive did not close in ${seconds(place.closeTimeoutMs)} after the error, thus the bootloader did not get every block of the file. The half stays in its bootloader. Run this command to copy the file again:\n${flashCommandLine(board.keyboard, command.half, command.image, dir.name)}`,
+    "can have taken part of the file",
+  );
+}
+
+/**
  * Copy a checked file to the drive of a half, wait for the drive to close, and
  * add a row to the log.
  *
@@ -1219,40 +1313,35 @@ function outcomeOf(error: unknown): HalfOutcome {
  * The script says through `place.say`, at the time of each event, what it
  * waits for, and the time that remains during the wait for the drive to open.
  * It also says when it reads the half for the guard, when the copy ends and
- * the wait for the drive to close starts, and when the drive closed. It does
- * not say that the half took the file when the drive does not close. These
- * lines do not go into the result of `run`.
+ * the wait for the drive to close starts, and when the drive closed. When the
+ * copy fails, it says the error and that it waits for the drive to close (see
+ * `failedCopyStop`). It does not say that the half took the file when the
+ * drive does not close. These lines do not go into the result of `run`.
  *
  * @param checked The flash, after `checkFlashes`.
  * @param place The world to act on.
  * @returns The row that the script added.
  * @throws FlashStop When the script stops after the copy started. The
  *   `outcome` tells what the half did. The copy failed: `can have taken part of
- *   the file`. The drive did not close: `did not take the file`. The write of
- *   the row failed after the drive closed: `took the file`, and the message
- *   gives the row and the command that adds the row. No row is added in the
- *   first two cases.
+ *   the file`, and the message tells if the drive closed after the error (see
+ *   `failedCopyStop`). The drive did not close: `did not take the file`. The
+ *   write of the row failed after the drive closed: `took the file`, and the
+ *   message gives the row and the command that adds the row. No row is added
+ *   in the first two cases.
  * @throws Error When the wait for the drive stops, or when the guard stops
  *   the flash. The half did not take the file, and the script adds no row.
  */
-async function copyAndRecord({ command, dir, board, file, others }: CheckedFlash, place: Place): Promise<FlashRow> {
+async function copyAndRecord(checked: CheckedFlash, place: Place): Promise<FlashRow> {
+  const { command, dir, board, file, others } = checked;
   const drive = await waitForDrive(place, command.half);
   await assertSameKeyboard(drive, board.keyboard, others, place);
   try {
     writeFileSync(join(drive, `${command.image}.uf2`), file.bytes);
   } catch (error) {
-    throw new FlashStop(
-      `the copy to ${drive} failed: ${error instanceof Error ? error.message : String(error)}. The half can have taken part of the file. Run the tests of the half, and use ${ALREADY_FLASHED_OPTION} to record a flash after they pass.`,
-      "can have taken part of the file",
-    );
+    throw await failedCopyStop(error, drive, checked, place);
   }
   place.say(`copied ${command.image}.uf2 to ${drive}. Waiting up to ${seconds(place.closeTimeoutMs)} for the drive to close.`);
-  const closed = await waitUntil(
-    () => (existsSync(join(drive, UF2_INFO_FILE)) ? null : true),
-    place.closeTimeoutMs,
-    place.pollMs,
-  );
-  if (closed === null) {
+  if (!(await waitForClose(drive, place))) {
     throw new FlashStop(
       `${drive} did not close after the copy, thus the half did not take the file. The script added no row.`,
       "did not take the file",
@@ -1272,9 +1361,8 @@ async function copyAndRecord({ command, dir, board, file, others }: CheckedFlash
     appendRow(board, row);
   } catch (error) {
     const logPath = logPathOf(board);
-    const reset = row.image === RESET_IMAGE ? ` ${SETTINGS_RESET_OPTION}` : "";
     throw new FlashStop(
-      `the half took ${row.image}.uf2, but the script cannot write its row to ${logPath}: ${error instanceof Error ? error.message : String(error)}. The script did not write the row at the time of the flash. Thus the command adds this row with the source by hand:\n${renderRow({ ...row, source: "by hand" })}\nCorrect the cause, then run this command to add the row:\n${commandOf(board.keyboard)} ${row.half}${reset} ${ALREADY_FLASHED_OPTION} ${FIRMWARE_OPTION} ${row.directory} ${FLASHED_AT_OPTION} ${row.time}`,
+      `the half took ${row.image}.uf2, but the script cannot write its row to ${logPath}: ${error instanceof Error ? error.message : String(error)}. The script did not write the row at the time of the flash. Thus the command adds this row with the source by hand:\n${renderRow({ ...row, source: "by hand" })}\nCorrect the cause, then run this command to add the row:\n${alreadyFlashedCommandLine(board.keyboard, row.half, row.image, row.directory, row.time)}`,
       "took the file",
     );
   }
@@ -1372,7 +1460,7 @@ function swapHalvesLine(order: BothOrder): string {
  * @returns The command line.
  */
 function finishSecondCommand(order: BothOrder, dirName: string): string {
-  return `${commandOf(order.keyboard)} ${order.second} ${FIRMWARE_OPTION} ${dirName}`;
+  return flashCommandLine(order.keyboard, order.second, imageOf(order.keyboard, order.second), dirName);
 }
 
 /**
